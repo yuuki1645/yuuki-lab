@@ -1,0 +1,3 @@
+# Do not convert these line endings. GitHub's ZIP serves the stored bytes,
+# and cmd.exe splits if/else blocks when a .bat file uses LF only.
+*.bat -text

@@ -36,6 +36,8 @@ export type LabTakeMeta = {
   duration_sec: number | null;
   open_parts: string[];
   supported: boolean;
+  /** Published takes: true after this PC has unpacked the Dropbox zip. */
+  cached?: boolean;
 };
 
 export type LabTakesResponse = {

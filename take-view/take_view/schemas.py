@@ -52,6 +52,8 @@ class LabTakeMeta(BaseModel):
     duration_sec: float | None = None
     open_parts: list[str] = Field(default_factory=list)
     supported: bool = False
+    # True once a published take has been unpacked into the local cache.
+    cached: bool = False
 
 
 class LabTakesResponse(BaseModel):

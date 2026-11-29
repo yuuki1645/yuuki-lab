@@ -87,7 +87,14 @@ class LabError(Exception):
 
 
 def list_days() -> LabDaysResponse:
-    """Newest day first. .last_index and non-take files are ignored."""
+    """Newest day first. .last_index and non-take files are ignored.
+
+    The public source lists the catalog and does not scan Dropbox.
+    """
+    if _source() == "public":
+        from take_view.public_catalog import list_public_days
+
+        return list_public_days()
     root = _root()
     if not root.is_dir():
         return LabDaysResponse(root=str(root), available=False, days=[])
@@ -111,6 +118,10 @@ def list_takes(day: str) -> LabTakesResponse:
     A real take is described from meta.json. A playback that has not written
     meta.json yet is described from context.json plus the policy parts.
     """
+    if _source() == "public":
+        from take_view.public_catalog import list_public_takes
+
+        return list_public_takes(day)
     folders = _day_dirs(day)
     if not folders:
         raise LabError(404, ERR_NOT_FOUND)
@@ -224,7 +235,18 @@ def resolve_supported_take(day: str, take_id: str, side: str | None = None) -> t
     return take_dir, meta
 
 
+def _source() -> str:
+    """public reads the Dropbox cache. local reads the lab archive."""
+    from take_view.source import current
+
+    return current()
+
+
 def _root() -> Path:
+    if _source() == "public":
+        from take_view.public_catalog import CACHE_ROOT
+
+        return CACHE_ROOT.resolve()
     return lab_experiments_root().resolve()
 
 
@@ -313,6 +335,11 @@ def _take_dir(day: str, take_id: str, side: str | None = None) -> Path:
         raise LabError(400, ERR_BAD_ID)
     if side not in (None, "", "robot", "sim"):
         raise LabError(400, ERR_BAD_ID)
+    # The first open of a published take downloads that folder into the cache.
+    if _source() == "public":
+        from take_view.public_catalog import ensure_cached
+
+        ensure_cached(day, take_id, side)
     root = _root()
     matches: list[Path] = []
     for folder in _day_dirs(day):

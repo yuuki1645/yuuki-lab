@@ -48,10 +48,22 @@ def page(path: str = "") -> FileResponse:
 
 
 def main() -> None:
+    import threading
+    import time
+    import webbrowser
+
     import uvicorn
 
     host = os.environ.get("TAKE_VIEW_HOST", "0.0.0.0")
     port = int(os.environ.get("TAKE_VIEW_PORT", "8780"))
+    # The start script asks for a browser. Opening after the socket is up avoids a blank first load.
+    if os.environ.get("TAKE_VIEW_OPEN") == "1":
+
+        def _open() -> None:
+            time.sleep(0.8)
+            webbrowser.open(f"http://127.0.0.1:{port}/lab")
+
+        threading.Thread(target=_open, daemon=True).start()
     uvicorn.run(app, host=host, port=port)
 
 

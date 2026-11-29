@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """Lab experiment reads. Files stay on the NAS; this API does not write them."""
 
+from collections.abc import AsyncIterator
 from typing import Any, NoReturn
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from take_view.config import storage_configured
 from take_view.schemas import (
     LabDaysResponse,
     LabEventsResponse,
@@ -15,10 +17,29 @@ from take_view.schemas import (
 )
 from take_view import lab_analysis
 from take_view.lab_takes import LabError, get_events, get_series, get_take, list_days, list_takes
+from take_view.source import CURRENT, set_current
+
+
+async def bind_source(source: str = Query("local")) -> AsyncIterator[None]:
+    """Point this request at the public cache or the private archive.
+
+    This stays on the request task. A sync dependency would set the value in
+    one worker thread and reset it in another.
+    Omitted source stays local, which is what the existing tests call.
+    """
+    if source not in ("local", "public"):
+        raise HTTPException(status_code=400, detail="source は public か local です")
+    token = set_current(source)
+    try:
+        yield
+    finally:
+        CURRENT.reset(token)
+
 
 router = APIRouter(
     prefix="/api/lab",
     tags=["lab"],
+    dependencies=[Depends(bind_source)],
 )
 
 
@@ -36,10 +57,20 @@ def _json(payload: dict[str, Any]) -> JSONResponse:
     return JSONResponse(content=payload)
 
 
+@router.get("/sources")
+def read_sources() -> dict[str, bool | str]:
+    """Whether this PC may read the private archive, and which tab opens first."""
+    local = storage_configured()
+    return {"public": True, "local": local, "default": "local" if local else "public"}
+
+
 @router.get("/days", response_model=LabDaysResponse)
 def read_days() -> LabDaysResponse:
     """Calendar days that contain at least one take. Newest first."""
-    return list_days()
+    try:
+        return list_days()
+    except LabError as exc:
+        _raise_domain(exc)
 
 
 @router.get("/takes", response_model=LabTakesResponse)

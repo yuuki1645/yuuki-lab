@@ -12,6 +12,24 @@ import type {
 
 const BASE = "/api/lab";
 
+/** Which archive the screen is reading. The page sets this before each fetch. */
+export type LabSource = "public" | "local";
+let labSource: LabSource = "public";
+
+export function setLabSource(next: LabSource): void {
+  labSource = next;
+}
+
+export function getLabSource(): LabSource {
+  return labSource;
+}
+
+/** Every call names the archive. The server default is local, for older callers. */
+function withSource(path: string): string {
+  const join = path.includes("?") ? "&" : "?";
+  return `${path}${join}source=${labSource}`;
+}
+
 function takeBase(day: string, takeId: string): string {
   return `${BASE}/takes/${encodeURIComponent(day)}/${encodeURIComponent(takeId)}`;
 }
@@ -28,14 +46,24 @@ function query(params: Record<string, string | number | null | undefined>): stri
 
 /** JSON GET. A non-JSON error body is thrown as its text. */
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { signal });
+  const res = await fetch(withSource(path), { signal });
   if (!res.ok) {
     throw new Error((await res.text()) || `HTTP ${res.status}`);
   }
   return (await res.json()) as T;
 }
 
+export type LabSources = {
+  public: boolean;
+  local: boolean;
+  default: LabSource;
+};
+
 export const labApi = {
+  sources(): Promise<LabSources> {
+    return getJson(`${BASE}/sources`);
+  },
+
   getDays(): Promise<LabDaysResponse> {
     return getJson(`${BASE}/days`);
   },
@@ -123,7 +151,7 @@ export const labApi = {
     side?: string | null,
   ) {
     const q = query({ channels: channels.join(","), from, to, side });
-    const res = await fetch(`${takeBase(day, takeId)}/export.csv?${q}`);
+    const res = await fetch(withSource(`${takeBase(day, takeId)}/export.csv?${q}`));
     if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
     const disposition = res.headers.get("Content-Disposition") || "";
     const match = /filename="([^"]+)"/.exec(disposition);

@@ -10,6 +10,11 @@ import os
 from pathlib import Path
 
 
+def storage_configured() -> bool:
+    """True when this PC has a private archive path. Viewers do not."""
+    return (Path.home() / ".yuuki-lab" / "storage.yaml").is_file()
+
+
 def _archive_from_storage() -> Path | None:
     """archive_root from ~/.yuuki-lab/storage.yaml. Missing file means unset."""
     file = Path.home() / ".yuuki-lab" / "storage.yaml"

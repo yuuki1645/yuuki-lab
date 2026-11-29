@@ -17,7 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { labApi } from "../api";
+import { labApi, getLabSource } from "../api";
 import { errorText, isAbort } from "../errors";
 import { HELP_LINES, KIND_LABEL, L, SEVERITY_LABEL } from "../labels";
 import type { LabAnalysis, LabFinding, LabHealthLane, LabInterval } from "../types";
@@ -192,7 +192,7 @@ export default function LabWorkbench({ day, takeId }: { day: string; takeId: str
   if (!analysis) {
     return (
       <section className="card lab-analyzing">
-        <p>{L.analyzing}</p>
+        <p>{getLabSource() === "public" ? L.fetching : L.analyzing}</p>
         <div className="lab-progress" aria-hidden />
       </section>
     );
@@ -531,6 +531,11 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
   // ----- URL mirror ----------------------------------------------------
   const buildParams = useCallback(() => {
     const next = new URLSearchParams();
+    // Keep the archive and the sim flag. Replacing the query used to drop them,
+    // so a refresh opened the other archive.
+    const source = params.get("source") === "local" ? "local" : getLabSource();
+    next.set("source", source);
+    if (side === "sim" || params.get("side") === "sim") next.set("side", "sim");
     next.set("j", String(joint));
     if (mode === "compare") {
       next.set("m", "compare");
@@ -545,7 +550,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
     }
     if (sample) next.set("i", String(sample.index));
     return next;
-  }, [joint, mode, metric, view, duration, sample]);
+  }, [joint, mode, metric, view, duration, sample, params, side]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

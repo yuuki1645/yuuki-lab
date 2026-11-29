@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import LabWorkbench from "./analysis/LabWorkbench";
-import { labApi } from "./api";
+import { labApi, getLabSource, setLabSource, type LabSource } from "./api";
 import { errorText } from "./errors";
 import { L } from "./labels";
 import type { LabDay, LabTakeMeta } from "./types";
@@ -25,6 +25,9 @@ function formatDuration(sec: number | null): string {
 
 export default function LabPage() {
   const { day: routeDay, takeId } = useParams();
+  const [searchParams] = useSearchParams();
+  // The workbench fetches as soon as it mounts, so the archive has to be set here.
+  setLabSource(searchParams.get("source") === "local" ? "local" : "public");
   useEffect(() => {
     document.title = takeId ? `${L.title} ${takeId}` : L.title;
   }, [takeId]);
@@ -37,7 +40,7 @@ export default function LabPage() {
           <p className="lab-lead">{L.lead}</p>
         </div>
         {takeId && routeDay ? (
-          <Link className="btn btn-ghost" to={`/lab?day=${encodeURIComponent(routeDay)}`}>
+          <Link className="btn btn-ghost" to={listHref(routeDay)}>
             {L.back}
           </Link>
         ) : null}
@@ -45,6 +48,18 @@ export default function LabPage() {
       {takeId && routeDay ? <LabWorkbench day={routeDay} takeId={takeId} /> : <TakeList />}
     </div>
   );
+}
+
+function takeHref(day: string, take: LabTakeMeta, source: LabSource): string {
+  const params = new URLSearchParams({ source });
+  if (take.side === "sim") params.set("side", "sim");
+  return `/lab/${day}/${take.take_id}?${params.toString()}`;
+}
+
+function listHref(day: string): string {
+  const params = new URLSearchParams({ source: getLabSource() });
+  if (day) params.set("day", day);
+  return `/lab?${params.toString()}`;
 }
 
 /** Day tabs and the takes of the chosen day. */
@@ -57,10 +72,56 @@ function TakeList() {
   const [takes, setTakes] = useState<LabTakeMeta[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [localOk, setLocalOk] = useState(false);
+  const [ready, setReady] = useState(false);
+  const source = (searchParams.get("source") === "local" ? "local" : "public") as LabSource;
+  // Fetch helpers read this module value, so set it before any request below.
+  setLabSource(source);
+  // Drop the other archive's rows in the same turn as the tab change.
+  const [shownSource, setShownSource] = useState(source);
+  if (shownSource !== source) {
+    setShownSource(source);
+    setTakes([]);
+    setLoading(true);
+  }
 
-  // Day index once; picks the newest day when none is in the URL.
+  // Pick the opening tab once. A PC with storage.yaml starts on the private archive.
   useEffect(() => {
     let cancel = false;
+    labApi
+      .sources()
+      .then((body) => {
+        if (cancel) return;
+        setLocalOk(body.local);
+        setSearchParams(
+          (current) => {
+            const requested = current.get("source");
+            let next: LabSource = body.default;
+            if (requested === "public") next = "public";
+            if (requested === "local" && body.local) next = "local";
+            setLabSource(next);
+            if (requested === next) return current;
+            const params = new URLSearchParams(current);
+            params.set("source", next);
+            return params;
+          },
+          { replace: true }
+        );
+        setReady(true);
+      })
+      .catch((err: unknown) => {
+        if (!cancel) setError(errorText(err));
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [setSearchParams]);
+
+  // Day index once the archive is chosen. Picks the newest day when none is in the URL.
+  useEffect(() => {
+    if (!ready) return;
+    let cancel = false;
+    setLabSource(source);
     labApi
       .getDays()
       .then((body) => {
@@ -85,12 +146,14 @@ function TakeList() {
     return () => {
       cancel = true;
     };
-  }, [setSearchParams]);
+  }, [ready, source, setSearchParams]);
 
   useEffect(() => {
-    if (!selectedDay) return;
+    // The day list effect fills the URL before this one should ask for takes.
+    if (!ready || !selectedDay) return;
     let cancel = false;
     setLoading(true);
+    setLabSource(source);
     labApi
       .getTakes(selectedDay)
       .then((body) => {
@@ -105,7 +168,7 @@ function TakeList() {
     return () => {
       cancel = true;
     };
-  }, [selectedDay]);
+  }, [ready, selectedDay, source]);
 
   return (
     <>
@@ -120,12 +183,30 @@ function TakeList() {
       ) : (
         <>
           <div className="lab-day-row" role="tablist">
+            <button
+              type="button"
+              className={source === "public" ? "btn btn-primary" : "btn"}
+              onClick={() => setSearchParams({ source: "public" })}
+            >
+              {L.sourcePublic}
+            </button>
+            {localOk ? (
+              <button
+                type="button"
+                className={source === "local" ? "btn btn-primary" : "btn"}
+                onClick={() => setSearchParams({ source: "local" })}
+              >
+                {L.sourceLocal}
+              </button>
+            ) : null}
+          </div>
+          <div className="lab-day-row" role="tablist">
             {days.map((item) => (
               <button
                 key={item.day}
                 type="button"
                 className={item.day === selectedDay ? "btn btn-primary" : "btn"}
-                onClick={() => setSearchParams({ day: item.day })}
+                onClick={() => setSearchParams({ source, day: item.day })}
               >
                 {item.day}
                 <span className="lab-day-count">{item.take_count}</span>
@@ -151,19 +232,13 @@ function TakeList() {
                   {takes.map((take) => (
                     <tr key={`${take.side ?? "robot"}-${take.take_id}`}>
                       <td>
-                        <Link
-                          className="lab-take-link"
-                          to={
-                            take.side === "sim"
-                              ? `/lab/${selectedDay}/${take.take_id}?side=sim`
-                              : `/lab/${selectedDay}/${take.take_id}`
-                          }
-                        >
+                        <Link className="lab-take-link" to={takeHref(selectedDay, take, source)}>
                           {take.take_id}
                         </Link>
                         {take.recording ? <span className="lab-badge">{L.recording}</span> : null}
                         {take.side === "sim" ? <span className="lab-badge">{L.formatSim}</span> : null}
                         {take.format_id === "core_take_v2" ? <span className="lab-badge">{L.formatV2}</span> : null}
+                        {source === "public" && !take.cached ? <span className="lab-badge">{L.notCached}</span> : null}
                         {!take.supported ? <span className="lab-badge">{L.unsupported}</span> : null}
                       </td>
                       <td>{formatWhen(take.started_at)}</td>

@@ -112,6 +112,24 @@ function legendValueCh(envelope: boolean, angle: boolean, degrees: boolean): num
   return 10;
 }
 
+/**
+ * 10軸が揃っているとき、画面の左列を左脚（5–9）、右列を右脚（0–4）にする。
+ * 列の中は股ロールからかかとロールの順。それ以外の凡例は null。
+ */
+function orderLegs(lines: PlotLine[]): PlotLine[] | null {
+  if (lines.length !== 10) return null;
+  const byJoint = new Map<number, PlotLine>();
+  for (const line of lines) {
+    const match = /^j(\d+)\./.exec(line.key);
+    if (!match) return null;
+    byJoint.set(Number(match[1]), line);
+  }
+  const left = [5, 6, 7, 8, 9].map((joint) => byJoint.get(joint));
+  const right = [0, 1, 2, 3, 4].map((joint) => byJoint.get(joint));
+  if (left.some((line) => !line) || right.some((line) => !line)) return null;
+  return [...(left as PlotLine[]), ...(right as PlotLine[])];
+}
+
 /** Decimal places for value tick labels from their spacing. */
 function tickDigits(ticks: number[]): number {
   if (ticks.length < 2) return 2;
@@ -516,7 +534,10 @@ export const TimePlot = memo(function TimePlot(props: Props) {
   const legendT = hoverT ?? cursorT;
   const envelope = data?.mode === "envelope";
   const valueCh = legendValueCh(envelope, Boolean(angle), unit === L.deg);
-  const legend = (isStates ? [] : lines).map((line) => {
+  // 左脚を左列、右脚を右列。grid-auto-flow: column が左から埋める。
+  const legLines = orderLegs(lines);
+  const legendLines = isStates ? [] : (legLines ?? lines);
+  const legend = legendLines.map((line) => {
     const point = legendT != null && data ? valueAt(data, line.key, legendT) : null;
     let text = "";
     if (point) {
@@ -551,7 +572,7 @@ export const TimePlot = memo(function TimePlot(props: Props) {
           {unit ? <span className="lab-plot-unit">{unit}</span> : null}
           {loading ? <span className="lab-plot-loading" aria-hidden /> : null}
         </h4>
-        <ul className={lines.length >= 6 ? "lab-legend is-wide" : "lab-legend"}>
+        <ul className={legLines ? "lab-legend is-wide is-legs" : lines.length >= 6 ? "lab-legend is-wide" : "lab-legend"}>
           {legend.map(({ line, text, off }) => (
             <li key={line.key}>
               <button

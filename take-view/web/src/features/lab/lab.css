@@ -700,6 +700,13 @@
   min-width: 0;
 }
 
+/* 10軸は2列固定。項目は左脚5つ、右脚5つの順なので、列方向に埋めると左右が脚になる。 */
+.lab-legend.is-legs {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: repeat(5, auto);
+  grid-auto-flow: column;
+}
+
 .lab-legend-item {
   display: inline-flex;
   align-items: center;

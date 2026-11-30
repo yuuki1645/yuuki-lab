@@ -728,42 +728,52 @@ def test_sim_play_v1_uses_simulator_time_and_skips_sensor_faults(tmp_path: Path,
 
 
 def test_sm105bl_is_not_a_missing_encoder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Knees and ankle pitch use servo feedback. mag 255 and a silent INA are normal."""
+    """Knees and ankle pitch use servo feedback. mag 255 is not a broken encoder.
+
+    Voltage and current are the servo reply. A row whose angle arrived has
+    ina_ok set, and the same amp thresholds apply.
+    """
     day = "2026-11-28"
     take_id = "006_144630"
     year, month, day_num = day.split("-")
     take = tmp_path / year / month / day_num / take_id
     (take / "sensors").mkdir(parents=True)
+    # 給電電圧の中央値は 20 行以上で出す。電流の最大は行数が少なくても出る。
     rows = []
-    for index in range(3):
+    for index in range(20):
         as_ok = [True] * 10
         mag = [0] * 10
         corr = [135.0] * 10
         raw = [200.0] * 10
         amp = [0.1] * 10
+        # 電圧は全軸 12 V。応答が無い SM105 だけ欠測にする。
+        volt = [12.0] * 10
         # Axis 1 is still an AS5600 and really failed.
         as_ok[1] = False
         mag[1] = 4
         corr[1] = None
         raw[1] = None
-        # Axis 2 is an SM105BL with no present angle yet.
+        # Axis 2 is an SM105BL with no present angle yet. No current sample.
         as_ok[2] = False
         mag[2] = 255
         corr[2] = None
         raw[2] = None
         amp[2] = 0.0
-        # Axis 3 is an SM105BL whose servo angle arrived. No magnet, no INA.
+        volt[2] = None
+        # Axis 3 is an SM105BL whose reply arrived: angle, 12 V, and 3 A.
         as_ok[3] = True
         mag[3] = 255
         corr[3] = 1.0
         raw[3] = None
         amp[3] = 3.0
+        ina_ok = [True] * 10
+        ina_ok[2] = False
         rows.append(
             {
                 "t": 1000.0 + index * 0.033,
                 "seq": index,
                 "as_ok": as_ok,
-                "ina_ok": [True, True, False, False, True, True, True, True, True, True],
+                "ina_ok": ina_ok,
                 "map_ok": [True, True, False, False, True, True, True, True, True, True],
                 "mag": mag,
                 "agc": [10 if code == 0 else 255 for code in mag],
@@ -771,7 +781,7 @@ def test_sm105bl_is_not_a_missing_encoder(tmp_path: Path, monkeypatch: pytest.Mo
                 "raw": raw,
                 "cmd": [135.0, 135.0, 0.0, 0.0, 135.0, 135.0, 135.0, 0.0, 0.0, 135.0],
                 "amp": amp,
-                "volt": [12.0] * 10,
+                "volt": volt,
             }
         )
     (take / "sensors" / "part-000.jsonl").write_text(
@@ -790,7 +800,7 @@ def test_sm105bl_is_not_a_missing_encoder(tmp_path: Path, monkeypatch: pytest.Mo
         newline="\n",
     )
     (take / "meta.json").write_text(
-        json.dumps({"format_id": "core_take_v2", "take_id": take_id, "started_unix": 1000.0, "sample_count": 3}),
+        json.dumps({"format_id": "core_take_v2", "take_id": take_id, "started_unix": 1000.0, "sample_count": 20}),
         encoding="utf-8",
         newline="\n",
     )
@@ -803,8 +813,12 @@ def test_sm105bl_is_not_a_missing_encoder(tmp_path: Path, monkeypatch: pytest.Mo
     assert _finding(body, "dropout:j3") is None
     assert _finding(body, "magnet:j3") is None
     assert _finding(body, "no_map:j3") is None
-    assert _finding(body, "overcurrent:j3") is None
+    # 3 A is over the critical threshold. A steady 12 V is not a sag.
+    assert _finding(body, "overcurrent:j3") is not None
     assert _finding(body, "undervolt:j3") is None
+    assert body["joint_stats"][3]["power"]["amp_max"] == pytest.approx(3.0)
+    assert body["joint_stats"][3]["power"]["volt_powered_median"] == pytest.approx(12.0)
+    # No reply on axis 2, so there is no current sample.
+    assert body["joint_stats"][2]["power"]["amp_max"] is None
     # The hip pitch is still an encoder. A real AS5600 miss stays a dropout.
     assert _finding(body, "dropout:j1") is not None
-    assert body["joint_stats"][3]["power"].get("amp_max") is None

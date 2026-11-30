@@ -340,9 +340,9 @@ export function jointPanels(
       bandKinds: [],
     },
   ];
-  // No magnet and no INA226 on this servo, so those charts would be empty on purpose.
+  // SM105BL に磁石は無いので AGC だけ外す。電流と電圧はサーボ応答を同じグラフで見る。
   if (!feedback) return panels;
-  return panels.filter((panel) => panel.id !== "amp" && panel.id !== "volt" && panel.id !== "agc");
+  return panels.filter((panel) => panel.id !== "agc");
 }
 
 const COMPARE_KINDS: Record<CompareMetric, string[]> = {

@@ -283,7 +283,7 @@ export type LabTakeContext = {
   upright_deg?: number[];
   /** Logical axis -> index in the policy arrays. -1 when that axis is absent. */
   policy_of_fw: number[];
-  /** Servo model per logical axis. SM105BL has no AS5600 and no INA226. */
+  /** Servo model per logical axis. SM105BL has no AS5600. Its volt and amp are the servo reply. */
   servos?: string[];
   enums: {
     reason?: Record<string, string>;

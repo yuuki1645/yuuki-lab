@@ -613,7 +613,8 @@ def _detect(columns: TakeColumns, take_dir: Path, meta: LabTakeMeta) -> dict[str
         tracking, offset_finding = _detect_tracking(columns, flags, joint, moving, on)
         if offset_finding is not None:
             extras.append(offset_finding)
-        power = _detect_power(columns, flags, joint, _feedback_servo(columns, joint))
+        # SM105BL の電圧・電流も同じ列。サーボ応答が ina_ok を立てた行だけが電流になる。
+        power = _detect_power(columns, flags, joint)
         per_joint.append(
             {
                 "presence": presence,
@@ -754,12 +755,13 @@ def _motion_masks(columns: TakeColumns, joint: int) -> tuple[bytearray, bytearra
 
 
 def _feedback_servo(columns: TakeColumns, joint: int) -> bool:
-    """True when this axis is an SM105BL and has no AS5600 or INA226.
+    """True when this axis is an SM105BL and has no AS5600.
 
-    The angle, when it arrives, is the servo's own feedback in ``corr``
-    with ``as_ok``. ``mag`` 255, ``map_ok`` false and a silent current
-    reading are how that joint is recorded, not a broken encoder.
-    A take that never wrote ``servo`` keeps the older sensor path.
+    The angle is the servo's present position in ``corr`` with ``as_ok``.
+    Voltage and current are that same reply in ``volt`` and ``amp``.
+    ``ina_ok`` means the reply arrived, so the power detector can use it.
+    ``mag`` 255 and ``map_ok`` false are how the joint is recorded, not a
+    broken encoder. A take that never wrote ``servo`` keeps the older path.
     """
     context = getattr(columns, "context", None)
     servos = getattr(context, "servos", None) if context is not None else None
@@ -914,23 +916,15 @@ def _detect_tracking(
     return stats, offset_finding
 
 
-def _detect_power(columns: TakeColumns, flags: _Flags, joint: int, feedback: bool = False) -> dict[str, Any]:
-    """Over-current and rail sag on one axis's INA226.
+def _detect_power(columns: TakeColumns, flags: _Flags, joint: int) -> dict[str, Any]:
+    """Over-current and rail sag on one axis.
 
-    An SM105BL has no INA226. The file may still carry amp 0 and a bus
-    volt; those are not a current sensor and must not become findings.
+    RDS51150 reads an INA226. SM105BL has no INA226, but the servo puts
+    its own voltage (0.1 V steps) and current (6.5 mA steps) in the same
+    ``volt`` / ``amp`` fields and sets ``ina_ok`` when that reply arrived.
+    Both sensors use these thresholds. A row with ``ina_ok`` clear is not
+    a current sample. Magnet and AGC stay on the presence detector.
     """
-    if feedback:
-        return {
-            "amp_mean": None,
-            "amp_p99": None,
-            "amp_max": None,
-            "amp_max_index": None,
-            "volt_powered_median": None,
-            "volt_powered_min": None,
-            "volt_sag_samples": 0,
-            "watt_max": None,
-        }
     lane = f"j{joint}"
     amp = columns.joint_float["amp"][joint]
     volt = columns.joint_float["volt"][joint]

@@ -31,7 +31,7 @@ type JointProps = {
   stats: LabJointStats[];
   thresholds: Record<string, number>;
   focusJoint: number;
-  /** Servo model per axis. SM105BL has no magnet and no INA226. */
+  /** Servo model per axis. SM105BL hides magnet and AGC. Current and voltage stay. */
   servos?: string[];
   onFocusJoint: (joint: number) => void;
   onPickIndex: (index: number) => void;
@@ -120,30 +120,22 @@ export const JointTable = memo(function JointTable({ stats, thresholds: th, focu
                   </td>
                   <td className={cls(item.jump_count > 0 ? "warn" : undefined)}>{item.jump_count}</td>
                   <td>
-                    {feedback ? (
-                      L.dash
+                    {formatNumber(item.power.amp_p99, 3)}
+                    {" / "}
+                    {item.power.amp_max_index != null ? (
+                      <button
+                        type="button"
+                        className={`lab-take-link ${cls(ampTone) ?? ""}`}
+                        onClick={() => onPickIndex(item.power.amp_max_index as number)}
+                      >
+                        {formatNumber(item.power.amp_max, 3)}
+                      </button>
                     ) : (
-                      <>
-                        {formatNumber(item.power.amp_p99, 3)}
-                        {" / "}
-                        {item.power.amp_max_index != null ? (
-                          <button
-                            type="button"
-                            className={`lab-take-link ${cls(ampTone) ?? ""}`}
-                            onClick={() => onPickIndex(item.power.amp_max_index as number)}
-                          >
-                            {formatNumber(item.power.amp_max, 3)}
-                          </button>
-                        ) : (
-                          formatNumber(item.power.amp_max, 3)
-                        )}
-                      </>
+                      formatNumber(item.power.amp_max, 3)
                     )}
                   </td>
-                  <td className={cls(!feedback && item.power.volt_sag_samples > 0 ? "warn" : undefined)}>
-                    {feedback
-                      ? L.dash
-                      : `${formatNumber(item.power.volt_powered_median, 2)} / ${formatNumber(item.power.volt_powered_min, 2)}`}
+                  <td className={cls(item.power.volt_sag_samples > 0 ? "warn" : undefined)}>
+                    {`${formatNumber(item.power.volt_powered_median, 2)} / ${formatNumber(item.power.volt_powered_min, 2)}`}
                   </td>
                   <td>
                     {item.crit ? <span style={{ color: SEV_COLOR[3] }}>{item.crit}</span> : null}

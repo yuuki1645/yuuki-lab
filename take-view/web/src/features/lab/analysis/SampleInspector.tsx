@@ -37,7 +37,10 @@ function num(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** SM105BL reports its own angle. Magnet and INA cells are not faults. */
+/**
+ * SM105BL は自分の角度・電圧・電流を返す。磁石・マップ・ina_ok の色は付けない。
+ * 電流と電圧は INA226 と同じしきい値で色を付ける。
+ */
 function feedbackServo(analysis: LabAnalysis, joint: number): boolean {
   return (analysis.context?.servos?.[joint] ?? "") === "SM105BL";
 }
@@ -126,14 +129,12 @@ export const SampleInspector = memo(function SampleInspector({
         return deviation >= th.track_warn_deg ? "warn" : undefined;
       }
       case "amp": {
-        if (feedbackServo(analysis, joint)) return undefined;
         const amp = num(at(row, "amp", joint));
         if (amp == null) return undefined;
         if (amp >= th.amp_crit) return "bad";
         return amp >= th.amp_warn ? "warn" : undefined;
       }
       case "volt": {
-        if (feedbackServo(analysis, joint)) return undefined;
         const volt = num(at(row, "volt", joint));
         const ref = stats?.power.volt_powered_median;
         if (volt == null || ref == null) return undefined;

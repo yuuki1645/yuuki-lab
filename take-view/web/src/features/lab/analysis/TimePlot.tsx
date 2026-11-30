@@ -32,9 +32,7 @@ import {
   type View,
 } from "./plotMath";
 import {
-  displayDegToRadians,
-  formatAnglePair,
-  formatAngleSpan,
+  formatAngleCells,
   formatDegreeSpan,
   formatDegrees,
   presentWindow,
@@ -102,12 +100,11 @@ function geometry(width: number, height: number, showAxis: boolean): Geometry {
 
 /**
  * 凡例の数値枠を ch で予約する。ポインタ先の桁数では変えない。
+ * 関節角は別マスなので、ここは度だけの系列と、単位のない系列だけを見る。
  * 間引きは「-180.00–-180.00°」が入る幅。度の記号が少し広くても収まるよう余裕を見る。
  */
-function legendValueCh(envelope: boolean, angle: boolean, degrees: boolean): number {
-  if (envelope && angle) return 36;
+function legendValueCh(envelope: boolean, degrees: boolean): number {
   if (envelope) return degrees ? 18 : 16;
-  if (angle) return 22;
   if (degrees) return 9;
   return 10;
 }
@@ -128,6 +125,93 @@ function orderLegs(lines: PlotLine[]): PlotLine[] | null {
   const right = [0, 1, 2, 3, 4].map((joint) => byJoint.get(joint));
   if (left.some((line) => !line) || right.some((line) => !line)) return null;
   return [...(left as PlotLine[]), ...(right as PlotLine[])];
+}
+
+type LegendEntry = {
+  line: PlotLine;
+  text: string;
+  cells: string[] | null;
+  off: boolean;
+};
+
+/**
+ * 関節角の凡例。行が系列、列が単位。
+ * 間引き中は「度」と「rad」の下に、最小と最大をそれぞれ囲んで置く。
+ * 1本の「0.1–0.1° (0.002–0.002 rad)」に戻さない。どの数がどの見出しか、行で揃えて読む。
+ */
+function AngleLegend({
+  entries,
+  envelope,
+  onToggle,
+}: {
+  entries: LegendEntry[];
+  envelope: boolean;
+  onToggle: (key: string) => void;
+}) {
+  const captions = envelope
+    ? [`${L.deg} ${L.legendMin}`, `${L.deg} ${L.legendMax}`, `${L.rad} ${L.legendMin}`, `${L.rad} ${L.legendMax}`]
+    : [L.deg, L.rad];
+  return (
+    <ul className={envelope ? "lab-legend is-angle is-span" : "lab-legend is-angle"}>
+      <li className="lab-angle-units">
+        <span />
+        <span className="lab-angle-colhead is-deg" style={envelope ? { gridColumn: "span 2" } : undefined}>
+          {L.deg}
+        </span>
+        {envelope ? <span className="lab-angle-gap" aria-hidden /> : null}
+        <span className="lab-angle-colhead is-rad" style={envelope ? { gridColumn: "span 2" } : undefined}>
+          {L.rad}
+        </span>
+      </li>
+      {envelope ? (
+        <li className="lab-angle-units is-sub">
+          <span />
+          <span className="lab-angle-colnote">{L.legendMin}</span>
+          <span className="lab-angle-colnote">{L.legendMax}</span>
+          <span className="lab-angle-gap" aria-hidden />
+          <span className="lab-angle-colnote">{L.legendMin}</span>
+          <span className="lab-angle-colnote">{L.legendMax}</span>
+        </li>
+      ) : null}
+      {entries.map(({ line, cells, off }) => {
+        const shown = cells ?? [];
+        const degCells = envelope ? shown.slice(0, 2) : shown.slice(0, 1);
+        const radCells = envelope ? shown.slice(2, 4) : shown.slice(1, 2);
+        const swatch = line.dash
+          ? `repeating-linear-gradient(90deg, ${line.color} 0 4px, transparent 4px 7px)`
+          : line.color;
+        return (
+          <li key={line.key}>
+            <button
+              type="button"
+              className={off ? "lab-legend-item is-off" : "lab-legend-item"}
+              onClick={() => onToggle(line.key)}
+            >
+              <span className="lab-legend-name">
+                <span className="lab-legend-swatch" style={{ background: swatch }} />
+                <span className="lab-legend-label">{line.label}</span>
+              </span>
+              {degCells.map((cell, index) => (
+                <span key={`deg-${index}`} className="lab-angle-box is-deg" title={cell ? captions[index] : undefined}>
+                  {cell || "\u00a0"}
+                </span>
+              ))}
+              {envelope ? <span className="lab-angle-gap" aria-hidden /> : null}
+              {radCells.map((cell, index) => (
+                <span
+                  key={`rad-${index}`}
+                  className="lab-angle-box is-rad"
+                  title={cell ? captions[degCells.length + index] : undefined}
+                >
+                  {cell || "\u00a0"}
+                </span>
+              ))}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /** Decimal places for value tick labels from their spacing. */
@@ -533,35 +617,33 @@ export const TimePlot = memo(function TimePlot(props: Props) {
   // 凡例はカーソル（ホバー優先）。枠の幅はモードだけで決め、値では変えない。
   const legendT = hoverT ?? cursorT;
   const envelope = data?.mode === "envelope";
-  const valueCh = legendValueCh(envelope, Boolean(angle), unit === L.deg);
+  const valueCh = legendValueCh(envelope, unit === L.deg);
   // 左脚を左列、右脚を右列。grid-auto-flow: column が左から埋める。
   const legLines = orderLegs(lines);
   const legendLines = isStates ? [] : (legLines ?? lines);
   const legend = legendLines.map((line) => {
     const point = legendT != null && data ? valueAt(data, line.key, legendT) : null;
+    // 関節角は度と rad を別マスにする。1本の文字列にすると、どの数がどの単位か読めない。
+    if (angle) {
+      return { line, text: "", cells: formatAngleCells(point, envelope, angle, uprightDeg), off: hidden.has(line.key) };
+    }
     let text = "";
     if (point) {
       const min = point.min;
       const max = point.max;
       // 間引き中は最小と最大が同じでも範囲の形を保つ。1個に戻すと枠が縮む。
       if (envelope && min != null && max != null && Number.isFinite(min) && Number.isFinite(max)) {
-        text = angle
-          ? formatAngleSpan(min, max, displayDegToRadians(min, angle, uprightDeg), displayDegToRadians(max, angle, uprightDeg))
-          : unit === L.deg
+        text =
+          unit === L.deg
             ? formatDegreeSpan(min, max, digits)
             : `${formatNumber(min, digits)}\u2013${formatNumber(max, digits)}`;
-      } else if (angle) {
-        text =
-          point.value == null
-            ? L.missing
-            : formatAnglePair(point.value, displayDegToRadians(point.value, angle, uprightDeg));
       } else if (unit === L.deg) {
         text = point.value == null ? L.missing : formatDegrees(point.value, digits);
       } else {
         text = point.value == null ? L.missing : formatNumber(point.value, digits);
       }
     }
-    return { line, text, off: hidden.has(line.key) };
+    return { line, text, cells: null as string[] | null, off: hidden.has(line.key) };
   });
 
   return (
@@ -572,30 +654,34 @@ export const TimePlot = memo(function TimePlot(props: Props) {
           {unit ? <span className="lab-plot-unit">{unit}</span> : null}
           {loading ? <span className="lab-plot-loading" aria-hidden /> : null}
         </h4>
-        <ul className={legLines ? "lab-legend is-wide is-legs" : lines.length >= 6 ? "lab-legend is-wide" : "lab-legend"}>
-          {legend.map(({ line, text, off }) => (
-            <li key={line.key}>
-              <button
-                type="button"
-                className={off ? "lab-legend-item is-off" : "lab-legend-item"}
-                onClick={() => onToggleLine(line.key)}
-              >
-                <span
-                  className="lab-legend-swatch"
-                  style={{
-                    background: line.dash
-                      ? `repeating-linear-gradient(90deg, ${line.color} 0 4px, transparent 4px 7px)`
-                      : line.color,
-                  }}
-                />
-                <span className="lab-legend-label">{line.label}</span>
-                <span className="lab-legend-value" style={{ width: `${valueCh}ch` }}>
-                  {text}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        {angle ? (
+          <AngleLegend entries={legend} envelope={envelope} onToggle={onToggleLine} />
+        ) : (
+          <ul className={legLines ? "lab-legend is-wide is-legs" : lines.length >= 6 ? "lab-legend is-wide" : "lab-legend"}>
+            {legend.map(({ line, text, off }) => (
+              <li key={line.key}>
+                <button
+                  type="button"
+                  className={off ? "lab-legend-item is-off" : "lab-legend-item"}
+                  onClick={() => onToggleLine(line.key)}
+                >
+                  <span
+                    className="lab-legend-swatch"
+                    style={{
+                      background: line.dash
+                        ? `repeating-linear-gradient(90deg, ${line.color} 0 4px, transparent 4px 7px)`
+                        : line.color,
+                    }}
+                  />
+                  <span className="lab-legend-label">{line.label}</span>
+                  <span className="lab-legend-value" style={{ width: `${valueCh}ch` }}>
+                    {text}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </header>
       <div className="lab-plot-frame" ref={frameRef} style={{ height }}>
         <canvas ref={baseRef} className="lab-plot-canvas" />

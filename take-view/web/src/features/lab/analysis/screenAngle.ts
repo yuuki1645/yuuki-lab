@@ -87,6 +87,40 @@ export function formatAngleSpan(
   return `${formatDegreeSpan(minDeg, maxDeg, 1)} (${formatNumber(minRad, 3)}\u2013${formatNumber(maxRad, 3)} rad)`;
 }
 
+/**
+ * 凡例の1系列を、見出しごとのマスへ分ける。
+ *
+ * 間引き中は4マス。[度の最小, 度の最大, radの最小, radの最大]。
+ * 1点のときは2マス。[度, rad]。
+ * カーソルが無いときは空文字。欠測はダッシュ。マス数はモードで固定し、桁で変えない。
+ */
+export function formatAngleCells(
+  point: { value: number | null; min?: number | null; max?: number | null } | null,
+  envelope: boolean,
+  display: AngleDisplay,
+  uprightDeg: number
+): string[] {
+  const slots = envelope ? 4 : 2;
+  if (!point) return Array.from({ length: slots }, () => "");
+  const min = point.min;
+  const max = point.max;
+  if (envelope && min != null && max != null && Number.isFinite(min) && Number.isFinite(max)) {
+    return [
+      formatDegrees(min, 1),
+      formatDegrees(max, 1),
+      formatNumber(displayDegToRadians(min, display, uprightDeg), 3),
+      formatNumber(displayDegToRadians(max, display, uprightDeg), 3),
+    ];
+  }
+  if (!envelope && point.value != null && Number.isFinite(point.value)) {
+    return [
+      formatDegrees(point.value, 1),
+      formatNumber(displayDegToRadians(point.value, display, uprightDeg), 3),
+    ];
+  }
+  return Array.from({ length: slots }, () => "\u2014");
+}
+
 function mapValues(
   values: Array<number | null> | undefined,
   convert: (rad: number) => number

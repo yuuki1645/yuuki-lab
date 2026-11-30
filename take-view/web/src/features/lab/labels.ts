@@ -355,6 +355,9 @@ export const L = {
   sFootRbr: "\u53f3 \u304b\u304b\u3068\u53f3",
   refUprightG: "\u76f4\u7acb",
   rad: "rad",
+  /* 関節角の凡例。度と rad、間引き中の最小と最大を別の見出しにする。 */
+  legendMin: "\u6700\u5c0f",
+  legendMax: "\u6700\u5927",
 } as const;
 
 export const MAG_LABEL: Record<number, string> = {

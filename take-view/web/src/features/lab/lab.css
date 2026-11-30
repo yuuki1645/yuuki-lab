@@ -658,6 +658,11 @@
   font-weight: 600;
 }
 
+/* 関節角の表はタイトルの横に置かず、見出しの下へ全幅で折り返す。 */
+.lab-plot-head:has(> .lab-legend.is-angle) > .lab-plot-title {
+  flex: 1 0 100%;
+}
+
 .lab-plot-unit {
   color: var(--text-muted);
   font-weight: 400;
@@ -763,6 +768,115 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
+}
+
+/*
+ * 関節角の凡例。系列が行、度と rad が列。
+ * 間引き中は各単位の下に最小と最大のマスを置く。数値は枠の中だけを見る。
+ */
+.lab-legend.is-angle {
+  /* タイトルの次の行に置き、枠は表の幅で止める。狭いパネルでは横にスクロールする。 */
+  flex: 0 1 auto;
+  align-self: flex-start;
+  display: grid;
+  grid-template-columns: max-content max-content max-content;
+  column-gap: 0.4rem;
+  row-gap: 0.18rem;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  margin: 0.28rem 0 0.1rem;
+  padding: 0.4rem 0.55rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  overflow-x: auto;
+}
+
+.lab-legend.is-angle.is-span {
+  grid-template-columns: max-content max-content max-content 0.7rem max-content max-content;
+}
+
+.lab-legend.is-angle > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.lab-legend.is-angle .lab-legend-item {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  width: auto;
+  max-width: none;
+  padding: 0.05rem 0.08rem;
+}
+
+.lab-legend.is-angle:not(.is-span) > .lab-angle-units,
+.lab-legend.is-angle > .lab-angle-units.is-sub {
+  padding-bottom: 0.18rem;
+  margin-bottom: 0.04rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.lab-angle-colhead {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.45;
+  border-radius: 999px;
+}
+
+.lab-angle-colhead.is-deg {
+  color: #ffd27a;
+  background: rgba(255, 176, 32, 0.16);
+}
+
+.lab-angle-colhead.is-rad {
+  color: #b9d7ff;
+  background: rgba(77, 166, 255, 0.16);
+}
+
+.lab-angle-colnote {
+  text-align: center;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+}
+
+.lab-legend.is-angle .lab-legend-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 6.6rem;
+  padding-right: 0.25rem;
+  white-space: nowrap;
+}
+
+.lab-angle-box {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 10ch;
+  min-height: 1.45rem;
+  padding: 0.08rem 0.42rem;
+  border: 1px solid rgba(255, 176, 32, 0.5);
+  border-radius: 5px;
+  background: rgba(255, 176, 32, 0.08);
+  color: var(--text);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.lab-angle-box.is-rad {
+  min-width: 9ch;
+  border-color: rgba(77, 166, 255, 0.55);
+  background: rgba(77, 166, 255, 0.1);
 }
 
 .lab-plot-frame {

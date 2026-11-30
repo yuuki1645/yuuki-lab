@@ -889,24 +889,35 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
               ))}
             </div>
           ) : (
-            <div className="lab-joint-chips" role="tablist" aria-label={L.jointPick}>
-              {analysis.joint_stats.map((item) => {
-                const worst = item.crit ? 3 : item.warn ? 2 : 0;
-                return (
-                  <button
-                    key={item.index}
-                    type="button"
-                    role="tab"
-                    aria-selected={item.index === joint}
-                    className={item.index === joint ? "lab-joint-chip is-on" : "lab-joint-chip"}
-                    onClick={() => focusJoint(item.index)}
-                    title={item.name}
-                  >
-                    <span className="lab-sev-dot" style={{ background: worst ? SEV_COLOR[worst] : "rgba(61, 220, 132, 0.7)" }} />
-                    {item.index} {item.name}
-                  </button>
-                );
-              })}
+            <div className="lab-joint-legs" role="tablist" aria-label={L.jointPick}>
+              {/* 右 0–4、左 5–9。折り返しで左右が混ざらないよう、脚ごとに1行。 */}
+              {(
+                [
+                  [L.groupRight, analysis.joint_stats.filter((item) => item.index < 5)],
+                  [L.groupLeft, analysis.joint_stats.filter((item) => item.index >= 5)],
+                ] as const
+              ).map(([label, items]) => (
+                <div key={label} className="lab-joint-row">
+                  <span className="lab-joint-row-label">{label}：</span>
+                  {items.map((item) => {
+                    const worst = item.crit ? 3 : item.warn ? 2 : 0;
+                    return (
+                      <button
+                        key={item.index}
+                        type="button"
+                        role="tab"
+                        aria-selected={item.index === joint}
+                        className={item.index === joint ? "lab-joint-chip is-on" : "lab-joint-chip"}
+                        onClick={() => focusJoint(item.index)}
+                        title={item.name}
+                      >
+                        <span className="lab-sev-dot" style={{ background: worst ? SEV_COLOR[worst] : "rgba(61, 220, 132, 0.7)" }} />
+                        {item.index} {item.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           )}
 

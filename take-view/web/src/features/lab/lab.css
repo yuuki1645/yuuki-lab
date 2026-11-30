@@ -598,6 +598,28 @@
   margin-top: 0.5rem;
 }
 
+/* 関節の選択。1行が右脚、2行が左脚。チップ自体の見た目は変えない。 */
+.lab-joint-legs {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+}
+
+.lab-joint-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.5rem;
+}
+
+.lab-joint-row-label {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
 .lab-joint-chip {
   display: inline-flex;
   align-items: center;

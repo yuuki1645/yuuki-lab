@@ -688,10 +688,23 @@
   list-style: none;
 }
 
+/* 色が多い凡例は列数をパネル幅だけで決める。数値の長さでは折り返さない。 */
+.lab-legend.is-wide {
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: 0.05rem 0.75rem;
+}
+
+.lab-legend.is-wide > li {
+  min-width: 0;
+}
+
 .lab-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  max-width: 100%;
   padding: 0.05rem 0.3rem;
   border: 0;
   border-radius: 4px;
@@ -700,6 +713,11 @@
   cursor: pointer;
   font: inherit;
   font-size: var(--text-xs);
+}
+
+.lab-legend.is-wide .lab-legend-item {
+  display: flex;
+  width: 100%;
 }
 
 .lab-legend-item:hover {
@@ -722,10 +740,22 @@
   color: var(--text-muted);
 }
 
+.lab-legend.is-wide .lab-legend-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 幅はインラインの ch。桁や「欠測」で伸び縮みさせない。 */
 .lab-legend-value {
-  min-width: 4.5rem;
+  flex: 0 0 auto;
+  overflow: hidden;
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
   font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .lab-plot-frame {

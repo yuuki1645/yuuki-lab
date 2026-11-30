@@ -100,6 +100,18 @@ function geometry(width: number, height: number, showAxis: boolean): Geometry {
   };
 }
 
+/**
+ * 凡例の数値枠を ch で予約する。ポインタ先の桁数では変えない。
+ * 間引きは「-180.00–-180.00°」が入る幅。度の記号が少し広くても収まるよう余裕を見る。
+ */
+function legendValueCh(envelope: boolean, angle: boolean, degrees: boolean): number {
+  if (envelope && angle) return 36;
+  if (envelope) return degrees ? 18 : 16;
+  if (angle) return 22;
+  if (degrees) return 9;
+  return 10;
+}
+
 /** Decimal places for value tick labels from their spacing. */
 function tickDigits(ticks: number[]): number {
   if (ticks.length < 2) return 2;
@@ -500,23 +512,23 @@ export const TimePlot = memo(function TimePlot(props: Props) {
     }
   };
 
-  // Legend values follow the hover line, else the pinned cursor.
+  // 凡例はカーソル（ホバー優先）。枠の幅はモードだけで決め、値では変えない。
   const legendT = hoverT ?? cursorT;
+  const envelope = data?.mode === "envelope";
+  const valueCh = legendValueCh(envelope, Boolean(angle), unit === L.deg);
   const legend = (isStates ? [] : lines).map((line) => {
     const point = legendT != null && data ? valueAt(data, line.key, legendT) : null;
     let text = "";
     if (point) {
-      if (point.min != null && point.max != null && data?.mode === "envelope" && point.min !== point.max) {
+      const min = point.min;
+      const max = point.max;
+      // 間引き中は最小と最大が同じでも範囲の形を保つ。1個に戻すと枠が縮む。
+      if (envelope && min != null && max != null && Number.isFinite(min) && Number.isFinite(max)) {
         text = angle
-          ? formatAngleSpan(
-              point.min,
-              point.max,
-              displayDegToRadians(point.min, angle, uprightDeg),
-              displayDegToRadians(point.max, angle, uprightDeg)
-            )
+          ? formatAngleSpan(min, max, displayDegToRadians(min, angle, uprightDeg), displayDegToRadians(max, angle, uprightDeg))
           : unit === L.deg
-            ? formatDegreeSpan(point.min, point.max, digits)
-            : `${formatNumber(point.min, digits)}\u2013${formatNumber(point.max, digits)}`;
+            ? formatDegreeSpan(min, max, digits)
+            : `${formatNumber(min, digits)}\u2013${formatNumber(max, digits)}`;
       } else if (angle) {
         text =
           point.value == null
@@ -539,7 +551,7 @@ export const TimePlot = memo(function TimePlot(props: Props) {
           {unit ? <span className="lab-plot-unit">{unit}</span> : null}
           {loading ? <span className="lab-plot-loading" aria-hidden /> : null}
         </h4>
-        <ul className="lab-legend">
+        <ul className={lines.length >= 6 ? "lab-legend is-wide" : "lab-legend"}>
           {legend.map(({ line, text, off }) => (
             <li key={line.key}>
               <button
@@ -556,7 +568,9 @@ export const TimePlot = memo(function TimePlot(props: Props) {
                   }}
                 />
                 <span className="lab-legend-label">{line.label}</span>
-                {text ? <span className="lab-legend-value">{text}</span> : null}
+                <span className="lab-legend-value" style={{ width: `${valueCh}ch` }}>
+                  {text}
+                </span>
               </button>
             </li>
           ))}

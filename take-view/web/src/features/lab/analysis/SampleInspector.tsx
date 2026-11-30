@@ -12,7 +12,7 @@ import { KIND_LABEL, L, LANE_LABEL, MAG_LABEL, SEVERITY_LABEL } from "../labels"
 import type { LabAnalysis, LabGamepadSample, LabPolicySample, LabSample } from "../types";
 import { SEV_COLOR } from "./canvas";
 import { formatClock, formatNumber, formatOffset } from "./plotMath";
-import { formatAnglePair, radiansToDisplayDeg, uprightDegOf } from "./screenAngle";
+import { formatAnglePair, formatDegrees, radiansToDisplayDeg, uprightDegOf } from "./screenAngle";
 
 type Props = {
   sample: LabSample | null;
@@ -285,9 +285,12 @@ export const SampleInspector = memo(function SampleInspector({
                   const className = [cellTone ? `lab-cell-${cellTone}` : "", missing ? "lab-cell-missing" : ""]
                     .filter(Boolean)
                     .join(" ");
+                  const degrees = cell.key === "cmd" || cell.key === "raw" || cell.key === "unwrap" || cell.key === "corr" || cell.key === "err";
                   return (
                     <td key={cell.key} className={className || undefined} title={missing ? undefined : String(cell.value)}>
-                      {cellText(cell.value, cell.key === "agc" ? 0 : 4)}
+                      {degrees && typeof cell.value === "number"
+                        ? formatDegrees(cell.value, 4)
+                        : cellText(cell.value, cell.key === "agc" ? 0 : 4)}
                     </td>
                   );
                 })}

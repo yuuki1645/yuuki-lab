@@ -58,10 +58,21 @@ export function displayDegToRadians(deg: number, display: AngleDisplay, uprightD
   return fromUpright * DEG_TO_RAD;
 }
 
-/** 「30.0度 (0.524 rad)」。度が無ければダッシュ。ラジアンが無ければ度だけ。 */
+/** 「28.65°」。度の数値の直後に記号を付ける。無ければダッシュ。 */
+export function formatDegrees(value: number | null | undefined, digits: number): string {
+  if (value == null || !Number.isFinite(value)) return "\u2014";
+  return `${formatNumber(value, digits)}\u00b0`;
+}
+
+/** 「28.4–29.1°」。範囲のうしろに一度だけ付ける。 */
+export function formatDegreeSpan(min: number, max: number, digits: number): string {
+  return `${formatNumber(min, digits)}\u2013${formatNumber(max, digits)}\u00b0`;
+}
+
+/** 「30.0° (0.524 rad)」。度が無ければダッシュ。ラジアンが無ければ度だけ。 */
 export function formatAnglePair(deg: number | null | undefined, rad: number | null | undefined): string {
   if (deg == null || !Number.isFinite(deg)) return "\u2014";
-  const head = `${formatNumber(deg, 1)}\u5ea6`;
+  const head = formatDegrees(deg, 1);
   if (rad == null || !Number.isFinite(rad)) return head;
   return `${head} (${formatNumber(rad, 3)} rad)`;
 }
@@ -73,7 +84,7 @@ export function formatAngleSpan(
   minRad: number,
   maxRad: number
 ): string {
-  return `${formatNumber(minDeg, 1)}\u2013${formatNumber(maxDeg, 1)}\u5ea6 (${formatNumber(minRad, 3)}\u2013${formatNumber(maxRad, 3)} rad)`;
+  return `${formatDegreeSpan(minDeg, maxDeg, 1)} (${formatNumber(minRad, 3)}\u2013${formatNumber(maxRad, 3)} rad)`;
 }
 
 function mapValues(

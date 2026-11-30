@@ -366,6 +366,8 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           digits: panel.digits,
           angle: panel.angle,
           uprightDeg: panel.angle === "screen" ? uprightDeg : 0,
+          // すでに度の系列。ラジアンから直す系列は formatAnglePair が ° を付ける。
+          degrees: panel.unit === L.deg && !panel.angle,
         }))
       ),
     [panels, uprightDeg]

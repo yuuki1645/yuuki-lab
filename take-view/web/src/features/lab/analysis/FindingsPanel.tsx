@@ -10,7 +10,7 @@ import { KIND_HINT, KIND_LABEL, L, LANE_LABEL, MAG_LABEL, SEVERITY_LABEL, THRESH
 import type { LabFinding, LabInterval } from "../types";
 import { SEV_COLOR } from "./canvas";
 import { formatNumber, formatOffset, formatPct } from "./plotMath";
-import { formatAnglePair, radiansToDisplayDeg } from "./screenAngle";
+import { formatAnglePair, formatDegrees, radiansToDisplayDeg } from "./screenAngle";
 
 type Scope = "all" | "joints" | "system";
 type Sort = "severity" | "time";
@@ -29,9 +29,9 @@ type Props = {
 
 /** Units of peak_value per kind, so "3.94" reads as "3.94 A". */
 const PEAK_UNIT: Record<string, string> = {
-  tracking: L.deg,
-  track_offset: L.deg,
-  jump: L.deg,
+  tracking: "\u00b0",
+  track_offset: "\u00b0",
+  jump: "\u00b0",
   overcurrent: "A",
   undervolt: "V",
   rx_gap: L.sec,
@@ -46,6 +46,7 @@ function peakText(kind: string, value: number): string {
     return formatAnglePair(radiansToDisplayDeg(value, "delta", 0), value);
   }
   const unit = PEAK_UNIT[kind];
+  if (unit === "\u00b0") return formatDegrees(value, 3);
   if (unit) return `${formatNumber(value, 3)} ${unit}`;
   return formatNumber(value, 3);
 }
@@ -61,7 +62,7 @@ function detailLines(finding: LabFinding, jointNames: string[]): string[] {
   const detail = finding.detail;
   const unit = PEAK_UNIT[finding.kind];
   if (finding.kind === "track_offset" && detail.median_deg != null) {
-    out.push(`${L.median} ${detail.median_deg > 0 ? "+" : ""}${formatNumber(detail.median_deg, 2)}${L.deg}`);
+    out.push(`${L.median} ${detail.median_deg > 0 ? "+" : ""}${formatDegrees(detail.median_deg, 2)}`);
   } else if (finding.peak_value != null && (unit || finding.kind === "policy_clip" || finding.kind === "policy_diverge")) {
     out.push(`${L.peak} ${peakText(finding.kind, finding.peak_value)}`);
   }

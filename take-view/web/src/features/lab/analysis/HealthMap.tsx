@@ -14,6 +14,7 @@ import { KIND_LABEL, L, LANE_LABEL, SEVERITY_LABEL, fmt } from "../labels";
 import type { LabAnalysis, LabHealthLane } from "../types";
 import { LABEL_FONT, MONO_FONT, SEV_COLOR, readTheme, setupCanvas, useElementWidth } from "./canvas";
 import { formatNumber, formatOffset, timeTicks, type View } from "./plotMath";
+import { formatDegrees } from "./screenAngle";
 
 type Props = {
   analysis: LabAnalysis;
@@ -175,7 +176,7 @@ export const HealthMap = memo(function HealthMap({
     ctx.fillStyle = "rgba(255, 209, 102, 0.9)";
     ctx.fillText(`${L.overviewAmp} ${formatNumber(ampMax, 2)} A`, 6, 3);
     ctx.fillStyle = "#ff7a7a";
-    ctx.fillText(`${L.overviewErr} ${formatNumber(errMax, 1)}${L.deg}`, 6, 17);
+    ctx.fillText(`${L.overviewErr} ${formatDegrees(errMax, 1)}`, 6, 17);
 
     // Event ticks: errors full height, warnings half.
     for (const event of analysis.events) {

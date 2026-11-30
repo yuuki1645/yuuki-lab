@@ -35,6 +35,8 @@ import {
   displayDegToRadians,
   formatAnglePair,
   formatAngleSpan,
+  formatDegreeSpan,
+  formatDegrees,
   presentWindow,
   radiansToDisplayDeg,
   type AngleDisplay,
@@ -75,8 +77,8 @@ type Props = {
   onToggleLine: (key: string) => void;
 };
 
-/** Plot area insets in CSS pixels. Left leaves room for value ticks / row labels. */
-const PAD_LEFT = 64;
+/** Plot area insets in CSS pixels. Left leaves room for value ticks, including a degree mark. */
+const PAD_LEFT = 72;
 const PAD_RIGHT = 12;
 const PAD_TOP = 8;
 const AXIS_H = 18;
@@ -330,7 +332,9 @@ export const TimePlot = memo(function TimePlot(props: Props) {
       ctx.font = MONO_FONT;
       const yTicks = niceTicks(lo, hi, Math.max(2, Math.floor(plotH / 34)));
       const places = tickDigits(yTicks);
-      for (const tick of yTicks) ctx.fillText(tick.toFixed(places), g.left - 6, y(tick));
+      // 度の軸だけ目盛りに ° を付ける。電流や時刻の軸には付けない。
+      const mark = angle || unit === L.deg ? "\u00b0" : "";
+      for (const tick of yTicks) ctx.fillText(`${tick.toFixed(places)}${mark}`, g.left - 6, y(tick));
     }
 
     ctx.strokeStyle = theme.grid;
@@ -350,6 +354,8 @@ export const TimePlot = memo(function TimePlot(props: Props) {
     markers,
     activeSpans,
     showAxis,
+    angle,
+    unit,
   ]);
 
   // ----- overlay layer -------------------------------------------------
@@ -508,12 +514,16 @@ export const TimePlot = memo(function TimePlot(props: Props) {
               displayDegToRadians(point.min, angle, uprightDeg),
               displayDegToRadians(point.max, angle, uprightDeg)
             )
-          : `${formatNumber(point.min, digits)}\u2013${formatNumber(point.max, digits)}`;
+          : unit === L.deg
+            ? formatDegreeSpan(point.min, point.max, digits)
+            : `${formatNumber(point.min, digits)}\u2013${formatNumber(point.max, digits)}`;
       } else if (angle) {
         text =
           point.value == null
             ? L.missing
             : formatAnglePair(point.value, displayDegToRadians(point.value, angle, uprightDeg));
+      } else if (unit === L.deg) {
+        text = point.value == null ? L.missing : formatDegrees(point.value, digits);
       } else {
         text = point.value == null ? L.missing : formatNumber(point.value, digits);
       }

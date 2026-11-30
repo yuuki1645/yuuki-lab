@@ -10,7 +10,10 @@ import { L, MAG_LABEL, SEVERITY_LABEL, fmt } from "../labels";
 import type { LabRangeStats, LabRows } from "../types";
 import { channelLabel } from "./panels";
 import { formatNumber, formatOffset } from "./plotMath";
-import { angleDisplayOf, formatAnglePair, radiansToDisplayDeg, type AngleDisplay } from "./screenAngle";
+import { angleDisplayOf, formatAnglePair, formatDegrees, radiansToDisplayDeg, type AngleDisplay } from "./screenAngle";
+
+/** 記録がすでに度の欄。ラジアンから直す欄は angleDisplayOf が別に持つ。 */
+const DEGREE_FIELDS = new Set(["cmd", "corr", "raw", "unwrap", "err"]);
 
 type Tone = "bad" | "warn" | undefined;
 
@@ -45,6 +48,7 @@ function cellValue(channel: string, value: number | null, uprightDeg: number): s
   const angle = angleDisplayOf(channel);
   if (angle) return formatAnglePair(radiansToDisplayDeg(value, angle, angle === "screen" ? uprightDeg : 0), value);
   const field = channel.split(".")[1];
+  if (DEGREE_FIELDS.has(field)) return formatDegrees(value, 4);
   if (field === "sev") return SEVERITY_LABEL[value] ?? String(value);
   if (field === "mag") return MAG_LABEL[value] ?? String(value);
   if (field === "as_ok" || field === "ina_ok" || field === "map_ok" || field === "ok" || field === "out") {
@@ -153,6 +157,8 @@ type StatChannel = {
   /** Set when the API number is still radians from upright. */
   angle?: AngleDisplay;
   uprightDeg?: number;
+  /** The series is already degrees (cmd, corr, err). The value gets a degree mark. */
+  degrees?: boolean;
 };
 
 /**
@@ -161,7 +167,7 @@ type StatChannel = {
  */
 function showStat(channel: StatChannel, value: number | null | undefined, spread = false): string {
   if (value == null || !Number.isFinite(value)) return formatNumber(value, channel.digits);
-  if (!channel.angle) return formatNumber(value, channel.digits);
+  if (!channel.angle) return channel.degrees ? formatDegrees(value, channel.digits) : formatNumber(value, channel.digits);
   const display: AngleDisplay = spread ? "delta" : channel.angle;
   const upright = display === "screen" ? (channel.uprightDeg ?? 0) : 0;
   return formatAnglePair(radiansToDisplayDeg(value, display, upright), value);

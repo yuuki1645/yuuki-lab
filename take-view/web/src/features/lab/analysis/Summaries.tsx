@@ -9,6 +9,7 @@ import { L, MAG_LABEL, fmt } from "../labels";
 import type { LabAnalysis, LabCommand, LabEventLevel, LabJointStats, LabMarkerEvent } from "../types";
 import { SEV_COLOR } from "./canvas";
 import { formatNumber, formatOffset, formatPct, type View } from "./plotMath";
+import { formatDegrees } from "./screenAngle";
 
 type Tone = "bad" | "warn" | undefined;
 
@@ -105,17 +106,17 @@ export const JointTable = memo(function JointTable({ stats, thresholds: th, focu
                   <td>{formatPct(item.out_ratio)}</td>
                   <td>
                     <span className={cls(medianTone)}>
-                      {median == null ? L.dash : `${median > 0 ? "+" : ""}${formatNumber(median, 2)}`}
+                      {median == null ? L.dash : `${median > 0 ? "+" : ""}${formatDegrees(median, 2)}`}
                     </span>
                     {" / "}
-                    {formatNumber(track.p95_abs_deg, 2)}
+                    {formatDegrees(track.p95_abs_deg, 2)}
                     {" / "}
                     {track.max_index != null ? (
                       <button type="button" className={`lab-take-link ${cls(maxTone) ?? ""}`} onClick={() => onPickIndex(track.max_index as number)}>
-                        {formatNumber(track.max_abs_deg, 2)}
+                        {formatDegrees(track.max_abs_deg, 2)}
                       </button>
                     ) : (
-                      formatNumber(track.max_abs_deg, 2)
+                      formatDegrees(track.max_abs_deg, 2)
                     )}
                   </td>
                   <td className={cls(item.jump_count > 0 ? "warn" : undefined)}>{item.jump_count}</td>

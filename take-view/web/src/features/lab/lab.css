@@ -64,8 +64,15 @@
   text-align: left;
   padding: 0.45rem 0.55rem;
   border-bottom: 1px solid var(--border);
+  /* 列の境。行の線と同じ色で、太くも明るくもしない。左端には引かない。 */
+  border-left: 1px solid var(--border);
   vertical-align: top;
   font-variant-numeric: tabular-nums;
+}
+
+.lab-table th:first-child,
+.lab-table td:first-child {
+  border-left: none;
 }
 
 .lab-table tr.is-selected {
@@ -814,6 +821,13 @@
 .lab-data-table td,
 .lab-stats-table td {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  text-align: right;
+}
+
+/* 数値列の見出しは値と同じ右端に置く。左寄せのままだと列の中で位置がずれる。 */
+.lab-stats-table thead th + th,
+.lab-data-table thead th + th,
+.lab-matrix thead th + th {
   text-align: right;
 }
 

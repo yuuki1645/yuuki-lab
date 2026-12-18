@@ -1,0 +1,104 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="BipedAssembly2">
+
+  <!-- Materials (shared across all assemblies) -->
+  <material name="material">
+    <color rgba="0.627 0.627 0.627 1.0"/>
+  </material>
+  <material name="Lipo">
+    <color rgba="0.910 0.678 0.137 1.0"/>
+  </material>
+
+  <!-- Assembly includes -->
+  <xacro:include filename="$(find BipedAssembly2_description)/urdf/assemblies/SM100_BL_ASM_159_ASM.urdf.xacro"/>
+  <xacro:include filename="$(find BipedAssembly2_description)/urdf/assemblies/BipedAssembly2.urdf.xacro"/>
+
+  <!-- Instantiate assemblies -->
+  <xacro:SM100_BL_ASM_159_ASM prefix=""/>
+  <xacro:BipedAssembly2 prefix=""/>
+
+  <!-- Mount joints (cross-assembly connections) -->
+  <!-- These define how assemblies connect to each other. -->
+  <!-- When swapping a dummy assembly with a real part, -->
+  <!-- update the include + macro call above, and adjust -->
+  <!-- parent/child link names in the mount joint below. -->
+
+  <joint name="left_ankle_pitch" type="revolute">
+    <parent link="L_Shin"/>
+    <child link="L_Ankle"/>
+    <origin xyz="0.000000 0.289850 0.000000" rpy="-3.141593 0.000000 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-1.570796" upper="0.349066" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="right_ankle_pitch" type="revolute">
+    <parent link="R_Shin"/>
+    <child link="R_Ankle"/>
+    <origin xyz="0.000000 0.289850 0.000000" rpy="-3.141593 0.000000 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-1.570796" upper="0.349066" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="left_ankle_roll" type="revolute">
+    <parent link="L_Ankle"/>
+    <child link="L_Foot"/>
+    <origin xyz="0.026500 -0.076850 -0.026500" rpy="0.000000 1.570796 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.523599" upper="0.349066" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="right_ankle_roll" type="revolute">
+    <parent link="R_Ankle"/>
+    <child link="R_Foot"/>
+    <origin xyz="0.026500 -0.076850 -0.026500" rpy="3.141593 1.570796 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.523599" upper="0.349066" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <!-- ROS 2 control: generated generic system -->
+  <ros2_control name="BipedAssembly2_system" type="system">
+    <hardware>
+      <plugin>mock_components/GenericSystem</plugin>
+      <param name="cmd_topic">sim/BipedAssembly2_system/cmd</param>
+      <param name="state_topic">sim/BipedAssembly2_system/state</param>
+    </hardware>
+
+    <joint name="left_ankle_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="left_ankle_roll">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="right_ankle_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="right_ankle_roll">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+  </ros2_control>
+
+</robot>

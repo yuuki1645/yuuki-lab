@@ -10,17 +10,21 @@
 import argparse
 import os
 import sys
+import traceback
 
 from isaaclab.app import AppLauncher
 
 # local imports
 import cli_args  # isort: skip
 import env_cfg_cli  # isort: skip
+import training_video  # isort: skip
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Train an RL agent with RSL-RL.")
 parser.add_argument("--video", action="store_true", default=False, help="Record videos during training.")
 parser.add_argument("--video_length", type=int, default=200, help="Length of the recorded video (in steps).")
+parser.add_argument("--video_every_iterations", type=int, default=None,
+                    help="Ver_002 W&B rollout video period in PPO iterations (default 100; 0 disables).")
 parser.add_argument("--video_interval", type=int, default=2000, help="Interval between video recordings (in steps).")
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
@@ -53,7 +57,16 @@ args_cli, hydra_args = parser.parse_known_args()
 # グローバル設定（~/.config/wandb/settings が offline 等）より優先する。
 os.environ["WANDB_MODE"] = args_cli.wandb_mode
 
-# always enable cameras to record video
+# Ver_002 uses the existing W&B job without requiring a new local allowlist.
+try:
+    periodic_interval = training_video.resolve_interval(
+        args_cli.task, args_cli.logger, args_cli.video, args_cli.video_every_iterations, args_cli.distributed)
+except ValueError as exc:
+    parser.error(str(exc))
+if periodic_interval:
+    # Headless CPU rendering of simulated link poses; no Kit or RTX camera.
+    args_cli, hydra_args = parser.parse_known_args(training_video.offscreen_recording_argv(sys.argv[1:]))
+    os.environ["HEADLESS"] = "1"
 if args_cli.video:
     args_cli.enable_cameras = True
 
@@ -197,6 +210,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # set the log directory for the environment (works for all environment types)
     env_cfg.log_dir = log_dir
 
+    # Keep camera on env_0 and bound memory/bandwidth for monitoring clips.
+    if periodic_interval:
+        training_video.find_ffmpeg()  # fail early if recording dependency missing
+        # Do not change physics/replication to obtain videos.
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
 
@@ -220,6 +237,17 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         print_dict(video_kwargs, nesting=4)
         env = gym.wrappers.RecordVideo(env, **video_kwargs)
 
+    periodic_wrapper = None
+    if periodic_interval:
+        fps = round(1.0 / env.unwrapped.step_dt)
+        # 10 seconds of simulation time; short test intervals are automatically capped.
+        frames = min(10 * fps, periodic_interval * agent_cfg.num_steps_per_env)
+        schedule = training_video.Schedule(periodic_interval, agent_cfg.num_steps_per_env, frames)
+        print(f"[VIDEO] Periodic rollout: every {periodic_interval} iterations, {frames} frames at {fps} FPS", flush=True)
+        periodic_wrapper = training_video.make_wrapper(
+            env, schedule, os.path.join(log_dir, "videos", "train"), fps)
+        env = periodic_wrapper
+
     start_time = time.time()
 
     # wrap around environment for rsl-rl
@@ -232,6 +260,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         runner = DistillationRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
     else:
         raise ValueError(f"Unsupported runner class: {agent_cfg.class_name}")
+    if periodic_wrapper is not None:
+        periodic_wrapper.runner_logger = runner.logger
     # write git state to logs
     runner.add_git_repo_to_log(__file__)
     # load the checkpoint
@@ -250,6 +280,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         print(f"Training time: {round(time.time() - start_time, 2)} seconds")
     except KeyboardInterrupt:
         print("[INFO] Training interrupted by user (Ctrl+C).")
+    except Exception:
+        # Kit shutdown can suppress the normal Python traceback; log before cleanup.
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        raise
     finally:
         if runner.logger.writer is not None:
             runner.logger.stop_logging_writer()
@@ -257,7 +292,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
 
 if __name__ == "__main__":
-    # run the main function
-    main()
-    # close sim app
-    simulation_app.close()
+    try:
+        main()
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        print("[ERROR] Command failed with code 1: train.py", file=sys.stderr, flush=True)
+        raise
+    finally:
+        simulation_app.close()

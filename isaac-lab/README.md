@@ -157,3 +157,30 @@ python isaac_rl_log_server.py
 ## MuJoCo との関係
 
 MuJoCo の [exp_030](../mujoco-sim/mujoco_rl_sim/experiments/exp_030_biped_ppo_walk/) は、以前の歩行実験です。このタスクの報酬・観測・ロボットの仕様ではありません。新規の Ver_002 学習は `YuukiLab-BipedWalk-Ver002-v0` で行います。
+
+## Ver_002 の定期学習動画（W&B）
+
+Ver_002 を `--logger wandb` で学習すると、既定で100反復ごとに、
+その区間の最後の約10秒（シミュレーション時間）のロールアウトを撮影します。
+学習直後の固定方策を別環境で評価する動画ではなく、学習中の行動です。
+最後の3,000反復目にも収録され、64並列の場合も反復数で計算します。
+W&B の `video/rollout` メディアと `video/iteration`、ローカルの
+`logs/rsl_rl/yuuki_biped_walk_ver002/<run>/videos/train/` に記録します。
+
+Job Runner の既存 `isaac_train`（logger=wandb）のまま使用できます。
+Isaac Lab 3 の GUI/RTX 描画は使わず、env_0 の実際のリンク世界姿勢を取得し、派生 URDF の衝突 STL メッシュを CPU で描画します。Isaac Sim の画面キャプチャではありませんが、実際の物理運動を表示します。追加のシミュレーションステップは発生しません。
+FFmpeg（PATH 上または imageio-ffmpeg 同梱版）が必要で、実際の学習速度・描画品質は Windows で要確認です。
+`--video_every_iterations 0` で無効化。旧機体・TensorBoard・旧 `--video` の動作は変えません。
+再開時の反復番号はこの実行内での相対値です。
+
+短時間の手動確認（2反復、各反復で撮影。進行中の学習とは同時実行しない）:
+
+```powershell
+cd Z:\Projects\IsaacLab-3
+.\isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\rsl_rl\train.py --task YuukiLab-BipedWalk-Ver002-v0 --viz none --num_envs 2 --max_iterations 2 --logger wandb --video_every_iterations 1
+```
+
+ログの `[VIDEO] Saved rollout` と `[VIDEO] W&B media queued`、および
+W&B 上の動画を確認してください。学習開始直後の姿勢描画事前検査が失敗した場合は停止します。
+その後の描画・エンコード異常は警告を出して録画を無効化し、
+学習自体は継続します。送信エラー時もローカル動画を残します。

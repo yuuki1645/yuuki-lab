@@ -1,9 +1,9 @@
 # isaac-lab
 
 [yuuki-lab](https://github.com/yuuki1645/yuuki-lab) 内の **Isaac Lab 拡張**です。  
-**リポジトリの強化学習本線**は、カゴと両脚の Manager-Based 歩行 `YuukiLab-BipedWalk-v0` だけです。
+Manager-Based 歩行タスクに Ver_002（全10軸 SM105BL）を追加しました。旧機体の `YuukiLab-BipedWalk-v0` はそのまま残します。
 
-仕様の正本は [biped_walk_env_cfg.py](source/yuuki_isaac_lab/yuuki_isaac_lab/tasks/manager_based/biped_walk/biped_walk_env_cfg.py) です。ロボットは [yuuki_legs](source/yuuki_isaac_lab/yuuki_isaac_lab/assets/robots/yuuki_legs/yuuki_legs_cfg.py) の `FUSION_LEGS_CFG` で、形状は Fusion の `BipedAssembly.urdf` を読みます。カゴは地面に固定しません。
+新機体の設定は [biped_walk_ver002_env_cfg.py](source/yuuki_isaac_lab/yuuki_isaac_lab/tasks/manager_based/biped_walk/biped_walk_ver002_env_cfg.py) です。旧機体の設定は [biped_walk_env_cfg.py](source/yuuki_isaac_lab/yuuki_isaac_lab/tasks/manager_based/biped_walk/biped_walk_env_cfg.py) です。旧機体のロボットは [yuuki_legs](source/yuuki_isaac_lab/yuuki_isaac_lab/assets/robots/yuuki_legs/yuuki_legs_cfg.py) の `FUSION_LEGS_CFG` で、形状は Fusion の `BipedAssembly.urdf` を読みます。カゴは地面に固定しません。
 
 改善ループ（AI）: [.cursor/skills/rl-improvement-loop/SKILL.md](../.cursor/skills/rl-improvement-loop/SKILL.md)
 
@@ -21,12 +21,14 @@ python -m pip install -e source/yuuki_isaac_lab
 
 ## タスク
 
-登録される Gym ID は次の2つです。
+登録される Gym ID は次の4つです。
 
 | Task ID | 用途 |
 |---------|------|
-| `YuukiLab-BipedWalk-v0` | 学習（既定 4096 env） |
-| `YuukiLab-BipedWalk-Play-v0` | 再生（1 env。左スティックで前後を指示） |
+| `YuukiLab-BipedWalk-v0` | 旧機体の学習（既定 4096 env） |
+| `YuukiLab-BipedWalk-Play-v0` | 旧機体の再生（1 env。左スティックで前後を指示） |
+| `YuukiLab-BipedWalk-Ver002-v0` | 新機体の学習（既定 4096 env） |
+| `YuukiLab-BipedWalk-Ver002-Play-v0` | 新機体の再生（1 env。旧 Hub には送信しない） |
 
 物理は 120 Hz、`decimation` は 4 なので、方策は **30 Hz** です。関節の行動は直立姿勢からの位置差分で、係数は 0.25 rad です。
 
@@ -35,6 +37,50 @@ python -m pip install -e source/yuuki_isaac_lab
 ```bash
 python scripts/list_envs.py --headless
 ```
+
+## Ver_002（新機体）
+
+- 原本: `fusion-urdf-export/Ver_002/BipedAssembly2_description/urdf/BipedAssembly2.urdf`（変更しない）。
+- 11リンク、全10軸 SM105BL、URDF の暫定可動範囲で位置目標をクリップする。4.9 N·m / 6.3 rad/s。PD ゲインは旧設定の仮値で、実機同定は未実施。
+- 骨盤原点を Y 方向に 80 mm 中心へ移した Isaac 用の派生 URDF と USD を `isaac-lab/outputs/ver002_asset/` に作る。足裏高さは衝突 STL から実測（現在 0.82035 m）、初期配置は約 0.83035 m。
+- 左右の足リンクのフレームを別々に測定し、同じ方向・順序で四隅の荷重を観測する。関節順は右5（股ロール・股ピッチ・膝・踵ピッチ・踵ロール）、左5。観測38、追加の critic 14、行動10。旧方策は流用しない。
+- DAE は Git 管理外。存在する場合は本来の外観を表示し、無いメッシュは衝突 STL を表示に流用する。物理はどちらも衝突 STL を使用する。簡易衝突箱の重なりがあるため自己衝突は無効。
+- ログ・チェックポイント・W&B は `yuuki_biped_walk_ver002` に分離。旧 Hub の表示角・記録形式には接続しない。
+
+標準 Python の静的なアセット検証（Isaac 不要）:
+
+```powershell
+# yuuki-lab リポジトリ直下で実行
+python -m unittest discover -s isaac-lab/tests -p test_ver002_geometry.py -v
+```
+
+Isaac Lab 3 がインストールされた PC での動作確認:
+
+```powershell
+# 既存の Isaac Lab 3 の起動スクリプト
+cd Z:\Projects\IsaacLab-3
+.\isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\smoke_biped_walk_ver002.py --headless --num_envs 2
+```
+
+動作確認でエラーがなく足裏の接触を確認できたら短い学習:
+
+```powershell
+.\isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\rsl_rl\train.py --task YuukiLab-BipedWalk-Ver002-v0 --headless --num_envs 64 --max_iterations 5 --logger tensorboard
+```
+
+その後に本番学習する:
+
+```powershell
+.\isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\rsl_rl\train.py --task YuukiLab-BipedWalk-Ver002-v0 --headless
+```
+
+再生は同じ機体で学習したモデルだけを指定する:
+
+```powershell
+.\isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\rsl_rl\play.py --task YuukiLab-BipedWalk-Ver002-Play-v0 --load_run <run_dir_name> --device cpu
+```
+
+Ver_002 の実機の可動範囲・PD・トルク速度曲線・干渉の実測および Isaac 上での物理ステップと学習成功は未確認。学習結果をそのまま実機に転送しない。
 
 ## 起動確認
 
@@ -110,4 +156,4 @@ python isaac_rl_log_server.py
 
 ## MuJoCo との関係
 
-MuJoCo の [exp_030](../mujoco-sim/mujoco_rl_sim/experiments/exp_030_biped_ppo_walk/) は、以前の歩行実験です。このタスクの報酬・観測・ロボットの仕様ではありません。新規の学習は `YuukiLab-BipedWalk-v0` で行います。
+MuJoCo の [exp_030](../mujoco-sim/mujoco_rl_sim/experiments/exp_030_biped_ppo_walk/) は、以前の歩行実験です。このタスクの報酬・観測・ロボットの仕様ではありません。新規の Ver_002 学習は `YuukiLab-BipedWalk-Ver002-v0` で行います。

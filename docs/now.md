@@ -4,7 +4,18 @@
 
 意味を変えるときは、このページと、ページが指しているコードを同じ変更で直す。数値の表はここへ写さない。
 
-## 本線
+## 新機体 Ver_002（2026-12-18）
+
+全10軸 SM105BL の新機体を Isaac Lab に追加する。旧機体のタスク・URDF・旧方策は維持する。
+新機体用 Gym ID は `YuukiLab-BipedWalk-Ver002-v0` と `YuukiLab-BipedWalk-Ver002-Play-v0`。
+形状は `fusion-urdf-export/Ver_002/BipedAssembly2_description/urdf/BipedAssembly2.urdf`。
+派生 URDF で骨盤原点の左右ずれを補正し、足裏寸法と座標を衝突 STL とゼロ姿勢から測る。
+全軸 4.9 N·m / 6.3 rad/s、可動範囲と PD は暫定。ログは `yuuki_biped_walk_ver002` に分離する。
+旧機体向け Hub や CoreS3 の方策は未対応。実機に出す前に新機体として検証する。
+起動手順は [isaac-lab/README.md](../isaac-lab/README.md#ver_002新機体)。
+Isaac Sim/実機での検証や学習結果とは区別し、まず新機体で短い物理起動テストを行う。
+
+## 旧機体の本線（既存実験の記録）
 
 学習は Isaac Lab の `YuukiLab-BipedWalk-v0`、再生は `YuukiLab-BipedWalk-Play-v0`。仕様は `isaac-lab/source/yuuki_isaac_lab/yuuki_isaac_lab/tasks/manager_based/biped_walk/biped_walk_env_cfg.py`。
 

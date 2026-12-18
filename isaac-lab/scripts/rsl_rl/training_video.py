@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 
 
-def kit_recording_argv(argv):
-    """Select one headless Kit visualizer, replacing the Job Runner's --viz none."""
+def offscreen_recording_argv(argv):
+    """Disable GUI visualizers; use a dedicated Replicator camera instead."""
     result = []
     skip = False
     for arg in argv:
@@ -21,7 +21,7 @@ def kit_recording_argv(argv):
             skip = True
         elif not arg.startswith(("--viz=", "--visualizer=")) and arg != "--headless":
             result.append(arg)
-    return [*result, "--viz", "kit", "--headless"]
+    return [*result, "--viz", "none"]
 
 
 VER002_TASK = "YuukiLab-BipedWalk-Ver002-v0"
@@ -157,6 +157,87 @@ def encode_mp4(frames, fps, path):
                 raise
 
 
+def checked_rgb(data):
+    """Validate a Replicator RGB/RGBA frame, including warm-up/empty data."""
+    import numpy as np
+    if isinstance(data, dict):
+        data = data.get("data")
+    if data is None:
+        raise RuntimeError("Camera frame is not ready")
+    pixels = np.asarray(data)
+    if pixels.shape not in ((480, 640, 3), (480, 640, 4)) or pixels.dtype != np.uint8:
+        raise RuntimeError(f"Unexpected camera frame: {pixels.shape}, {pixels.dtype}")
+    return pixels[..., :3]
+
+
+class OffscreenCamera:
+    """One camera for env_0, independent of the visualizer selection.
+
+    Created after scene cloning; rendering never advances the physics.
+    """
+    def __init__(self, env):
+        self.env = env
+        self.product = None
+        self.annotator = None
+        self.stage = None
+        self.owns_prim = False
+        self.camera_path = "/World/TrainingVideoCamera"
+
+    def start(self):
+        if self.product is not None:
+            return
+        import omni.usd
+        import omni.replicator.core as rep
+        from pxr import Gf, UsdGeom
+
+        self.stage = omni.usd.get_context().get_stage()
+        if self.stage is None:
+            raise RuntimeError("No Isaac Sim USD stage")
+        # This path belongs exclusively to this recorder.
+        if self.stage.GetPrimAtPath(self.camera_path).IsValid():
+            raise RuntimeError(f"Camera path already exists: {self.camera_path}")
+        origin = self.env.scene.env_origins[0].detach().cpu().tolist()
+        eye = Gf.Vec3d(*(a + b for a, b in zip(origin, (1.8, -1.6, 0.85))))
+        target = Gf.Vec3d(*(a + b for a, b in zip(origin, (0.0, 0.0, 0.35))))
+        camera = UsdGeom.Camera.Define(self.stage, self.camera_path)
+        self.owns_prim = True
+        camera.CreateFocalLengthAttr(24.0)
+        camera.CreateClippingRangeAttr(Gf.Vec2f(0.05, 100.0))
+        transform = Gf.Matrix4d(1.0).SetLookAt(eye, target, Gf.Vec3d(0, 0, 1)).GetInverse()
+        UsdGeom.Xformable(camera.GetPrim()).AddTransformOp().Set(transform)
+        self.product = rep.create.render_product(self.camera_path, (640, 480))
+        self.annotator = rep.AnnotatorRegistry.get_annotator("rgb", device="cpu")
+        self.annotator.attach([self.product])
+
+    def render(self):
+        self.start()
+        # Sim render pumps Kit and synchronization hooks, without stepping physics.
+        # Allow the renderer several warm-up frames immediately after attachment.
+        last_error = None
+        for _ in range(8):
+            self.env.sim.render()
+            try:
+                frame = checked_rgb(self.annotator.get_data())
+                if frame.any():
+                    return frame
+                last_error = RuntimeError("Camera frame is black")
+            except RuntimeError as exc:
+                last_error = exc
+        raise RuntimeError(f"Offscreen camera did not produce a usable frame: {last_error}")
+
+    def close(self):
+        if self.annotator is not None:
+            self.annotator.detach([self.product])
+            self.annotator = None
+        if self.product is not None:
+            self.product.destroy()
+            self.product = None
+        if self.stage is not None and self.owns_prim:
+            self.stage.RemovePrim(self.camera_path)
+            self.owns_prim = False
+        self.stage = None
+
+
 def make_wrapper(env, schedule, folder, fps):
     import gymnasium as gym
     import wandb
@@ -167,6 +248,8 @@ def make_wrapper(env, schedule, folder, fps):
             self.runner_logger = None
             self.capture = PeriodicCapture(schedule, folder, fps, encode_mp4, self._publish)
             self._metric_defined = False
+            self.camera = OffscreenCamera(env.unwrapped)
+            self._preflight_done = False
 
         def _publish(self, path, milestone):
             run = wandb.run
@@ -189,11 +272,23 @@ def make_wrapper(env, schedule, folder, fps):
 
         def step(self, action):
             result = self.env.step(action)
-            self.capture.after_step(self.env.render)
+            if not self._preflight_done:
+                try:
+                    frame = self.camera.render()
+                    print(f"[VIDEO] Camera preflight OK: {frame.shape}", flush=True)
+                    self._preflight_done = True
+                finally:
+                    self.camera.close()
+            self.capture.after_step(self.camera.render)
+            if self.capture.disabled or self.capture.step % schedule.window == 0:
+                self.camera.close()
             return result
 
         def close(self):
             self.capture.close()
-            super().close()
+            try:
+                self.camera.close()
+            finally:
+                super().close()
 
     return PeriodicVideoWrapper()

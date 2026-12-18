@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "rsl_rl"))
-from training_video import PeriodicCapture, Schedule, VER002_TASK, kit_recording_argv, resolve_interval, encode_mp4
+from training_video import PeriodicCapture, Schedule, VER002_TASK, offscreen_recording_argv, resolve_interval, encode_mp4, checked_rgb
 
 
 class TrainingVideoTests(unittest.TestCase):
@@ -22,11 +22,19 @@ class TrainingVideoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_interval(VER002_TASK, "wandb", True, 100)
 
-    def test_kit_switches(self):
-        self.assertEqual(kit_recording_argv(["--viz", "none", "--num_envs", "64"]),
-                         ["--num_envs", "64", "--viz", "kit", "--headless"])
-        self.assertEqual(kit_recording_argv(["--visualizer=none", "--headless"]),
-                         ["--viz", "kit", "--headless"])
+    def test_offscreen_switches(self):
+        self.assertEqual(offscreen_recording_argv(["--viz", "none", "--num_envs", "64"]),
+                         ["--num_envs", "64", "--viz", "none"])
+        self.assertEqual(offscreen_recording_argv(["--visualizer=none", "--headless"]),
+                         ["--viz", "none"])
+
+    def test_camera_frame_validation(self):
+        rgba = np.ones((480, 640, 4), dtype=np.uint8)
+        self.assertEqual(checked_rgb({"data": rgba}).shape, (480, 640, 3))
+        self.assertEqual(checked_rgb(rgba[..., :3]).dtype, np.uint8)
+        for data in (None, np.empty((0,), dtype=np.uint8), rgba.astype(float)):
+            with self.assertRaises(RuntimeError):
+                checked_rgb(data)
 
     def test_milestone_counts_not_total_env_steps(self):
         schedule = Schedule(100, 24, 300)

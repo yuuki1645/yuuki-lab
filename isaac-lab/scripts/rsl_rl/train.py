@@ -63,9 +63,8 @@ try:
 except ValueError as exc:
     parser.error(str(exc))
 if periodic_interval:
-    # Isaac Lab 3 requires the Kit offscreen visualizer, not --viz none.
-    # Parse the official switches so the launcher receives the correct dest/type.
-    args_cli, hydra_args = parser.parse_known_args(training_video.kit_recording_argv(sys.argv[1:]))
+    # Use an independent Replicator camera, not the Kit visualizer.
+    args_cli, hydra_args = parser.parse_known_args(training_video.offscreen_recording_argv(sys.argv[1:]))
     os.environ["HEADLESS"] = "1"
 if args_cli.video or periodic_interval:
     args_cli.enable_cameras = True
@@ -218,7 +217,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         env_cfg.viewer.env_index = 0
         # Do not change physics/replication to obtain videos.
     # create isaac environment
-    env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video or periodic_interval else None)
+    env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
 
     # convert to single-agent instance if required by the RL algorithm
     if isinstance(env.unwrapped, DirectMARLEnv):
@@ -290,7 +289,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
 
 if __name__ == "__main__":
-    # run the main function
-    main()
-    # close sim app
-    simulation_app.close()
+    try:
+        main()
+    except Exception:
+        print("[ERROR] Command failed with code 1: train.py", file=sys.stderr, flush=True)
+        raise
+    finally:
+        simulation_app.close()

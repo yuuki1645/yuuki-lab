@@ -10,6 +10,7 @@
 import argparse
 import os
 import sys
+import traceback
 
 from isaaclab.app import AppLauncher
 
@@ -282,6 +283,11 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         print(f"Training time: {round(time.time() - start_time, 2)} seconds")
     except KeyboardInterrupt:
         print("[INFO] Training interrupted by user (Ctrl+C).")
+    except Exception:
+        # Kit shutdown can suppress the normal Python traceback; log before cleanup.
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        raise
     finally:
         if runner.logger.writer is not None:
             runner.logger.stop_logging_writer()
@@ -292,6 +298,8 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
         print("[ERROR] Command failed with code 1: train.py", file=sys.stderr, flush=True)
         raise
     finally:

@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import traceback
+import sys
 
 
 def offscreen_recording_argv(argv):
@@ -179,6 +181,7 @@ class OffscreenCamera:
         self.env = env
         self.product = None
         self.annotator = None
+        self.rep = None
         self.stage = None
         self.owns_prim = False
         self.camera_path = "/World/TrainingVideoCamera"
@@ -186,17 +189,20 @@ class OffscreenCamera:
     def start(self):
         if self.product is not None:
             return
-        import omni.usd
+        print("[VIDEO] Initializing dedicated camera", flush=True)
         import omni.replicator.core as rep
         from pxr import Gf, UsdGeom
+        from isaaclab.sim.utils.stage import get_current_stage
 
-        self.stage = omni.usd.get_context().get_stage()
+        self.rep = rep
+        self.stage = get_current_stage()
         if self.stage is None:
             raise RuntimeError("No Isaac Sim USD stage")
         # This path belongs exclusively to this recorder.
         if self.stage.GetPrimAtPath(self.camera_path).IsValid():
             raise RuntimeError(f"Camera path already exists: {self.camera_path}")
         origin = self.env.scene.env_origins[0].detach().cpu().tolist()
+        print(f"[VIDEO] Camera env_0 origin: {origin}", flush=True)
         eye = Gf.Vec3d(*(a + b for a, b in zip(origin, (1.8, -1.6, 0.85))))
         target = Gf.Vec3d(*(a + b for a, b in zip(origin, (0.0, 0.0, 0.35))))
         camera = UsdGeom.Camera.Define(self.stage, self.camera_path)
@@ -205,17 +211,23 @@ class OffscreenCamera:
         camera.CreateClippingRangeAttr(Gf.Vec2f(0.05, 100.0))
         transform = Gf.Matrix4d(1.0).SetLookAt(eye, target, Gf.Vec3d(0, 0, 1)).GetInverse()
         UsdGeom.Xformable(camera.GetPrim()).AddTransformOp().Set(transform)
+        print("[VIDEO] USD camera created; attaching render product", flush=True)
         self.product = rep.create.render_product(self.camera_path, (640, 480))
         self.annotator = rep.AnnotatorRegistry.get_annotator("rgb", device="cpu")
         self.annotator.attach([self.product])
+        print("[VIDEO] RGB annotator attached", flush=True)
 
     def render(self):
         self.start()
         # Sim render pumps Kit and synchronization hooks, without stepping physics.
         # Allow the renderer several warm-up frames immediately after attachment.
         last_error = None
-        for _ in range(8):
+        for attempt in range(8):
             self.env.sim.render()
+            if attempt >= 2:
+                # Explicit capture at zero timeline delta if Kit's normal pump
+                # produces no data (some headless builds need this).
+                self.rep.orchestrator.step(delta_time=0.0, pause_timeline=False, rt_subframes=2)
             try:
                 frame = checked_rgb(self.annotator.get_data())
                 if frame.any():
@@ -271,12 +283,18 @@ def make_wrapper(env, schedule, folder, fps):
             print(f"[VIDEO] W&B media queued: iteration={milestone}", flush=True)
 
         def step(self, action):
+            if not self._preflight_done:
+                print("[VIDEO] First learning step", flush=True)
             result = self.env.step(action)
             if not self._preflight_done:
                 try:
                     frame = self.camera.render()
                     print(f"[VIDEO] Camera preflight OK: {frame.shape}", flush=True)
                     self._preflight_done = True
+                except Exception:
+                    traceback.print_exc(file=sys.stderr)
+                    sys.stderr.flush()
+                    raise
                 finally:
                     self.camera.close()
             self.capture.after_step(self.camera.render)

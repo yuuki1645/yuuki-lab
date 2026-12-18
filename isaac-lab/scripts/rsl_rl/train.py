@@ -64,10 +64,10 @@ try:
 except ValueError as exc:
     parser.error(str(exc))
 if periodic_interval:
-    # Use an independent Replicator camera, not the Kit visualizer.
+    # Headless CPU rendering of simulated link poses; no Kit or RTX camera.
     args_cli, hydra_args = parser.parse_known_args(training_video.offscreen_recording_argv(sys.argv[1:]))
     os.environ["HEADLESS"] = "1"
-if args_cli.video or periodic_interval:
+if args_cli.video:
     args_cli.enable_cameras = True
 
 # clear out sys.argv for Hydra
@@ -213,9 +213,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # Keep camera on env_0 and bound memory/bandwidth for monitoring clips.
     if periodic_interval:
         training_video.find_ffmpeg()  # fail early if recording dependency missing
-        env_cfg.viewer.resolution = (640, 480)
-        env_cfg.viewer.origin_type = "env"
-        env_cfg.viewer.env_index = 0
         # Do not change physics/replication to obtain videos.
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)

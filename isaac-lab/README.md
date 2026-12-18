@@ -168,8 +168,8 @@ W&B の `video/rollout` メディアと `video/iteration`、ローカルの
 `logs/rsl_rl/yuuki_biped_walk_ver002/<run>/videos/train/` に記録します。
 
 Job Runner の既存 `isaac_train`（logger=wandb）のまま使用できます。
-Isaac Lab 3 の GUI ビューアーを無効化し、専用 Replicator カメラで env_0 を撮影するため画面は開きません。
-FFmpeg（PATH 上または imageio-ffmpeg 同梱版）が必要で、実際の GPU 負荷・描画品質は Windows で要確認です。
+Isaac Lab 3 の GUI/RTX 描画は使わず、env_0 の実際のリンク世界姿勢を取得し、派生 URDF の衝突 STL メッシュを CPU で描画します。Isaac Sim の画面キャプチャではありませんが、実際の物理運動を表示します。追加のシミュレーションステップは発生しません。
+FFmpeg（PATH 上または imageio-ffmpeg 同梱版）が必要で、実際の学習速度・描画品質は Windows で要確認です。
 `--video_every_iterations 0` で無効化。旧機体・TensorBoard・旧 `--video` の動作は変えません。
 再開時の反復番号はこの実行内での相対値です。
 
@@ -181,6 +181,6 @@ cd Z:\Projects\IsaacLab-3
 ```
 
 ログの `[VIDEO] Saved rollout` と `[VIDEO] W&B media queued`、および
-W&B 上の動画を確認してください。学習開始直後のカメラ事前検査が失敗した場合は停止します。
+W&B 上の動画を確認してください。学習開始直後の姿勢描画事前検査が失敗した場合は停止します。
 その後の描画・エンコード異常は警告を出して録画を無効化し、
 学習自体は継続します。送信エラー時もローカル動画を残します。

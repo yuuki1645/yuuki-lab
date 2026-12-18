@@ -12,7 +12,7 @@ import sys
 
 
 def offscreen_recording_argv(argv):
-    """Disable GUI visualizers; use a dedicated Replicator camera instead."""
+    """Disable GUI visualizers; the pose-mesh recorder does not use RTX."""
     result = []
     skip = False
     for arg in argv:
@@ -172,87 +172,10 @@ def checked_rgb(data):
     return pixels[..., :3]
 
 
-class OffscreenCamera:
-    """One camera for env_0, independent of the visualizer selection.
-
-    Created after scene cloning; rendering never advances the physics.
-    """
-    def __init__(self, env):
-        self.env = env
-        self.product = None
-        self.annotator = None
-        self.rep = None
-        self.stage = None
-        self.owns_prim = False
-        self.camera_path = "/World/TrainingVideoCamera"
-
-    def start(self):
-        if self.product is not None:
-            return
-        print("[VIDEO] Initializing dedicated camera", flush=True)
-        import omni.replicator.core as rep
-        from pxr import Gf, UsdGeom
-        from isaaclab.sim.utils.stage import get_current_stage
-
-        self.rep = rep
-        self.stage = get_current_stage()
-        if self.stage is None:
-            raise RuntimeError("No Isaac Sim USD stage")
-        # This path belongs exclusively to this recorder.
-        if self.stage.GetPrimAtPath(self.camera_path).IsValid():
-            raise RuntimeError(f"Camera path already exists: {self.camera_path}")
-        origin = self.env.scene.env_origins[0].detach().cpu().tolist()
-        print(f"[VIDEO] Camera env_0 origin: {origin}", flush=True)
-        eye = Gf.Vec3d(*(a + b for a, b in zip(origin, (1.8, -1.6, 0.85))))
-        target = Gf.Vec3d(*(a + b for a, b in zip(origin, (0.0, 0.0, 0.35))))
-        camera = UsdGeom.Camera.Define(self.stage, self.camera_path)
-        self.owns_prim = True
-        camera.CreateFocalLengthAttr(24.0)
-        camera.CreateClippingRangeAttr(Gf.Vec2f(0.05, 100.0))
-        transform = Gf.Matrix4d(1.0).SetLookAt(eye, target, Gf.Vec3d(0, 0, 1)).GetInverse()
-        UsdGeom.Xformable(camera.GetPrim()).AddTransformOp().Set(transform)
-        print("[VIDEO] USD camera created; attaching render product", flush=True)
-        self.product = rep.create.render_product(self.camera_path, (640, 480))
-        self.annotator = rep.AnnotatorRegistry.get_annotator("rgb", device="cpu")
-        self.annotator.attach([self.product])
-        print("[VIDEO] RGB annotator attached", flush=True)
-
-    def render(self):
-        self.start()
-        # Sim render pumps Kit and synchronization hooks, without stepping physics.
-        # Allow the renderer several warm-up frames immediately after attachment.
-        last_error = None
-        for attempt in range(8):
-            self.env.sim.render()
-            if attempt >= 2:
-                # Explicit capture at zero timeline delta if Kit's normal pump
-                # produces no data (some headless builds need this).
-                self.rep.orchestrator.step(delta_time=0.0, pause_timeline=False, rt_subframes=2)
-            try:
-                frame = checked_rgb(self.annotator.get_data())
-                if frame.any():
-                    return frame
-                last_error = RuntimeError("Camera frame is black")
-            except RuntimeError as exc:
-                last_error = exc
-        raise RuntimeError(f"Offscreen camera did not produce a usable frame: {last_error}")
-
-    def close(self):
-        if self.annotator is not None:
-            self.annotator.detach([self.product])
-            self.annotator = None
-        if self.product is not None:
-            self.product.destroy()
-            self.product = None
-        if self.stage is not None and self.owns_prim:
-            self.stage.RemovePrim(self.camera_path)
-            self.owns_prim = False
-        self.stage = None
-
-
 def make_wrapper(env, schedule, folder, fps):
     import gymnasium as gym
     import wandb
+    from pose_mesh_video import PoseMeshCamera
 
     class PeriodicVideoWrapper(gym.Wrapper):
         def __init__(self):
@@ -260,7 +183,7 @@ def make_wrapper(env, schedule, folder, fps):
             self.runner_logger = None
             self.capture = PeriodicCapture(schedule, folder, fps, encode_mp4, self._publish)
             self._metric_defined = False
-            self.camera = OffscreenCamera(env.unwrapped)
+            self.camera = PoseMeshCamera(env.unwrapped)
             self._preflight_done = False
 
         def _publish(self, path, milestone):
@@ -273,7 +196,7 @@ def make_wrapper(env, schedule, folder, fps):
                 self._metric_defined = True
             run.log({
                 "video/iteration": milestone,
-                "video/rollout": wandb.Video(str(path), format="mp4", caption=f"Rollout ending at iteration {milestone}"),
+                "video/rollout": wandb.Video(str(path), format="mp4", caption=f"CAD mesh / simulated link poses, ending at iteration {milestone}"),
             }, commit=False)
             # Recent RSL-RL auto-scans MP4s. Avoid uploading the same clip twice.
             uploaded = getattr(self.runner_logger, "uploaded_videos", None)
@@ -289,7 +212,7 @@ def make_wrapper(env, schedule, folder, fps):
             if not self._preflight_done:
                 try:
                     frame = self.camera.render()
-                    print(f"[VIDEO] Camera preflight OK: {frame.shape}", flush=True)
+                    print(f"[VIDEO] Pose-mesh preflight OK: {frame.shape}", flush=True)
                     self._preflight_done = True
                 except Exception:
                     traceback.print_exc(file=sys.stderr)

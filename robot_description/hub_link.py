@@ -1,9 +1,13 @@
 """PR1_centered manual playback. Logical channels are not RS485 IDs."""
 import math
+from pathlib import Path
+import xml.etree.ElementTree as ET
 
 MODEL = "PR1_centered"
 NEUTRAL_DEG = 0.0
-LIMITS = ((-20, 45), (-110, 30), (0, 130), (-20, 90), (-30, 20)) * 2
+PACKAGE = "BipedAssembly2_description"
+ROOT = Path(__file__).resolve().parents[1] / "fusion-urdf-export" / "Ver_002" / MODEL / PACKAGE
+SOURCE = ROOT / "urdf" / "BipedAssembly2.urdf"
 
 # Socket.IO（Hub）と、Isaac プロセスとの TCP。実機の :8794 とは分ける。
 HUB_PORT = 8795
@@ -28,6 +32,31 @@ RIGHT_COUNT = 5
 
 def joint_names() -> list[str]:
     return [name for name, _ in JOINTS]
+
+
+def read_limits(root):
+    joints = root.findall("joint")
+    by_name = {j.get("name"): j for j in joints}
+    if len(joints) != JOINT_COUNT or set(by_name) != set(joint_names()):
+        raise ValueError(f"Unexpected {MODEL} joints")
+    result = []
+    for name in joint_names():
+        joint = by_name[name]
+        limits = joint.findall("limit")
+        if joint.get("type") != "revolute" or len(limits) != 1:
+            raise ValueError(f"Missing revolute limit: {name}")
+        lo, hi = (float(limits[0].get(k, "nan")) for k in ("lower", "upper"))
+        if not (math.isfinite(lo) and math.isfinite(hi) and lo <= 0 <= hi and lo < hi):
+            raise ValueError(f"Invalid limits: {name}")
+        # Exporter rounds radians to six decimals. Restore whole-degree endpoints.
+        def degrees(value):
+            deg = math.degrees(value)
+            return round(deg) if abs(deg - round(deg)) < 0.00003 else deg
+        result.append((degrees(lo), degrees(hi)))
+    return tuple(result)
+
+
+LIMITS = read_limits(ET.parse(SOURCE).getroot())
 
 
 def valid_target(ch, deg):

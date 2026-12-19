@@ -1,18 +1,14 @@
 """Read the exported model without changing it. No Kit dependencies."""
 import hashlib
-import math
 import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 
-from hub_link import LIMITS, MODEL, joint_names
+from hub_link import LIMITS, MODEL, PACKAGE, ROOT, SOURCE, read_limits
 
 HERE = Path(__file__).resolve().parent
-PACKAGE = "BipedAssembly2_description"
-ROOT = HERE.parent / "fusion-urdf-export" / "Ver_002" / MODEL / PACKAGE
-SOURCE = ROOT / "urdf" / "BipedAssembly2.urdf"
 CLEARANCE = 0.20
 
 
@@ -55,13 +51,8 @@ def foot_bottom(root, foot):
 
 def prepare():
     root = ET.parse(SOURCE).getroot()
-    limits = {j.get("name"): j.find("limit") for j in root.findall("joint")}
-    if set(limits) != set(joint_names()):
-        raise ValueError("Unexpected PR1_centered joints")
-    for name, expected in zip(joint_names(), LIMITS):
-        actual = [math.degrees(float(limits[name].get(k))) for k in ("lower", "upper")]
-        if not np.allclose(actual, expected, atol=0.0001):
-            raise ValueError(f"{name}: URDF limits changed {actual}")
+    if read_limits(root) != LIMITS:
+        raise ValueError("URDF changed during startup. Restart the bridge and simulator.")
     bottoms = [foot_bottom(root, side + "_Foot") for side in ("L", "R")]
     if abs(bottoms[0] - bottoms[1]) > 0.001 or not -1.5 < min(bottoms) < -0.3:
         raise ValueError(f"Check foot frames and mesh scale: {bottoms}")

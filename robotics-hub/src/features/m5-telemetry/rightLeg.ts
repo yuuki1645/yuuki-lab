@@ -1,3 +1,5 @@
+import urdf from "../../../../fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf?raw";
+
 /** PR1_centered, logical channels only. RS485 IDs are assigned on hardware. */
 export const MANUAL_MODEL = "PR1_centered";
 export const SERVO_NEUTRAL_DEG = 0;
@@ -92,26 +94,42 @@ export function legJoint(side: LegSide, row: number): RightLegJoint {
   };
 }
 
-export const HUMAN_JOINT_LIMITS: Record<RightLegJointId, { min: number; max: number }> = {
-  hipRoll: { min: -20, max: 45 },
-  hipPitch: { min: -110, max: 30 },
-  kneePitch: { min: 0, max: 130 },
-  anklePitch: { min: -20, max: 90 },
-  ankleRoll: { min: -30, max: 20 },
-};
-
 export const BAR_PAD_DEG = 20;
 
 export type JointAngleWindow = { min: number; max: number; neutral: number };
 
-/** 論理関節 0〜9 の人間の可動範囲と中立。左右は同じ行で同じ範囲。 */
+function degrees(raw: string | null): number {
+  if (!raw?.trim()) throw new Error("Missing URDF limit");
+  const deg = Number(raw) * 180 / Math.PI;
+  if (!Number.isFinite(deg)) throw new Error("Invalid URDF limit");
+  // Six decimal places in the exported radians.
+  return Math.abs(deg - Math.round(deg)) < 0.00003 ? Math.round(deg) : deg;
+}
+
+export function readJointWindows(xml: string): JointAngleWindow[] {
+  const robot = new DOMParser().parseFromString(xml, "application/xml").documentElement;
+  const joints = robot.querySelectorAll(":scope > joint");
+  if (robot.tagName !== "robot" || joints.length !== 10) throw new Error("Expected ten URDF joints");
+  return ["right", "left"].flatMap(side => LEG_ROWS.map(({ id }) => {
+    const name = side + "_" + id.replace(/[A-Z]/g, c => "_" + c.toLowerCase());
+    const joint = Array.from(joints).find(j => j.getAttribute("name") === name);
+    const limits = joint?.querySelectorAll(":scope > limit");
+    const limit = limits?.item(0);
+    if (joint?.getAttribute("type") !== "revolute" || limits?.length !== 1 || !limit)
+      throw new Error("Missing revolute limit: " + name);
+    const min = degrees(limit.getAttribute("lower"));
+    const max = degrees(limit.getAttribute("upper"));
+    if (min > 0 || max < 0 || min >= max) throw new Error("Invalid limits: " + name);
+    return { min, max, neutral: SERVO_NEUTRAL_DEG };
+  }));
+}
+
+const windows = readJointWindows(urdf);
+
 export function jointAngleWindow(ch: number): JointAngleWindow {
-  const joint = LEG_ROWS[ch % 5];
-  if (!joint || ch >= 10) throw new RangeError(String(ch));
-  const id = joint.id;
-  const limits = HUMAN_JOINT_LIMITS[id];
-  const neutral = SERVO_NEUTRAL_DEG;
-  return { min: limits.min, max: limits.max, neutral };
+  const window = windows[ch];
+  if (!Number.isInteger(ch) || !window) throw new RangeError(String(ch));
+  return { ...window };
 }
 
 /** 指令・補正バーの左右端。可動範囲の両側に BAR_PAD_DEG を足した表示範囲。 */

@@ -71,6 +71,26 @@ class Ver002GeometryTest(unittest.TestCase):
                 close_vec(self, (math.degrees(lo), math.degrees(hi)), hub["LIMITS"][ch], places=3)
                 self.assertGreater(hub["joint_deg_to_rad"](ch, 5), 0)
 
+    def test_asymmetric_fusion_limits(self):
+        import runpy
+        hub = runpy.run_path(str(geometry.REPO_ROOT / "robot_description" / "hub_link.py"))
+        knee = self.robot.find("joint[@name='left_knee_pitch']/limit")
+        knee.set("upper", f"{math.radians(120):.6f}")
+        ET.ElementTree(self.robot).write(self.source)
+        limits = hub["read_limits"](self.robot)
+        self.assertEqual(limits[7][1], 120)
+        self.assertEqual(limits[2], hub["LIMITS"][2])
+        asset = geometry.prepare_asset(self.description, self.cache)
+        for ch, (name, lo, hi) in enumerate(asset.geometry.joint_limits):
+            self.assertEqual(name, hub["joint_names"]()[ch])
+            close_vec(self, (math.degrees(lo), math.degrees(hi)), limits[ch], places=3)
+        for value in ("inf", "nan", "-1"):
+            knee.set("upper", value)
+            with self.assertRaises(ValueError):
+                hub["read_limits"](self.robot)
+            with self.assertRaises(ValueError):
+                geometry.measure(self.robot, self.description)
+
     def test_reject_pre_centered_pitch_convention(self):
         for side in ("left", "right"):
             for kind in ("hip_pitch", "ankle_pitch"):

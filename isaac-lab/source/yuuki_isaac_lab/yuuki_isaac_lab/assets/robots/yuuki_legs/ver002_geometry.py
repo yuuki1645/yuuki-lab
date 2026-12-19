@@ -151,16 +151,16 @@ def measure(robot: ET.Element, description: Path) -> Geometry:
     poses = zero_poses(robot)
     links = {link.get("name"): link for link in robot.findall("link")}
     joints = {joint.get("name"): joint for joint in robot.findall("joint")}
-    if set(joints) != set(JOINT_NAMES) or len(links) != 11:
+    if len(robot.findall("joint")) != 10 or set(joints) != set(JOINT_NAMES) or len(links) != 11:
         raise ValueError("Expected Ver_002 11 links / 10 joints")
     limits = {}
     for name, joint in joints.items():
         limit = joint.find("limit")
-        if joint.get("type") != "revolute" or limit is None:
+        if joint.get("type") != "revolute" or limit is None or len(joint.findall("limit")) != 1:
             raise ValueError(f"Missing revolute limits: {name}")
-        lower, upper = float(limit.get("lower")), float(limit.get("upper"))
+        lower, upper = float(limit.get("lower", "nan")), float(limit.get("upper", "nan"))
         limits[name] = (lower, upper)
-        if not lower <= 0 <= upper or not math.isclose(float(limit.get("effort")), EFFORT_NM) or not math.isclose(float(limit.get("velocity")), VELOCITY_RAD_S):
+        if not (math.isfinite(lower) and math.isfinite(upper) and lower <= 0 <= upper and lower < upper) or not math.isclose(float(limit.get("effort")), EFFORT_NM) or not math.isclose(float(limit.get("velocity")), VELOCITY_RAD_S):
             raise ValueError(f"Unexpected Ver_002 limits: {name}")
         # Fusion BipedAssembly2, zero pose in pelvis coordinates (+X forward, +Y left).
         # Compare physical axes after composing parent rotations, not local URDF xyz.

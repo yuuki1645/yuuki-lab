@@ -15,6 +15,7 @@ Isaac とは 127.0.0.1:8796 の TCP で JSON を 1 行ずつやり取りする�
 """
 import json
 import logging
+import math
 import socket
 import sys
 import threading
@@ -168,6 +169,8 @@ class Bridge:
         self.meas_rad: list[float | None] = [None] * JOINT_COUNT
         # 右足は実機と同じ frame.foot。左足は実機に基板が無いので、Isaac のときだけ入る。
         self.foot: dict | None = None
+        self.torque_source = None
+        self.torque_nm = None
         self.foot_left: dict | None = None
         # 歩行再生だけが載せる。バー操作の isaac_hub_play は None のまま。
         # policy_cmd_rad があると、画面の「指令」はスライダーではなく方策の目標角になる。
@@ -204,6 +207,13 @@ class Bridge:
         with self._lock:
             self.meas_rad = [float(v) for v in rads]
             self.sim_time = float(msg.get("sim_time") or 0.0)
+            source = msg.get("torque_source")
+            self.torque_source = source if source in ("projected", "estimated") else None
+            values = msg.get("torque_nm")
+            self.torque_nm = [
+                float(v) if type(v) in (float, int) and abs(v) < math.inf else None
+                for v in values
+            ] if isinstance(values, list) and len(values) == JOINT_COUNT else None
             self.foot = _as_foot(msg.get("foot"))
             self.foot_left = _as_foot(msg.get("foot_left"))
             # 歩行再生は方策の目標角とスティックを付ける。無い行はバー操作の再生。
@@ -261,6 +271,7 @@ class Bridge:
                 self.meas_rad = [None] * JOINT_COUNT
                 self.foot = None
                 self.foot_left = None
+                self.torque_source = self.torque_nm = None
                 self.policy_cmd_rad = None
                 self.stick = None
                 self.policy = None
@@ -318,6 +329,9 @@ class Bridge:
             "sim_time": self.sim_time,
         }
         # 歩行再生だけ。実機とバー操作の再生ではキー自体を出さない。
+        if self.torque_source is not None:
+            frame["torque_source"] = self.torque_source
+            frame["torque_nm"] = self.torque_nm
         if self.stick is not None:
             frame["stick"] = self.stick
         # 重力などはラジアン変換しない。関節の度は cmd と corr に既に入っている。

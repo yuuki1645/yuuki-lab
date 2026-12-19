@@ -131,6 +131,8 @@ export type M5Frame = {
   as_ok: boolean[];
   mag: number[];
   agc: number[];
+  torque_source?: "projected" | "estimated";
+  torque_nm?: Array<number | null> | null;
   volt: Array<number | null>;
   amp: Array<number | null>;
   watt: Array<number | null>;

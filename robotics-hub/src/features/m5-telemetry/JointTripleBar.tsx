@@ -14,6 +14,8 @@ import {
 type Props = {
   joint: RightLegJoint;
   routeLabel: string;
+  torqueSource?: "projected" | "estimated";
+  torqueNm?: number | null;
   cmd: number | null | undefined;
   corr: number | null | undefined;
   historyCmd: Array<number | null | undefined>;
@@ -92,6 +94,8 @@ function fmtLive(
 export function JointTripleBar({
   joint,
   routeLabel,
+  torqueSource,
+  torqueNm,
   cmd,
   corr,
   historyCmd,
@@ -202,6 +206,14 @@ export function JointTripleBar({
               title="論理関節番号とURDFの指令範囲。全軸0°が中立です。"
             >
               {routeLabel}
+              {torqueSource && (
+                <strong style={{ marginLeft: 12, color: "#c4a7ff", fontVariantNumeric: "tabular-nums" }}>
+                  {torqueSource === "estimated" ? "推定トルク" : "トルク"}{" "}
+                  {!inactive && torqueNm != null && Number.isFinite(torqueNm)
+                    ? (torqueNm > 0 ? "+" : "") + torqueNm.toFixed(2)
+                    : "—"} N·m
+                </strong>
+              )}
             </p>
           </div>
           <div className="m5-jrow__bars">

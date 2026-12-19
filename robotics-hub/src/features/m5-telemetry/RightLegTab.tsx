@@ -198,6 +198,8 @@ export function RightLegTab({
                     historyCorr={history.map(h => h.corr[j.ch])}
                     historyVolt={history.map(h => h.volt?.[j.ch])}
                     historyAmp={history.map(h => h.amp?.[j.ch])}
+                    torqueSource={frame?.torque_source}
+                    torqueNm={frame?.torque_nm?.[j.ch]}
                     volt={frame?.volt?.[j.ch]}
                     amp={frame?.amp?.[j.ch]}
                     plotOn={plotOn}

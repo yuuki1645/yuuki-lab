@@ -86,7 +86,7 @@ function AxisTickLabels({
         <span
           key={i}
           className="m5-spark-ticklab"
-          style={{ top: `${(tickYs[i] / svgH) * 100}%`, color }}
+          style={{ top: `${((tickYs[i] ?? 0) / svgH) * 100}%`, color }}
         >
           {fmtTick(t)}
           {unit}

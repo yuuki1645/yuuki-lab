@@ -103,8 +103,15 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
   }, []);
 
   const send = useCallback((cmd: M5Cmd) => {
-    socketRef.current?.emit("m5/cmd", cmd);
-  }, []);
+    const socket = socketRef.current;
+    if (!socket?.connected) return;
+    if (cmd.op === "joint" || cmd.op === "home") {
+      if (source !== "isaac") return;
+      socket.emit("m5/cmd", cmd);
+      return;
+    }
+    socket.emit("m5/cmd", cmd);
+  }, [source]);
 
   useEffect(() => {
     if (!active) return;
@@ -237,7 +244,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     const connectLoop = async () => {
       while (!cancelled) {
         setWsStatus("connecting");
-        const atomSock = await probe(atomUrl);
+        const atomSock = new URLSearchParams(window.location.search).get("source") === "isaac" ? null : await probe(atomUrl);
         if (cancelled) {
           atomSock?.close();
           return;

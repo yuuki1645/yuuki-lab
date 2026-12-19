@@ -1,5 +1,10 @@
 # Robotics Hub
 
+**Ver_002 手動操作** は [起動手順](../robot_description/README.md) の3プロセスを起動し、
+[Isaac Sim 専用接続](http://localhost:5173/m5-telemetry?source=isaac) で「脚」を開きます。
+10軸とも直立 0° です。実機の脚への指令は無効です。
+
+
 複数のロボット用フロントエンドツールを **1 つの Vite + React + TypeScript アプリ** にまとめたポータルです。上部ナビでツールを切り替えます。
 
 **履歴について:** かつてリポジトリ直下にあったスタンドアロンプロジェクト（`leg-servo-tuner` / `leg-servo-tuner-react` / `motion-editor-react` / `motion-editor-react-ts`）は、本ハブへの統合後に**ディレクトリごと削除**しました。旧ソースが必要なときは Git の過去コミットを参照してください（ルート [README.md](../README.md) にも記載）。

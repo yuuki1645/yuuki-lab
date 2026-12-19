@@ -11,22 +11,8 @@ Isaac とは 127.0.0.1:8796 の TCP で JSON を 1 行ずつやり取りする�
 （cmd_rad）と左スティック（stick）を送る。このとき画面の「指令」は
 方策の目標角になる。橋が返す目標は歩行側では関節に書かない。
 歩行再生はさらに policy（重力、角速度、位相、直前の生出力）を付ける。
-関節のラジアンは、ここだけで画面の度にする。RDS の 0 rad は 135°、
-SM105BL の 0 rad は 0°。プラスの向きは変えない。
-手動の踵操作は cmd_rad と ``drive: "heel"`` を送る。スティックは付けない。
-画面の「補正」はどちらも今の関節角で、Isaac 接続中は「補正（シミュ）」と出る。
-バーで関節を動かす isaac_hub_play は、今までどおり cmd_rad も stick も付けない。
-RDS は 135° が直立、ひざとかかとピッチ（SM105BL）は真下 0° が直立。
-プラスの向きは docs/joint_angles.md。股ピッチは脚を前へ出す。
-シミュに実機の安全保護は要らないので、操作ロックは画面側で外し、
-PWM は橋が常に ON のまま目標を出す。
-
-起動（Hub 用の Python。flask-socketio が入っているもの）:
-    python robot_description/isaac_hub_bridge.py
+全10軸とも直立は 0°。手動指令は PR1_centered の接続中のみ受ける。
 """
-
-from __future__ import annotations
-
 import json
 import logging
 import socket
@@ -49,11 +35,11 @@ from hub_link import (
     ISAAC_TCP_HOST,
     ISAAC_TCP_PORT,
     JOINT_COUNT,
-    is_sm105,
+    MODEL,
+    valid_target,
     joint_deg_to_rad,
     joint_names,
     joint_rad_to_deg,
-    neutral_deg,
 )
 
 LOG = logging.getLogger("isaac_hub_bridge")
@@ -99,10 +85,7 @@ def _hello(drive: str | None, has_stick: bool) -> str:
         return "手動の踵操作。指令は目標角、補正（シミュ）は今の関節角。電圧・電流は未計測。"
     if drive == "walk" or has_stick:
         return "歩行再生。指令は方策の目標角、補正（シミュ）は今の関節角。電圧・電流は未計測。"
-    return (
-        "シミュです。操作は常に解除、PWM は常に ON。"
-        "RDS は 135°、ひざとかかとピッチは真下 0° が直立です。電圧・電流は未計測。"
-    )
+    return "Isaac Sim · SM105BL × 10 · 直立 0° · 電圧と電流は未計測"
 
 
 def _as_vec(value: Any, n: int, allow_none: bool = False) -> list[float | None] | None:
@@ -179,10 +162,8 @@ class Bridge:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # 画面の指令。直立は関節ごと（RDS 135°、SM105BL は 0°）。
-        # シミュはサーボを焼かないので、出力は最初から ON。OFF には戻さない。
-        self.cmd_deg = [neutral_deg(ch) for ch in range(JOINT_COUNT)]
-        self.out = [True] * JOINT_COUNT
+        self.manual = False
+        self.cmd_deg = [0.0] * JOINT_COUNT
         # Isaac から届いた関節角（rad）。未接続のあいだは None。
         self.meas_rad: list[float | None] = [None] * JOINT_COUNT
         # 右足は実機と同じ frame.foot。左足は実機に基板が無いので、Isaac のときだけ入る。
@@ -213,11 +194,12 @@ class Bridge:
         except json.JSONDecodeError:
             LOG.warning("Isaac からの JSON が壊れています: %s", line[:120])
             return
-        if msg.get("op") != "joints":
+        if not isinstance(msg, dict) or msg.get("op") != "joints":
             return
         rads = msg.get("rad")
         if not isinstance(rads, list) or len(rads) != JOINT_COUNT:
-            LOG.warning("関節数は %s である必要があります", JOINT_COUNT)
+            return
+        if not all(type(r) in (float, int) and abs(r) < 100 for r in rads):
             return
         with self._lock:
             self.meas_rad = [float(v) for v in rads]
@@ -231,6 +213,9 @@ class Bridge:
             # キーが無い行（バー操作、手動の踵）では、前の歩行の観測を残さない。
             self.policy = _as_policy(msg.get("policy")) if "policy" in msg else None
             self.drive = _as_drive(msg.get("drive"), self.stick)
+            self.manual = (msg.get("model") == MODEL and self.drive is None
+                           and self.policy_cmd_rad is None and self.stick is None
+                           and self.policy is None)
             self.isaac_connected = True
             self.seq += 1
             frame = self._frame_locked()
@@ -241,24 +226,17 @@ class Bridge:
         self._emit(EVT_STATUS, status)
 
     def on_hub_cmd(self, payload: dict) -> None:
-        """画面の m5/cmd。joint / out / hold だけ Isaac に関係する。"""
-        op = payload.get("op")
         with self._lock:
-            if op == "joint":
-                ch = int(payload.get("ch", -1))
-                if 0 <= ch < JOINT_COUNT:
-                    # 欠測の初期値も、その関節の直立にする。RDS の 135° をひざに載せない。
-                    deg = float(payload.get("deg", neutral_deg(ch)))
-                    self.cmd_deg[ch] = deg
-            elif op == "out":
-                # 画面の PWM OFF は受け取っても切らない。シミュは常時 ON。
-                self.out = [True] * JOINT_COUNT
-            elif op == "hold":
-                # 全停止は直立へ戻すだけ。出力は切らない。
-                self.cmd_deg = [neutral_deg(ch) for ch in range(JOINT_COUNT)]
-                self.out = [True] * JOINT_COUNT
+            if not self.manual or payload.get("model") != MODEL:
+                return
+            if payload.get("op") == "joint":
+                ch, deg = payload.get("ch"), payload.get("deg")
+                if not valid_target(ch, deg):
+                    return
+                self.cmd_deg[ch] = float(deg)
+            elif payload.get("op") == "home":
+                self.cmd_deg = [0.0] * JOINT_COUNT
             else:
-                # スキャンや NVS など実機専用の操作。Isaac では何もしない。
                 return
             control = self._control_locked()
             targets = self._targets_locked()
@@ -277,6 +255,8 @@ class Bridge:
     def mark_isaac(self, connected: bool) -> None:
         with self._lock:
             self.isaac_connected = connected
+            self.manual = False
+            self.cmd_deg = [0.0] * JOINT_COUNT
             if not connected:
                 self.meas_rad = [None] * JOINT_COUNT
                 self.foot = None
@@ -287,63 +267,19 @@ class Bridge:
                 self.drive = None
             status = self._status_locked()
         self._emit(EVT_STATUS, status)
-        if connected and self._isaac_send is not None:
-            with self._lock:
-                targets = self._targets_locked()
-            self._isaac_send(targets)
 
     def _targets_locked(self) -> dict:
-        """全関節の目標ラジアン。シミュは PWM で止めない。
-
-        SM105BL は度をそのままラジアンにする。RDS だけ 135° を 0 rad にする。
-        """
         rad = [joint_deg_to_rad(ch, deg) for ch, deg in enumerate(self.cmd_deg)]
-        return {"op": "targets", "names": joint_names(), "rad": rad}
+        return {"op": "targets", "model": MODEL, "names": joint_names(), "rad": rad}
 
     def _control_locked(self) -> dict:
-        return {
-            "out": list(self.out),
-            "cmd": list(self.cmd_deg),
-            "rand": [False] * JOINT_COUNT,
-            "amp_limit": 0,
-            "auto_scan": False,
-            "rand_min": 100,
-            "rand_max": 170,
-            "rand_hold_min": 0,
-            "rand_hold_max": 0,
-            "rand_jump": 0,
-        }
+        return {"cmd": list(self.cmd_deg), "out": [True] * JOINT_COUNT}
 
     def _frame_locked(self) -> dict:
-        # 実機の SM105BL は、応答がある軸だけ raw を空、mag を 255 にする。
-        # 画面はこの形でないと「未接続」のまま、ひざとかかとピッチをドラッグできない。
-        corr: list[float | None] = []
-        raw: list[float | None] = []
-        unwrap: list[float | None] = []
-        mag: list[int] = []
-        agc: list[int] = []
-        for ch, rad in enumerate(self.meas_rad):
-            if rad is None:
-                corr.append(None)
-                raw.append(None)
-                unwrap.append(None)
-                mag.append(0)
-                agc.append(0)
-                continue
-            deg = joint_rad_to_deg(ch, float(rad))
-            corr.append(deg)
-            if is_sm105(ch):
-                raw.append(None)
-                unwrap.append(None)
-                mag.append(255)
-                agc.append(255)
-            else:
-                raw.append(deg)
-                unwrap.append(deg)
-                mag.append(0)
-                agc.append(0)
-        # 歩行再生では「指令」を方策の目標角にする。バーの cmd_deg は関節へ返すが、
-        # 歩行側はそれを読まない。バー操作の再生は、今までどおりスライダーの度を出す。
+        corr = [None if r is None else joint_rad_to_deg(i, r)
+                for i, r in enumerate(self.meas_rad)]
+        raw = unwrap = [None] * JOINT_COUNT
+        mag = agc = [255] * JOINT_COUNT
         if self.policy_cmd_rad is not None:
             cmd = [
                 None if rad is None else joint_rad_to_deg(ch, rad)
@@ -351,7 +287,6 @@ class Bridge:
             ]
         else:
             cmd = list(self.cmd_deg)
-        # シミュは全軸 ON。画面の PWM 表示と再生時の out_mask を揃える。
         mask = (1 << JOINT_COUNT) - 1
         # 電圧・電流はシミュに無い。null のまま画面側が非アクティブ表示にする。
         empty: list[float | None] = [None] * JOINT_COUNT
@@ -398,6 +333,7 @@ class Bridge:
             "ipad_clients": 0,
             "pc_locked": False,
             "connected": self.isaac_connected,
+            "manual_model": MODEL if self.manual else None,
             "port": "isaac",
             "name": "Isaac Sim",
             "hello": _hello(self.drive, self.stick is not None),
@@ -502,7 +438,7 @@ def main() -> None:
     tcp.start()
 
     app = Flask("isaac_hub_bridge")
-    socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
+    socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading", async_handlers=False)
     bridge.set_emitters(socketio, tcp.send)
     # 比較は実機の橋と同じ API。再生中はこちらが起きている。
     import sys

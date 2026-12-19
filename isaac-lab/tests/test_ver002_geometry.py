@@ -42,14 +42,43 @@ class Ver002GeometryTest(unittest.TestCase):
 
     def test_geometry_and_axes(self):
         g = geometry.measure(self.robot, self.description)
-        self.assertAlmostEqual(g.sole_below_origin_m, .82035, places=5)
+        self.assertAlmostEqual(g.sole_below_origin_m, .76840, places=5)
         self.assertAlmostEqual(g.feet_gap_m, .210, places=5)
         self.assertAlmostEqual(g.plate_width_m, .170, places=5)
         self.assertAlmostEqual(g.plate_length_m, .300, places=5)
-        self.assertEqual(g.root_shift_m, (0., -.08, 0.))
+        self.assertEqual(g.root_shift_m, (0., 0., 0.))
         self.assertEqual(len(g.joint_limits), 10)
         self.assertTrue(all(lo <= 0 <= hi for _,lo,hi in g.joint_limits))
         self.assertEqual(geometry.JOINT_NAMES[:5], ("right_hip_roll","right_hip_pitch","right_knee_pitch","right_ankle_pitch","right_ankle_roll"))
+
+    def test_fusion_directions_and_hub_contract(self):
+        import runpy
+        hub = runpy.run_path(str(geometry.REPO_ROOT / "robot_description" / "hub_link.py"))
+        self.assertEqual(geometry.DESCRIPTION.parent.name, hub["MODEL"])
+        self.assertEqual(tuple(hub["joint_names"]()), geometry.JOINT_NAMES)
+        asset = geometry.prepare_asset(self.description, self.cache)
+        robot = ET.parse(asset.urdf).getroot()
+        poses = geometry.zero_poses(robot)
+        for ch, (name, lo, hi) in enumerate(asset.geometry.joint_limits):
+            joint = robot.find(f"joint[@name='{name}']")
+            child = joint.find("child").get("link")
+            rot, pos = poses[child]
+            axis = geometry._apply(rot, geometry._vec(joint.find("axis").get("xyz")))
+            side = 1 if name.startswith("left") else -1
+            with self.subTest(joint=name):
+                self.assertGreater(side * pos[1], 0)
+                close_vec(self, axis, (0, 1, 0) if name.endswith("pitch") else (side, 0, 0))
+                close_vec(self, (math.degrees(lo), math.degrees(hi)), hub["LIMITS"][ch], places=3)
+                self.assertGreater(hub["joint_deg_to_rad"](ch, 5), 0)
+
+    def test_reject_pre_centered_pitch_convention(self):
+        for side in ("left", "right"):
+            for kind in ("hip_pitch", "ankle_pitch"):
+                name = f"{side}_{kind}"
+                robot = ET.parse(self.source).getroot()
+                robot.find(f"joint[@name='{name}']/axis").set("xyz", "0 0 -1")
+                with self.subTest(joint=name), self.assertRaisesRegex(ValueError, name):
+                    geometry.measure(robot, self.description)
 
     def test_foot_frames_project_both_feet_consistently(self):
         g = geometry.measure(self.robot, self.description)
@@ -68,7 +97,7 @@ class Ver002GeometryTest(unittest.TestCase):
                 self.assertAlmostEqual(sum(a*b for a,b in zip(local,forward)), x, places=6)
                 self.assertAlmostEqual(sum(a*b for a,b in zip(local,left)), y, places=6)
 
-    def test_rebase_preserves_every_link_relative_pose_and_inertia(self):
+    def test_centered_asset_preserves_every_link_relative_pose_and_inertia(self):
         original = self.source.read_bytes()
         asset = geometry.prepare_asset(self.description, self.cache)
         self.assertEqual(self.source.read_bytes(), original)

@@ -1,6 +1,9 @@
 # PR1_centered の関節角
 
-Robotics Hub と Isaac Sim の手動操作は全10軸 SM105BL、直立 0°。表示の正方向は URDF と同じです。
+関節の正方向の正本は Fusion の BipedAssembly2。直立時の骨盤座標は +X 前、+Y 左、+Z 上。全ピッチ軸は +Y、左右のロール軸は左 +X、右 −X。
+Fusion では角度制限が無効なので、以下の範囲は PR1_centered の暫定値です。
+
+Robotics Hub と Isaac Sim の手動操作、Isaac Lab の Ver_002 学習・再生は全10軸 SM105BL、直立 0°。表示の正方向は URDF と同じです。
 ch は論理番号です。RS485 の ID と実機の可動範囲は別途検証します。
 
 | 関節 | 右 / 左 ch | 指令角 | 直立時の正方向 |

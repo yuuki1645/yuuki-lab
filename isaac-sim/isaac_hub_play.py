@@ -95,11 +95,36 @@ def _run(simulation_app, model: _PlayModel) -> None:
         panel.window.destroy()
 
 
+def _start_physics(stage, timeline, rigid_api, report_api):
+    """Author on the composed stage before Play, including cache hits and rebuilds."""
+    feet = ()
+    try:
+        bodies = {str(p.GetName()): p for p in stage.Traverse()
+                  if str(p.GetPath()).startswith("/World/mount/robot/") and p.HasAPI(rigid_api)}
+        pair = (bodies["L_Foot"], bodies["R_Foot"])
+        for prim in pair:
+            report = report_api.Apply(prim)
+            if not report:
+                raise RuntimeError(f"Cannot apply contact reporting to {prim.GetPath()}")
+            # The generated accessor name differs across PhysX schema versions.
+            create = getattr(report, "CreateThresholdAttr", None)
+            attr = create() if create else report.CreatePhysxContactReportThresholdAttr()
+            if not attr.Set(0.0):
+                raise RuntimeError(f"Cannot set contact threshold on {prim.GetPath()}")
+        feet = tuple(str(p.GetPath()) for p in pair)
+        print("[isaac_hub_play] Foot contact reports enabled:", *feet)
+    except Exception as exc:
+        # Never construct a tensor contact view for a body without its reporter.
+        print("[isaac_hub_play] Foot contact setup failed:", exc)
+    timeline.play()
+    return feet
+
+
 def _session(simulation_app, model, panel, geometry, link, fixed, initial):
     """A fresh physics scene is needed only for a new base type or Kit Stop."""
     import omni.timeline
     import omni.usd
-    from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
+    from pxr import Gf, UsdGeom, UsdLux, UsdPhysics, PhysxSchema
     from isaacsim.asset.importer.urdf.impl import URDFImporter, URDFImporterConfig
     from isaacsim.core.experimental.prims import Articulation
     from yuuki_panel import Overlays
@@ -113,7 +138,8 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial):
     _build_stage(usd_path, UsdGeom, UsdLux, UsdPhysics, Gf, model)
     for _ in range(10):
         simulation_app.update()
-    timeline.play()
+    feet = _start_physics(omni.usd.get_context().get_stage(), timeline,
+                          UsdPhysics.RigidBodyAPI, PhysxSchema.PhysxContactReportAPI)
     for _ in range(5):
         simulation_app.update()
     robot = Articulation(_find_articulation_root())
@@ -128,7 +154,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial):
     else:
         raise RuntimeError("No articulation DOFs")
     mapping = _dof_index(names)
-    overlay = Overlays(omni.usd.get_context().get_stage(), 1 / PHYSICS_HZ)
+    overlay = Overlays(feet, 1 / PHYSICS_HZ)
     last_draw = 0.
     pending = True
     measured = None

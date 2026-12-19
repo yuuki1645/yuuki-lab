@@ -85,8 +85,7 @@ def pressure(data):
 
 
 class Overlays:
-    def __init__(self, stage, dt):
-        from pxr import UsdPhysics
+    def __init__(self, foot_paths, dt):
         self.dt = dt
         self.draw = self.feet = None
         self.visible = True
@@ -95,12 +94,12 @@ class Overlays:
             self.draw = _debug_draw.acquire_debug_draw_interface()
         except Exception as exc:
             print("Debug draw unavailable:", exc)
+        if not foot_paths:
+            return
         try:
             from isaacsim.core.experimental.prims import RigidPrim
-            paths = {str(p.GetName()): str(p.GetPath()) for p in stage.Traverse()
-                     if p.HasAPI(UsdPhysics.RigidBodyAPI)}
-            self.feet = [RigidPrim(paths[name], contact_filter_paths=["/World/ground"],
-                                   max_contact_count=64) for name in ("L_Foot", "R_Foot")]
+            self.feet = [RigidPrim(path, contact_filter_paths=["/World/ground"],
+                                   max_contact_count=64) for path in foot_paths]
         except Exception as exc:
             print("Foot contacts unavailable:", exc)
 

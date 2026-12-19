@@ -12,7 +12,7 @@ sys.path[:0] = [str(SIM), str(SIM.parent / "robot_description")]
 
 from hub_link import MODEL, joint_names
 from isaac_hub_bridge import Bridge
-from isaac_hub_play import _configure, _import_urdf, _read_torque_nm
+from isaac_hub_play import _start_physics, _configure, _import_urdf, _read_torque_nm
 from workbench import (CROUCH, UPRIGHT, Geometry, capture, checked, load_pose,
                        reset_robot, save_pose, targets)
 from yuuki_panel import hull, pressure, Overlays
@@ -92,6 +92,37 @@ class WorkbenchTest(unittest.TestCase):
                 importer.return_value.import_urdf.return_value = "robot.usd"
                 _import_urdf(importer, lambda: config, replace(model, usd_cache=Path(tmp)), fixed)
                 self.assertIs(config.fix_base, fixed)
+
+    def test_reporters_before_play_on_each_stage(self):
+        for mode, accessor in (("fixed", "CreateThresholdAttr"),
+                               ("free", "CreatePhysxContactReportThresholdAttr")):
+            stage, timeline = Mock(), Mock()
+            events = []
+            timeline.play.side_effect = lambda: events.append("play")
+            paths = [f"/World/mount/robot/{mode}/{side}_Foot" for side in "LR"]
+            def body(path):
+                prim = Mock()
+                prim.GetName.return_value = path.split("/")[-1]
+                prim.GetPath.return_value = path
+                prim.HasAPI.return_value = True
+                return prim
+            stage.Traverse.return_value = [body(paths[1]), body(paths[0]), body("/Other/L_Foot")]
+            def apply(prim):
+                report = Mock(spec=[accessor])
+                getattr(report, accessor).return_value.Set.side_effect = (
+                    lambda value: events.append((prim.GetPath(), value)) or True)
+                return report
+            api = Mock()
+            api.Apply.side_effect = apply
+            self.assertEqual(_start_physics(stage, timeline, object(), api), tuple(paths))
+            self.assertEqual(events, [(paths[0], 0.), (paths[1], 0.), "play"])
+
+    def test_no_contact_view_for_missing_feet(self):
+        stage, timeline, api = Mock(), Mock(), Mock()
+        stage.Traverse.return_value = []
+        self.assertEqual(_start_physics(stage, timeline, object(), api), ())
+        timeline.play.assert_called_once()
+        api.Apply.assert_not_called()
 
     def test_contacts(self):
         pts = [(0,0,0), (1,0,0), (1,1,0), (0,1,0), (.5,.5,0)]

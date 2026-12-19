@@ -1,4 +1,10 @@
-"""Run from robot_description with the bridge dependencies and NumPy."""
+"""Run from the repo root with the bridge dependencies and NumPy."""
+import sys
+from pathlib import Path
+
+SIM = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(SIM), str(SIM.parent / "robot_description")]
+
 import json
 import math
 import unittest

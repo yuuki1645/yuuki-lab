@@ -87,7 +87,7 @@ python .\scripts\manual_heel_teleop.py --headless --steps 8
 ```powershell
 conda activate env_isaaclab
 cd Z:\Projects\yuuki-lab
-python .\robot_description\isaac_hub_bridge.py
+python .\isaac-sim\isaac_hub_bridge.py
 ```
 
 ```powershell
@@ -105,7 +105,7 @@ npm run dev
 
 バーはドラッグできません。PWM のボタンは出ません。電圧と電流は空です。キャプションが「手動の踵操作です」なら、この経路です。「歩行再生です」は方策の再生で、別の操作です。
 
-歩行再生と、バーで関節を追わせる `isaac_hub_play.py` の起動は [robot_description/README.md](../robot_description/README.md) です。
+歩行再生と、バーで関節を追わせる `isaac_hub_play.py` の起動は [isaac-sim/README.md](../isaac-sim/README.md) です。
 
 ## 実機
 
@@ -151,5 +151,5 @@ python .\link\host\heel_gamepad.py --self-check
 | [isaac-lab/scripts/manual_heel_teleop.py](../isaac-lab/scripts/manual_heel_teleop.py) | シミュの窓とパッド |
 | [manual_heel/leg_ik.py](../isaac-lab/source/yuuki_isaac_lab/yuuki_isaac_lab/manual_heel/leg_ik.py) | 腰基準の逆運動学。実機もこのファイルを読む |
 | [manual_heel/hub_telemetry.py](../isaac-lab/source/yuuki_isaac_lab/yuuki_isaac_lab/manual_heel/hub_telemetry.py) | シミュから 127.0.0.1:8796 へ出す |
-| [robot_description/isaac_hub_bridge.py](../robot_description/isaac_hub_bridge.py) | 8796 を受け、画面の :8795 へ出す |
+| [isaac-sim/isaac_hub_bridge.py](../isaac-sim/isaac_hub_bridge.py) | 8796 を受け、画面の :8795 へ出す |
 | [link/host/heel_gamepad.py](../link/host/heel_gamepad.py) | 実機。:8794 の `m5/cmd` へ関節角を出す |

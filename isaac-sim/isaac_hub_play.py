@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isaac Sim fixed-base manual playback for PR1_centered."""
+"""Isaac Sim manual playback for PR1_centered."""
 from __future__ import annotations
 
 import json
@@ -8,16 +8,18 @@ import os
 import socket
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 # Kit のモジュールは SimulationApp 起動後に読み込む。
 _HERE = Path(__file__).resolve().parent
-if str(_HERE) not in sys.path:
-    sys.path.insert(0, str(_HERE))
+sys.path.insert(0, str(_HERE.parent / "robot_description"))
 
 from hub_link import MODEL, ISAAC_TCP_HOST, ISAAC_TCP_PORT, JOINT_COUNT, joint_names
 from centered_model import PACKAGE, ROOT, prepare
+from workbench import Geometry, UPRIGHT, CROUCH, capture, load_pose, reset_robot, save_pose, targets
+
+PHYSICS_HZ = 60
 
 # 位置制御。実機の PD そのものではなく、バー操作が追従するための仮のゲイン。
 JOINT_STIFFNESS = 80.0
@@ -47,6 +49,9 @@ def _configure():
 def _self_check():
     print(_configure())
     _dof_index(joint_names())
+    geometry = Geometry()
+    print(f"URDF mass={geometry.mass:.4f} kg, free base height (m): "
+          f"upright={geometry.height(UPRIGHT):.4f} crouch={geometry.height(CROUCH):.4f}")
 
 
 def main() -> None:
@@ -64,73 +69,194 @@ def main() -> None:
 def _run(simulation_app, model: _PlayModel) -> None:
     import omni.kit.app
     import omni.timeline
-    import omni.usd
-    from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
 
     ext = omni.kit.app.get_app().get_extension_manager()
     ext.set_extension_enabled_immediate("omni.scene.optimizer.core", True)
     ext.set_extension_enabled_immediate("isaacsim.robot.schema", True)
     ext.set_extension_enabled_immediate("isaacsim.asset.importer.urdf", True)
 
+    from yuuki_panel import Panel
+
+    ext.set_extension_enabled_immediate("isaacsim.util.debug_draw", True)
+    panel = Panel()
+    geometry = Geometry()
+    link = _TcpClient()
+    fixed = True
+    initial = UPRIGHT
+    try:
+        while simulation_app.is_running():
+            initial, fixed = _session(simulation_app, model, panel, geometry, link, fixed, initial)
+            if not simulation_app.is_running():
+                break
+            omni.timeline.get_timeline_interface().stop()
+            simulation_app.update()
+    finally:
+        link._close()
+        panel.window.destroy()
+
+
+def _start_physics(stage, timeline, rigid_api, report_api):
+    """Author on the composed stage before Play, including cache hits and rebuilds."""
+    feet = ()
+    try:
+        bodies = {str(p.GetName()): p for p in stage.Traverse()
+                  if str(p.GetPath()).startswith("/World/mount/robot/") and p.HasAPI(rigid_api)}
+        pair = (bodies["L_Foot"], bodies["R_Foot"])
+        for prim in pair:
+            report = report_api.Apply(prim)
+            if not report:
+                raise RuntimeError(f"Cannot apply contact reporting to {prim.GetPath()}")
+            # The generated accessor name differs across PhysX schema versions.
+            create = getattr(report, "CreateThresholdAttr", None)
+            attr = create() if create else report.CreatePhysxContactReportThresholdAttr()
+            if not attr.Set(0.0):
+                raise RuntimeError(f"Cannot set contact threshold on {prim.GetPath()}")
+        feet = tuple(str(p.GetPath()) for p in pair)
+        print("[isaac_hub_play] Foot contact reports enabled:", *feet)
+    except Exception as exc:
+        # Never construct a tensor contact view for a body without its reporter.
+        print("[isaac_hub_play] Foot contact setup failed:", exc)
+    timeline.play()
+    return feet
+
+
+def _session(simulation_app, model, panel, geometry, link, fixed, initial):
+    """A fresh physics scene is needed only for a new base type or Kit Stop."""
+    import omni.timeline
+    import omni.usd
+    from pxr import Gf, UsdGeom, UsdLux, UsdPhysics, PhysxSchema
     from isaacsim.asset.importer.urdf.impl import URDFImporter, URDFImporterConfig
     from isaacsim.core.experimental.prims import Articulation
+    from yuuki_panel import Overlays
 
-    print(f"[isaac_hub_play] モデル {model.label}")
-    usd_path = _import_urdf(URDFImporter, URDFImporterConfig, model)
+    timeline = omni.timeline.get_timeline_interface()
+    kind = "fixed" if fixed else "free"
+    panel.mode.text = f"Loading {kind} ..."
+    model = replace(model, usd_cache=model.usd_cache / kind,
+                    spawn_z_m=model.spawn_z_m if fixed else geometry.height(initial))
+    usd_path = _import_urdf(URDFImporter, URDFImporterConfig, model, fixed)
     _build_stage(usd_path, UsdGeom, UsdLux, UsdPhysics, Gf, model)
     for _ in range(10):
         simulation_app.update()
-    timeline = omni.timeline.get_timeline_interface()
-    timeline.play()
+    feet = _start_physics(omni.usd.get_context().get_stage(), timeline,
+                          UsdPhysics.RigidBodyAPI, PhysxSchema.PhysxContactReportAPI)
     for _ in range(5):
         simulation_app.update()
-
-    root = _find_articulation_root()
-    print(f"[isaac_hub_play] articulation {root}")
-    robot = Articulation(root)
-    # 物理テンソルが関節名を返すまで待つ。変換直後は空のことがある。
-    names: list[str] = []
+    robot = Articulation(_find_articulation_root())
     for _ in range(60):
         simulation_app.update()
         try:
-            names = [str(n) for n in robot.dof_names]
+            names = list(map(str, robot.dof_names))
         except Exception:
-            names = []
+            continue
         if names:
             break
-    print(f"[isaac_hub_play] dofs {names}")
-    if not names:
-        raise SystemExit("関節 DOF が初期化されませんでした")
-    dof_index = _dof_index(names)
-
-    link = _TcpClient()
-    hold_rad = [0.0] * len(names)
-
+    else:
+        raise RuntimeError("No articulation DOFs")
+    mapping = _dof_index(names)
+    overlay = Overlays(feet, 1 / PHYSICS_HZ)
+    last_draw = 0.
+    pending = True
+    measured = None
+    hold = [0.] * JOINT_COUNT
+    revision = time.monotonic_ns() // 1000
+    was_connected = False
     while simulation_app.is_running():
+        if timeline.is_stopped():
+            # Do not silently start physics again after Stop.
+            panel.mode.text = "Stopped  /  Play to reinitialize"
+            while simulation_app.is_running() and timeline.is_stopped():
+                simulation_app.update()
+                if "pause" in panel.actions:
+                    panel.actions.remove("pause")
+                    break
+            break
         link.poll()
-        if not link.connected:
-            hold_rad = [0.0] * len(names)
+        if was_connected and not link.connected:
+            # Return to a known target on disconnect, without teleporting the robot.
+            for ch, dof in mapping.items():
+                hold[dof] = math.radians(initial[ch])
+            revision += 1
+        was_connected = link.connected
+        paused = not timeline.is_playing()
+        while panel.actions:
+            action = panel.actions.popleft()
+            if action == "switch":
+                overlay.clear()
+                return initial, not fixed
+            if action == "overlay":
+                overlay.visible = not overlay.visible
+                overlay.clear()
+            elif action == "pause":
+                paused = not paused
+                if paused:
+                    timeline.pause()
+                else:
+                    timeline.play()
+            elif action == "reset":
+                pending = True
+                if paused:
+                    panel.status.text = "Reset queued / press Play to apply"
+            elif action in ("upright", "crouch", "capture", "load"):
+                try:
+                    if action == "capture":
+                        if measured is None:
+                            raise ValueError("No measurements")
+                        selected = capture(measured)
+                        save_pose(selected)
+                    elif action == "load":
+                        selected = load_pose()
+                    else:
+                        selected = UPRIGHT if action == "upright" else CROUCH
+                    initial = selected
+                    panel.pose.text = "Initial pose: " + ("Saved" if action in ("capture", "load")
+                                                         else action.title())
+                    panel.status.text = "Press Reset to apply"
+                except (OSError, ValueError) as exc:
+                    panel.status.text = f"Pose unavailable: {exc}"
+        panel.mode.text = f"{MODEL} / {kind.upper()} / {'Paused' if paused else 'Running'}"
+        if paused or not timeline.is_playing():
+            # Only the final complete pose matters while paused.
+            link.keep_latest()
+            simulation_app.update()
+            continue
+        if pending:
+            revision += 1
+            hold = reset_robot(robot, mapping, initial, fixed, geometry.height(initial))
+            panel.status.text = "Reset applied"
+            pending = False
         for msg in link.take_messages():
-            if msg.get("op") != "targets" or msg.get("model") != MODEL:
-                continue
-            incoming = msg.get("rad")
-            if msg.get("names") != joint_names() or not isinstance(incoming, list) or len(incoming) != JOINT_COUNT:
-                continue
-            for ch, dof_i in dof_index.items():
-                hold_rad[dof_i] = float(incoming[ch])
-        _apply_targets(robot, hold_rad)
+            new = targets(msg, mapping, revision)
+            if new is not None:
+                hold = new
+        _apply_targets(robot, hold)
         simulation_app.update()
-        if link.connected and link.due():
-            measured = _read_positions(robot, len(names))
-            rad = [measured[dof_index[ch]] for ch in range(JOINT_COUNT)]
-            link.send({
-                "op": "joints", "model": MODEL, "rad": rad, "sim_time": time.time(),
-                "torque_source": "projected",
-                "torque_nm": _read_torque_nm(robot, dof_index),
-            })
+        if not simulation_app.is_running() or timeline.is_stopped():
+            continue
+        now = time.monotonic()
+        send = link.connected and link.due()
+        if not send and now - last_draw < .05:
+            continue
+        angles = _read_positions(robot, JOINT_COUNT)
+        measured = [angles[mapping[i]] for i in range(JOINT_COUNT)]
+        effort = _read_torque_nm(robot, mapping)
+        if send:
+            link.send({"op": "joints", "model": MODEL, "rad": measured, "sim_time": time.time(),
+                       "revision": revision, "manual_deg": capture([hold[mapping[i]] for i in range(JOINT_COUNT)]),
+                       "torque_source": "projected", "torque_nm": effort})
+        if now - last_draw >= .05:
+            last_draw = now
+            pos, quat = robot.get_world_poses()
+            xyz = pos.numpy()[0]
+            velocity = robot.get_velocities()[0].numpy()[0]
+            frames, pivots = geometry.frames(measured, xyz, quat.numpy()[0])
+            com = geometry.com(frames)
+            loads = overlay.render(com, pivots, effort, geometry.limits)
+            panel.update(xyz, velocity, com, loads, effort, geometry.limits)
+    return initial, fixed
 
 
-def _import_urdf(importer_cls, config_cls, model: _PlayModel) -> str:
+def _import_urdf(importer_cls, config_cls, model: _PlayModel, fixed: bool) -> str:
     if not model.urdf.is_file():
         raise SystemExit(f"URDF がありません: {model.urdf}")
     model.usd_cache.mkdir(parents=True, exist_ok=True)
@@ -150,8 +276,7 @@ def _import_urdf(importer_cls, config_cls, model: _PlayModel) -> str:
     config = config_cls()
     config.urdf_path = str(model.urdf)
     config.usd_path = str(model.usd_cache)
-    # バーで関節を見るあいだ、根を世界に固定して転倒させない。
-    config.fix_base = True
+    config.fix_base = fixed
     config.merge_fixed_joints = False
     config.joint_target_type = "position"
     config.joint_drive_type = "force"
@@ -176,7 +301,7 @@ def _import_urdf(importer_cls, config_cls, model: _PlayModel) -> str:
 
 
 def _build_stage(usd_path: str, UsdGeom, UsdLux, UsdPhysics, Gf, model: _PlayModel) -> None:
-    """床とライトを置き、ロボットを足が床から浮いた位置に来る高さで参照する。"""
+    """Place the URDF root at the selected clearance."""
     import omni.usd
 
     omni.usd.get_context().new_stage()
@@ -185,6 +310,8 @@ def _build_stage(usd_path: str, UsdGeom, UsdLux, UsdPhysics, Gf, model: _PlayMod
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
 
     scene = UsdPhysics.Scene.Define(stage, "/World/physicsScene")
+    from pxr import PhysxSchema
+    PhysxSchema.PhysxSceneAPI.Apply(scene.GetPrim()).CreateTimeStepsPerSecondAttr(PHYSICS_HZ)
     scene.CreateGravityDirectionAttr().Set(Gf.Vec3f(0.0, 0.0, -1.0))
     scene.CreateGravityMagnitudeAttr().Set(9.81)
 
@@ -300,6 +427,9 @@ class _TcpClient:
             except json.JSONDecodeError:
                 print(f"[isaac_hub_play] 壊れた行を捨てました: {text[:80]}")
 
+    def keep_latest(self):
+        self._inbox = self._inbox[-1:]
+
     def take_messages(self) -> list[dict]:
         found = self._inbox
         self._inbox = []
@@ -343,6 +473,7 @@ class _TcpClient:
             except OSError:
                 pass
         self._sock = None
+        self._inbox.clear()
         self._buf = b""
 
 

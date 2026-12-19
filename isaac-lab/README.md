@@ -40,12 +40,13 @@ python scripts/list_envs.py --headless
 
 ## Ver_002（新機体）
 
-- 原本: `fusion-urdf-export/Ver_002/BipedAssembly2_description/urdf/BipedAssembly2.urdf`（変更しない）。
+- 原本: `fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf`（変更しない）。
+- 骨盤座標は +X 前、+Y 左、+Z 上。直立時の全ピッチ軸は +Y、左ロールは +X、右ロールは −X。[関節定義](../docs/joint_angles.md) を参照。
 - 11リンク、全10軸 SM105BL、URDF の暫定可動範囲で位置目標をクリップする。4.9 N·m / 6.3 rad/s。PD ゲインは旧設定の仮値で、実機同定は未実施。
-- 骨盤原点を Y 方向に 80 mm 中心へ移した Isaac 用の派生 URDF と USD を `isaac-lab/outputs/ver002_asset/` に作る。足裏高さは衝突 STL から実測（現在 0.82035 m）、初期配置は約 0.83035 m。
+- Fusion の骨盤原点をそのまま使う Isaac 用の派生 URDF と USD を `isaac-lab/outputs/ver002_asset/` に作る。足裏高さは衝突 STL から実測（現在 0.76840 m）、初期配置は約 0.77840 m。
 - 左右の足リンクのフレームを別々に測定し、同じ方向・順序で四隅の荷重を観測する。関節順は右5（股ロール・股ピッチ・膝・踵ピッチ・踵ロール）、左5。観測38、追加の critic 14、行動10。旧方策は流用しない。
 - DAE は Git 管理外。存在する場合は本来の外観を表示し、無いメッシュは衝突 STL を表示に流用する。物理はどちらも衝突 STL を使用する。簡易衝突箱の重なりがあるため自己衝突は無効。
-- ログ・チェックポイント・W&B は `yuuki_biped_walk_ver002` に分離。旧 Hub の表示角・記録形式には接続しない。
+- 学習・再生のログとチェックポイントは `yuuki_biped_walk_ver002_centered`。W&B プロジェクトは `yuuki_biped_walk_ver002` のまま。以前の Ver_002 とは左右の股・足首ピッチの符号が異なるため、旧チェックポイントから再開しない。
 
 標準 Python の静的なアセット検証（Isaac 不要）:
 

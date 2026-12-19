@@ -25,7 +25,7 @@ JOINT_NAMES = tuple(
 EFFORT_NM = 4.9
 VELOCITY_RAD_S = 6.3
 REPO_ROOT = Path(__file__).resolve().parents[7]
-DESCRIPTION = REPO_ROOT / "fusion-urdf-export" / "Ver_002" / PACKAGE_NAME
+DESCRIPTION = REPO_ROOT / "fusion-urdf-export" / "Ver_002" / "PR1_centered" / PACKAGE_NAME
 SOURCE_URDF = DESCRIPTION / "urdf" / "BipedAssembly2.urdf"
 CACHE_DIR = REPO_ROOT / "isaac-lab" / "outputs" / "ver002_asset"
 
@@ -151,24 +151,29 @@ def measure(robot: ET.Element, description: Path) -> Geometry:
     poses = zero_poses(robot)
     links = {link.get("name"): link for link in robot.findall("link")}
     joints = {joint.get("name"): joint for joint in robot.findall("joint")}
-    if set(joints) != set(JOINT_NAMES) or len(links) != 11:
+    if len(robot.findall("joint")) != 10 or set(joints) != set(JOINT_NAMES) or len(links) != 11:
         raise ValueError("Expected Ver_002 11 links / 10 joints")
     limits = {}
     for name, joint in joints.items():
         limit = joint.find("limit")
-        if joint.get("type") != "revolute" or limit is None:
+        if joint.get("type") != "revolute" or limit is None or len(joint.findall("limit")) != 1:
             raise ValueError(f"Missing revolute limits: {name}")
-        lower, upper = float(limit.get("lower")), float(limit.get("upper"))
+        lower, upper = float(limit.get("lower", "nan")), float(limit.get("upper", "nan"))
         limits[name] = (lower, upper)
-        if not lower <= 0 <= upper or not math.isclose(float(limit.get("effort")), EFFORT_NM) or not math.isclose(float(limit.get("velocity")), VELOCITY_RAD_S):
+        if not (math.isfinite(lower) and math.isfinite(upper) and lower <= 0 <= upper and lower < upper) or not math.isclose(float(limit.get("effort")), EFFORT_NM) or not math.isclose(float(limit.get("velocity")), VELOCITY_RAD_S):
             raise ValueError(f"Unexpected Ver_002 limits: {name}")
-        sign = (1 if name.startswith("left") else -1) if name.endswith("roll") else (1 if name.endswith("knee_pitch") else -1)
-        expected = (sign, 0., 0.) if name.endswith("roll") else (0., sign, 0.)
+        # Fusion BipedAssembly2, zero pose in pelvis coordinates (+X forward, +Y left).
+        # Compare physical axes after composing parent rotations, not local URDF xyz.
+        expected = (0., 1., 0.)
+        if name.endswith("roll"):
+            expected = (1. if name.startswith("left") else -1., 0., 0.)
         axis = _apply(poses[joint.find("child").get("link")][0], _vec(joint.find("axis").get("xyz")))
         if max(abs(a-b) for a,b in zip(axis,expected)) > 1e-5:
             raise ValueError(f"Unexpected Ver_002 rotation axis: {name}: {axis}")
     hip_l, hip_r = (poses[joints[f"{side}_hip_roll"].find("child").get("link")][1] for side in ("left","right"))
-    shift = (0., (hip_l[1]+hip_r[1])/2, 0.)
+    if not (hip_l[1] > 0 > hip_r[1]) or abs(hip_l[1] + hip_r[1]) > 1e-5:
+        raise ValueError("Expected centered Fusion pelvis, +Y left and -Y right")
+    shift = (0., 0., 0.)
     frames, bounds, centers = [], [], []
     for name in FOOT_NAMES:
         rot, pos = poses[name]
@@ -194,14 +199,6 @@ def measure(robot: ET.Element, description: Path) -> Geometry:
                     tuple((name, *limits[name]) for name in JOINT_NAMES))
 
 
-def _shift_origin(parent: ET.Element, shift: Vec) -> None:
-    origin = parent.find("origin")
-    if origin is None:
-        origin = ET.SubElement(parent, "origin")
-    xyz = _sub(_vec(origin.get("xyz", "0 0 0")), shift)
-    origin.set("xyz", " ".join(f"{x:.9f}" for x in xyz))
-
-
 @dataclass(frozen=True)
 class PreparedAsset:
     urdf: Path
@@ -211,20 +208,13 @@ class PreparedAsset:
 
 
 def prepare_asset(description: Path = DESCRIPTION, cache_dir: Path = CACHE_DIR) -> PreparedAsset:
-    """原本は変更しない。骨盤 Y 原点だけ中心へ移した派生 URDF を生成する。
+    """原本は変更しない。Fusion の原点と回転軸を保った派生 URDF を生成する。
 
     DAE は Git 管理外。無いメッシュのみ同じ姿勢・スケールの衝突 STL で表示する。
     """
     source = description / "urdf" / "BipedAssembly2.urdf"
     robot = ET.parse(source).getroot()
     geometry = measure(robot, description)
-    root = robot.find("link[@name='base_link']")
-    for tag in ("inertial", "collision", "visual"):
-        for element in root.findall(tag):
-            _shift_origin(element, geometry.root_shift_m)
-    for joint in robot.findall("joint"):
-        if joint.find("parent").get("link") == "base_link":
-            _shift_origin(joint, geometry.root_shift_m)
     missing = []
     fingerprint = hashlib.sha256()
     for link in robot.findall("link"):

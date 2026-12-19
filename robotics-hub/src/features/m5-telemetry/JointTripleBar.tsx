@@ -43,7 +43,7 @@ const THUMB_HIT_PX = 28;
 
 /** 指令は人間の可動範囲で止め、0.5° に揃える。表示用の余白までは出さない。 */
 function clampMotion(v: number, min: number, max: number): number {
-  return Math.round(Math.min(max, Math.max(min, v)) * 2) / 2;
+  return Math.min(max, Math.max(min, Math.round(v * 2) / 2));
 }
 
 function pct(v: number, min: number, max: number): number {

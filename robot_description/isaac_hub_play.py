@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import sys
@@ -122,7 +123,11 @@ def _run(simulation_app, model: _PlayModel) -> None:
         if link.connected and link.due():
             measured = _read_positions(robot, len(names))
             rad = [measured[dof_index[ch]] for ch in range(JOINT_COUNT)]
-            link.send({"op": "joints", "model": MODEL, "rad": rad, "sim_time": time.time()})
+            link.send({
+                "op": "joints", "model": MODEL, "rad": rad, "sim_time": time.time(),
+                "torque_source": "projected",
+                "torque_nm": _read_torque_nm(robot, dof_index),
+            })
 
 
 def _import_urdf(importer_cls, config_cls, model: _PlayModel) -> str:
@@ -229,6 +234,17 @@ def _dof_index(names: list[str]) -> dict[int, int]:
     if len(mapping) != JOINT_COUNT or len(names) != JOINT_COUNT:
         raise ValueError(f"Unexpected DOFs: {names}")
     return mapping
+
+
+def _read_torque_nm(robot, dof_index) -> list[float | None]:
+    """Active effort along each revolute axis, in the same order as rad."""
+    try:
+        data = robot.get_dof_projected_joint_forces().numpy()
+        row = data[0] if data.ndim == 2 else data
+        values = [float(row[dof_index[ch]]) for ch in range(JOINT_COUNT)]
+        return [v if math.isfinite(v) else None for v in values]
+    except (AttributeError, IndexError, RuntimeError, TypeError, ValueError, NotImplementedError):
+        return [None] * JOINT_COUNT
 
 
 def _read_positions(robot, n_dof: int) -> list[float]:

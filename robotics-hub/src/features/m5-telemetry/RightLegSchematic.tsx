@@ -24,7 +24,7 @@ function bone(
 
 /**
  * 右脚の側面テクニカル図。アルミ C チャネルとサーボ箱、足裏プレート。
- * 角度は補正角があればそれを使い、見栄え用に中立 135° から少しだけ動かす。
+ * 角度は補正角があればそれを使い、見栄え用に中立 0° から少しだけ動かす。
  */
 export function RightLegSchematic({ angles, selected, onSelect }: Props) {
   const hipShift =
@@ -33,11 +33,11 @@ export function RightLegSchematic({ angles, selected, onSelect }: Props) {
       : 0;
   const hipX = 108 + hipShift;
   const hipY = 108;
-  const thighDir = vis(angles.hipPitch, 0.42);
+  const thighDir = vis(angles.hipPitch, -0.42);
   const knee = bone(hipX, hipY, 168, thighDir);
-  const shinDir = thighDir + vis(angles.kneePitch, 0.55);
+  const shinDir = thighDir + vis(angles.kneePitch, -0.55);
   const ankle = bone(knee.x, knee.y, 152, shinDir);
-  const footDir = shinDir + vis(angles.anklePitch, 0.4);
+  const footDir = shinDir + vis(angles.anklePitch, -0.4);
   const roll = vis(angles.ankleRoll, 0.5);
 
   const footHalf = 46;

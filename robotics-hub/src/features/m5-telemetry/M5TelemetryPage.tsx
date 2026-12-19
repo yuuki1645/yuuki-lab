@@ -13,9 +13,9 @@ import { at, fmt, fmtMs, Metric, NumField } from "./m5Widgets";
 import { inaSelectValue, parseInaOption } from "./m5Route";
 import { ProfilePanel } from "./ProfilePanel";
 import { TopologyPanel } from "./TopologyPanel";
-import { PolicyStickPad } from "./PolicyStickPad";
+
 import { RightLegTab } from "./RightLegTab";
-import { isSm105Channel } from "./rightLeg";
+import { MANUAL_MODEL } from "./rightLeg";
 import { M5CameraPane } from "./M5CameraPane";
 import { M5RecordBar } from "./M5RecordBar";
 import { M5RecordLibrary } from "./M5RecordLibrary";
@@ -32,7 +32,7 @@ type TabId = "right-leg" | "joint" | "power" | "time" | "topo" | "profile" | "ca
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "right-leg", label: "脚" },
-  { id: "joint", label: "関節 / 試験" },
+  { id: "joint", label: "関節モニター" },
   { id: "power", label: "電源" },
   { id: "time", label: "周期" },
   { id: "topo", label: "トポロジ" },
@@ -86,7 +86,7 @@ export default function M5TelemetryPage() {
   // 再生中は実機へ指令を出さない。全停止だけツールバーに残す。
   const canCmd = stream.wsStatus === "connected" && atomOk && !replaying;
   const policyOn = stream.source === "atom" && Boolean(status?.policy?.enable);
-  const manualCmd = canCmd && !policyOn;
+  const manualCmd = canCmd && stream.source === "isaac" && status?.manual_model === MANUAL_MODEL;
   const calMaps = useJointCalMaps(cal, send, canCmd);
   const askMapRef = useRef(calMaps.ask);
   askMapRef.current = calMaps.ask;
@@ -225,6 +225,8 @@ export default function M5TelemetryPage() {
       {stream.lastError ? <div className="m5__error">{stream.lastError}</div> : null}
 
       <div className="m5__toolbar">
+        <a className="m5__btn" href="?source=isaac">Isaac Sim 専用接続</a>
+        {stream.source === "atom" && <>
         <button type="button" className="m5__btn m5__btn--danger" onClick={() => send({ op: "hold" })}>
           全停止
         </button>
@@ -236,17 +238,6 @@ export default function M5TelemetryPage() {
         >
           {status?.mode === "robot" ? "Robot" : "Lab"}
         </button>
-        {stream.source === "isaac" ? null : (
-          <button
-            type="button"
-            className={"m5__btn " + (policyOn ? "m5__btn--on" : "")}
-            disabled={!canCmd}
-            title="方策を前進 0 で入れます。入ったあとの前進は右下のスティックです。もう一度押すと、トルクを残して直立へ戻します。"
-            onClick={() => send({ op: "policy", enable: !policyOn })}
-          >
-            方策
-          </button>
-        )}
         <button type="button" className="m5__btn" disabled={!canCmd} onClick={() => send({ op: "scan" })}>
           スキャン
         </button>
@@ -261,6 +252,7 @@ export default function M5TelemetryPage() {
         <button type="button" className="m5__btn" disabled={!canCmd} onClick={() => send({ op: "identify" })}>
           Identify
         </button>
+        </>}
         <button type="button" className="m5__btn" onClick={() => stream.reconnect()}>
           再接続
         </button>
@@ -298,10 +290,7 @@ export default function M5TelemetryPage() {
 
       {tab === "right-leg" ? (
         <RightLegTab
-          canCmd={canCmd}
-          source={stream.source}
-          control={control}
-          routes={routes}
+          canCmd={manualCmd}
           frame={frame}
           history={history}
           send={send}
@@ -394,37 +383,6 @@ export default function M5TelemetryPage() {
                     <Metric title="電流" color={M5_COLORS.amp} text={fmt(at(frame?.amp, j), "A")} />
                     <Metric title="電力" color={M5_COLORS.watt} text={fmt(at(frame?.watt, j), "W")} />
                   </div>
-                  <label className="m5__check" title={isSm105Channel(j) ? "SM105BL は PWM を出しません。角度は脚のカードから、真下 0° を基準に操作します。" : undefined}>
-                    <input
-                      type="checkbox"
-                      checked={isSm105Channel(j) ? false : Boolean(at(control?.out, j))}
-                      disabled={!manualCmd || isSm105Channel(j)}
-                      onChange={(e) => send({ op: "out", ch: j, on: e.target.checked })}
-                    />
-                    PWM 出力する
-                  </label>
-                  <input
-                    className="m5__slider"
-                    type="range"
-                    min={100}
-                    max={170}
-                    step={0.5}
-                    disabled={!manualCmd || isSm105Channel(j)}
-                    value={at(control?.cmd, j) ?? 135}
-                    onChange={(e) => {
-                      if (isSm105Channel(j)) return;
-                      send({ op: "joint", ch: j, deg: Number(e.target.value) });
-                    }}
-                  />
-                  <label className="m5__check m5__check--warn">
-                    <input
-                      type="checkbox"
-                      checked={isSm105Channel(j) ? false : Boolean(at(control?.rand, j))}
-                      disabled={!manualCmd || isSm105Channel(j)}
-                      onChange={(e) => send({ op: "random", ch: j, on: e.target.checked })}
-                    />
-                    ランダム動作
-                  </label>
                   {profile?.ina_options?.length ? (
                     <label className="m5__ina">
                       INA226
@@ -457,40 +415,6 @@ export default function M5TelemetryPage() {
                 </article>
               );
             })}
-          </div>
-
-          <div className="m5__rand">
-            <span>ランダム設定</span>
-            <NumField
-              label="最小°"
-              value={control?.rand_min ?? 40}
-              disabled={!canCmd}
-              onCommit={(v) => send({ op: "rand_settings", rand_min: v })}
-            />
-            <NumField
-              label="最大°"
-              value={control?.rand_max ?? 230}
-              disabled={!canCmd}
-              onCommit={(v) => send({ op: "rand_settings", rand_max: v })}
-            />
-            <NumField
-              label="保持min秒"
-              value={control?.rand_hold_min ?? 0.7}
-              disabled={!canCmd}
-              onCommit={(v) => send({ op: "rand_settings", rand_hold_min: v })}
-            />
-            <NumField
-              label="保持max秒"
-              value={control?.rand_hold_max ?? 1.4}
-              disabled={!canCmd}
-              onCommit={(v) => send({ op: "rand_settings", rand_hold_max: v })}
-            />
-            <NumField
-              label="最小ジャンプ°"
-              value={control?.rand_jump ?? 25}
-              disabled={!canCmd}
-              onCommit={(v) => send({ op: "rand_settings", rand_jump: v })}
-            />
           </div>
 
           <div className="m5__plot-bar">
@@ -552,7 +476,7 @@ export default function M5TelemetryPage() {
             autoScale
             series={Array.from({ length: M5_INA_CHS }, (_, i) => ({
               key: `w${i}`,
-              color: M5_INA_PLOT_COLORS[i % M5_INA_PLOT_COLORS.length],
+              color: M5_INA_PLOT_COLORS[i % M5_INA_PLOT_COLORS.length] ?? "#999",
               values: history.map((h) => at(h.watt, i)),
             }))}
           />
@@ -561,7 +485,7 @@ export default function M5TelemetryPage() {
             autoScale
             series={Array.from({ length: M5_INA_CHS }, (_, i) => ({
               key: `v${i}`,
-              color: M5_INA_PLOT_COLORS[i % M5_INA_PLOT_COLORS.length],
+              color: M5_INA_PLOT_COLORS[i % M5_INA_PLOT_COLORS.length] ?? "#999",
               values: history.map((h) => at(h.volt, i)),
             }))}
           />
@@ -655,9 +579,6 @@ export default function M5TelemetryPage() {
         </section>
       ) : null}
 
-      {stream.source !== "isaac" && !replaying ? (
-        <PolicyStickPad armed={policyOn && canCmd} onVx={(vx) => send({ op: "policy_vx", vx })} />
-      ) : null}
 
       <FieldManual
         open={manual.open}
@@ -668,4 +589,3 @@ export default function M5TelemetryPage() {
     </div>
   );
 }
-

@@ -10,3 +10,4 @@
 # 正本は yuuki_biped.yaml と yuuki_biped.urdf。
 yuuki_biped/
 yuuki_biped_*/
+.usd_centered/

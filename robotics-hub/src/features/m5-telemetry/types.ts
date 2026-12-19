@@ -1,6 +1,6 @@
 /** lab_debug.py の Socket.IO 中継（:8794）と揃える型。 */
 
-export const M5_JOINTS = 8;
+export const M5_JOINTS = 10;
 /** Hub / PC 共通のイベントリング。追記配信 */
 export const M5_EVENTS_MAX = 5000;
 /** 電源監視枠。論理関節と同じ 8。未割当は欠測 */
@@ -22,6 +22,7 @@ export const M5_INA_PLOT_COLORS = [
 ];
 
 export type M5Status = {
+  manual_model?: string | null;
   ipad_clients: number;
   pc_locked: boolean;
   connected: boolean;
@@ -252,7 +253,7 @@ export type M5Route = {
   ina_hub: number;
   ina_ch: number;
   ina_addr: number;
-  /** false でも経路は残す。I2C / PWM から外すだけ */
+  /** false でも経路は残す。I2C から外すだけ */
   enabled?: boolean;
 };
 
@@ -388,10 +389,10 @@ export function frameToHistory(frame: M5Frame): M5HistoryPoint {
   };
 }
 
-/** 再生中のスライダ／PWM 表示を、そのフレームの指令に合わせる */
+/** 再生中のスライダ 表示を、そのフレームの指令に合わせる */
 export function controlFromFrame(frame: M5Frame, base?: M5Control | null): M5Control {
-  const cmd = frame.cmd.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : 135));
-  // 再生でも 10 軸の PWM ビットを落とさない。out_mask は uint16。
+  const cmd = frame.cmd.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
+  // 再生でも 10 軸の出力ビットを落とさない。out_mask は uint16。
   const n = Math.max(M5_JOINTS, cmd.length);
   const out = Array.from({ length: n }, (_, i) => ((frame.out_mask >> i) & 1) === 1);
   return {

@@ -11,7 +11,7 @@
 形状は `fusion-urdf-export/Ver_002/BipedAssembly2_description/urdf/BipedAssembly2.urdf`。
 派生 URDF で骨盤原点の左右ずれを補正し、足裏寸法と座標を衝突 STL とゼロ姿勢から測る。
 全軸 4.9 N·m / 6.3 rad/s、可動範囲と PD は暫定。ログは `yuuki_biped_walk_ver002` に分離する。
-旧機体向け Hub や CoreS3 の方策は未対応。実機に出す前に新機体として検証する。
+Hub 手動操作は [PR1_centered](../robot_description/README.md) を使用。CoreS3 の方策は未対応。実機に出す前に新機体として検証する。
 起動手順は [isaac-lab/README.md](../isaac-lab/README.md#ver_002新機体)。
 Isaac Sim/実機での検証や学習結果とは区別し、まず新機体で短い物理起動テストを行う。
 

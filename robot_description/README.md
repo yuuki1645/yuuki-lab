@@ -82,33 +82,51 @@ python robot_description/generate_urdf.py
 
 カゴの重さを量ったら `basket.mass_kg` を差し替え、もう一度生成してください。総質量が実機の秤の値に近づいているかの確認に使えます。
 
-## Hub から関節を動かす
+## Hub から関節を動かす（PR1_centered）
 
-実機の日とシミュの日は分けます。両方は同時に起動しません。
+Ver_002 の PR1_centered を腰で固定して使います。学習用の設定は変更しません。
+プロジェクト直下から PowerShell を3つ開いて順に実行します。
 
-実機の日は、今までどおり Hub だけです。Isaac は起動しません。
-
-```powershell
-cd Z:\Projects\yuuki-lab\robotics-hub
-npm run dev:m5
-```
-
-ブラウザは **実機テレメトリ（M5）** の「脚」タブです。左列は実機に脚が無いので暗いまま、右列が今までどおり動きます。
-
-シミュの日は、`isaac-sim.bat` と `npm run dev:m5` は使いません。プロセスは3つです。
+1. Hub
 
 ```powershell
 cd Z:\Projects\yuuki-lab\robotics-hub
 npm run dev
-
-python Z:\Projects\yuuki-lab\robot_description\isaac_hub_bridge.py
-
-C:\isaacsim\python.bat Z:\Projects\yuuki-lab\robot_description\isaac_hub_play.py
 ```
 
-橋は Hub 用の Python（`flask-socketio` が入っているもの）で起動します。`C:\isaacsim` にはパッケージを入れません。再生スクリプトが Isaac Sim の窓を開きます。画面は同じ「脚」タブで、`:8794` が無いので `:8795` の橋へつながります。135° が直立です。電圧・電流は暗いまま残ります。PWM ON のあと、バーのつまみを掴むと関節が追います。
+2. Flask-SocketIO をインストール済みの Python でブリッジを起動
 
-足裏は、アルミ板と床の接触を四隅の kg（各 2 kg で頭打ち）に分配して、左右とも同じ欄に出します。実機は右足だけなので、実機の日は左足裏が「未検出」のままです。カゴは地面に固定したままなので、画面に出る荷重はロボット全体の体重ではなく、脚が床を押した力です。足首を傾けると、下げた隅が大きくなります。
+```powershell
+cd Z:\Projects\yuuki-lab
+python .\robot_description\isaac_hub_bridge.py
+```
+
+3. Isaac Sim 付属 Python で事前確認し、成功したら再生
+
+```powershell
+cd Z:\Projects\yuuki-lab
+C:\isaacsim\python.bat .\robot_description\isaac_hub_play.py --self-check
+if ($LASTEXITCODE -eq 0) {
+    C:\isaacsim\python.bat .\robot_description\isaac_hub_play.py
+}
+```
+
+[脚タブをシミュレーション専用で開く](http://localhost:5173/m5-telemetry?source=isaac)。
+このURLは 8795 だけに接続します。通常のURLで実機に接続したときは脚バーを操作できません。
+ブリッジは全10軸の角度と機体名を確認してから操作を受け付けます。実機のトルク操作や ID 設定は含みません。
+
+- DAE がないリンクは簡易形状の衝突 STL を表示します。表示用の派生 URDF と USD は robot_description/.usd_centered/ に作り、元データは変更しません。
+- 直立時の足裏を床上 20 cm に置きます。固定して空中で動かすため足圧値は送信しません。
+- 指令と実測は全軸 0° 基準です。関節範囲は [関節表](../docs/joint_angles.md) を参照してください。
+- 自動テストは NumPy と Flask-SocketIO のある Python で `python robot_description/test_centered_hub.py` を実行します。
+
+### Isaac Sim での受け入れ確認
+
+1. 直立時に腰が固定され、両足が同じ高さに浮いていることを確認します。
+2. 左右の5軸を1つずつ +5° 動かします。指令が選んだ軸だけ変わり、実測角が追従するか確認します。
+3. 膝以外は −5° も試し、股ピッチで脚が前に出ること、足首ピッチでつま先が上がることを確認します。
+4. 各操作の後に「全10軸を0°へ」を押し、指令と実測の両方を確認します。重力と仮のゲインで小さな偏差が出る場合があります。
+5. Isaac Sim を閉じたら操作できなくなることを確認します。
 
 ## Isaac Lab や sim-to-real で使うとき
 

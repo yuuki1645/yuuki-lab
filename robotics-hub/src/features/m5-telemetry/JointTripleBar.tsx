@@ -208,10 +208,7 @@ export function JointTripleBar({
               {routeLabel}
               {torqueSource && (
                 <strong style={{ marginLeft: 12, color: "#c4a7ff", fontVariantNumeric: "tabular-nums" }}>
-                  {torqueSource === "estimated" ? "推定トルク" : "トルク"}{" "}
-                  {!inactive && torqueNm != null && Number.isFinite(torqueNm)
-                    ? (torqueNm > 0 ? "+" : "") + torqueNm.toFixed(2)
-                    : "—"} N·m
+                  {torqueSource === "estimated" ? "推定トルク" : "トルク"} 目盛 ±{TORQUE_SCALE_NM} N·m
                 </strong>
               )}
             </p>
@@ -337,6 +334,7 @@ export function JointTripleBar({
             </div>
           </BarRow>
             ) : null}
+            {torqueSource && <TorqueBar value={inactive ? null : torqueNm} />}
           </div>
         </div>
 
@@ -553,6 +551,32 @@ function AngleScale({
         title="中立"
       />
     </>
+  );
+}
+
+// PR1_centered URDF effort, shared across all ten joints. Display scale only.
+const TORQUE_SCALE_NM = 4.9;
+
+function TorqueBar({ value }: { value: number | null | undefined }) {
+  const nm = value != null && Number.isFinite(value) ? value : null;
+  const offset = Math.max(-1, Math.min(1, (nm ?? 0) / TORQUE_SCALE_NM)) * 50;
+  const over = nm != null && Math.abs(nm) > TORQUE_SCALE_NM;
+  const formatted = nm == null ? "—" : (nm > 0 ? "+" : "") + nm.toFixed(2);
+  const description = nm == null ? "トルク未取得" : `${formatted} N·m${over ? "（表示範囲外）" : ""}`;
+  return (
+    <BarRow label="トルク" value={formatted} color="#c4a7ff">
+      <div className="m5-bar" role="img" aria-label={description} title={description}>
+        {nm != null && (
+          <i className="m5-bar__fill" style={{
+            left: `${50 + Math.min(0, offset)}%`,
+            width: `${Math.abs(offset)}%`,
+            background: "repeating-linear-gradient(120deg, #9562df 0 5px, #bb94fa 5px 9px)",
+          }} />
+        )}
+        <i style={{ position: "absolute", inset: "0 auto 0 50%", width: 2, background: "#e1d5ff" }} />
+        {over && <i style={{ position: "absolute", inset: offset < 0 ? "0 auto 0 0" : "0 0 0 auto", width: 4, background: "#ffc857" }} />}
+      </div>
+    </BarRow>
   );
 }
 

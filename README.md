@@ -177,4 +177,6 @@ MuJoCo の脚モデルを **実時間 HTTP サーバ**（`mujoco_realtime_sim`�
 
 ## Isaac Sim での手動検証
 
+[ylab で Ver_002 の手動テスト環境を一括起動・管理](ylab/README.md)
+
 [Yuuki Lab パネルと Robotics Hub の起動手順](isaac-sim/README.md)

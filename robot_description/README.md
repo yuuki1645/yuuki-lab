@@ -82,61 +82,19 @@ python robot_description/generate_urdf.py
 
 カゴの重さを量ったら `basket.mass_kg` を差し替え、もう一度生成してください。総質量が実機の秤の値に近づいているかの確認に使えます。
 
-## Hub から関節を動かす（PR1_centered）
+## Hub から関節を動かす
 
-Ver_002 の PR1_centered を腰で固定して使います。学習用の設定は変更しません。
-プロジェクト直下から PowerShell を3つ開いて順に実行します。
-
-1. Hub
-
-```powershell
-cd Z:\Projects\yuuki-lab\robotics-hub
-npm run dev
-```
-
-2. Flask-SocketIO をインストール済みの Python でブリッジを起動
-
-```powershell
-cd Z:\Projects\yuuki-lab
-python .\robot_description\isaac_hub_bridge.py
-```
-
-3. Isaac Sim 付属 Python で事前確認し、成功したら再生
-
-```powershell
-cd Z:\Projects\yuuki-lab
-C:\isaacsim\python.bat .\robot_description\isaac_hub_play.py --self-check
-if ($LASTEXITCODE -eq 0) {
-    C:\isaacsim\python.bat .\robot_description\isaac_hub_play.py
-}
-```
-
-[脚タブをシミュレーション専用で開く](http://localhost:5173/m5-telemetry?source=isaac)。
-このURLは 8795 だけに接続します。通常のURLで実機に接続したときは脚バーを操作できません。
-ブリッジは全10軸の角度と機体名を確認してから操作を受け付けます。実機のトルク操作や ID 設定は含みません。
-
-- DAE がないリンクは簡易形状の衝突 STL を表示します。表示用の派生 URDF と USD は robot_description/.usd_centered/ に作り、元データは変更しません。
-- 直立時の足裏を床上 20 cm に置きます。固定して空中で動かすため足圧値は送信しません。
-- 指令と実測は全軸 0° 基準です。関節範囲は [関節表](../docs/joint_angles.md) を参照してください。
-- 自動テストは NumPy と Flask-SocketIO のある Python で `python robot_description/test_centered_hub.py` を実行します。
-
-### Isaac Sim での受け入れ確認
-
-1. 直立時に腰が固定され、両足が同じ高さに浮いていることを確認します。
-2. 左右の5軸を1つずつ +5° 動かします。指令が選んだ軸だけ変わり、実測角が追従するか確認します。
-3. 膝以外は −5° も試し、股ピッチで脚が前に出ること、足首ピッチでつま先が上がることを確認します。
-4. 各操作の後に「全10軸を0°へ」を押し、指令と実測の両方を確認します。重力と仮のゲインで小さな偏差が出る場合があります。
-5. Isaac Sim を閉じたら操作できなくなることを確認します。
+[Isaac Sim の起動・操作](../isaac-sim/README.md)
 
 ## Isaac Lab や sim-to-real で使うとき
 
-歩行の学習タスクは `YuukiLab-BipedWalk-v0` です。読む URDF は Fusion の `BipedAssembly.urdf` です。この箱モデルは、手動の踵操作がまだ使います。学習用の USD は `fusion-urdf-export/.usd_walk` で、カゴは固定しません。Hub 再生のキャッシュはカゴ固定なので、学習には使いません。
+歩行の学習タスクは `YuukiLab-BipedWalk-v0` です。読む URDF は Fusion の `BipedAssembly.urdf` です。この箱モデルは、手動の踵操作がまだ使います。学習用の USD は `fusion-urdf-export/.usd_walk` で、カゴは固定しません。Hub 再生のキャッシュは手動検証用で、学習には使いません。
 
 conda の `env_isaaclab` は使いません。Isaac Lab 3 から起動します。
 
 ```powershell
 cd Z:\Projects\IsaacLab-3
-isaaclab.bat -p Z:\Projects\yuuki-lab\robot_description\stand_one.py --viz kit
+isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\stand_one.py --viz kit
 ```
 
 窓が開き、脚を伸ばした姿勢（全関節 0）を数秒保ちます。閉じるまでシミュレーションは続きます。コンソールに、カゴ底の高さ・カゴの上方向・左右の足裏の高さが 1 秒ごとに出ます。足裏が床に乗った直立なら、カゴ底は約 0.640 m、足裏は 0 m 付近です。
@@ -149,4 +107,4 @@ isaaclab.bat -p Z:\Projects\yuuki-lab\robot_description\stand_one.py --viz kit
 
 ## ゲームパッドで踵を動かす
 
-この README の `isaac_hub_play.py` は、画面のバーで関節を追わせる起動です。スティックで左右の踵を動かす起動（`env_isaaclab` と `manual_heel_teleop.py`、実機は `link/host/heel_gamepad.py`）は [docs/heel_teleop.md](../docs/heel_teleop.md) です。実機の `:8794` と、この橋の `:8795` は同時に画面へ出しません。
+[Isaac Sim](../isaac-sim/README.md) の `isaac_hub_play.py` は、画面のバーで関節を追わせる起動です。スティックで左右の踵を動かす起動（`env_isaaclab` と `manual_heel_teleop.py`、実機は `link/host/heel_gamepad.py`）は [docs/heel_teleop.md](../docs/heel_teleop.md) です。実機の `:8794` と、この橋の `:8795` は同時に画面へ出しません。

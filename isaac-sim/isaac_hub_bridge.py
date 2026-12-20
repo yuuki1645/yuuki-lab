@@ -23,10 +23,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-# プロジェクトルートから `python robot_description/isaac_hub_bridge.py` しても読めるようにする。
+# プロジェクトルートから `python isaac-sim/isaac_hub_bridge.py` しても読めるようにする。
 _HERE = Path(__file__).resolve().parent
-if str(_HERE) not in sys.path:
-    sys.path.insert(0, str(_HERE))
+sys.path.insert(0, str(_HERE.parent / "robot_description"))
 
 from flask import Flask
 from flask_socketio import SocketIO, emit
@@ -165,6 +164,7 @@ class Bridge:
         self._lock = threading.Lock()
         self.manual = False
         self.cmd_deg = [0.0] * JOINT_COUNT
+        self.revision = None
         # Isaac から届いた関節角（rad）。未接続のあいだは None。
         self.meas_rad: list[float | None] = [None] * JOINT_COUNT
         # 右足は実機と同じ frame.foot。左足は実機に基板が無いので、Isaac のときだけ入る。
@@ -226,6 +226,15 @@ class Bridge:
             self.manual = (msg.get("model") == MODEL and self.drive is None
                            and self.policy_cmd_rad is None and self.stick is None
                            and self.policy is None)
+            # A reset changes all targets at once. Import once per revision so
+            # delayed feedback cannot overwrite a subsequent slider command.
+            revision = msg.get("revision")
+            degrees = msg.get("manual_deg")
+            if (self.manual and type(revision) is int and revision != self.revision
+                    and isinstance(degrees, list) and len(degrees) == JOINT_COUNT
+                    and all(valid_target(i, x) for i, x in enumerate(degrees))):
+                self.cmd_deg = list(degrees)
+                self.revision = revision
             self.isaac_connected = True
             self.seq += 1
             frame = self._frame_locked()
@@ -264,6 +273,7 @@ class Bridge:
 
     def mark_isaac(self, connected: bool) -> None:
         with self._lock:
+            self.revision = None
             self.isaac_connected = connected
             self.manual = False
             self.cmd_deg = [0.0] * JOINT_COUNT
@@ -281,7 +291,7 @@ class Bridge:
 
     def _targets_locked(self) -> dict:
         rad = [joint_deg_to_rad(ch, deg) for ch, deg in enumerate(self.cmd_deg)]
-        return {"op": "targets", "model": MODEL, "names": joint_names(), "rad": rad}
+        return {"op": "targets", "model": MODEL, "names": joint_names(), "rad": rad, "revision": self.revision}
 
     def _control_locked(self) -> dict:
         return {"cmd": list(self.cmd_deg), "out": [True] * JOINT_COUNT}

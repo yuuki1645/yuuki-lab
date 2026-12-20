@@ -381,6 +381,7 @@ class IsaacTcp(threading.Thread):
         super().__init__(daemon=True, name="isaac-tcp")
         self.bridge = bridge
         self._stop = threading.Event()
+        self.listening = threading.Event()
         self._client: socket.socket | None = None
         self._buf = b""
         self._send_lock = threading.Lock()
@@ -402,6 +403,7 @@ class IsaacTcp(threading.Thread):
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind((ISAAC_TCP_HOST, ISAAC_TCP_PORT))
         server.listen(1)
+        self.listening.set()
         server.settimeout(0.4)
         LOG.info("Isaac TCP %s:%s", ISAAC_TCP_HOST, ISAAC_TCP_PORT)
         while not self._stop.is_set():
@@ -474,6 +476,13 @@ def main() -> None:
     from policy_trace import register_routes
 
     register_routes(app)
+
+    @app.get("/ylab/status")
+    def ylab_status():
+        if not tcp.listening.is_set() or not tcp.is_alive():
+            return {"mode": "unavailable"}, 503
+        status = bridge.snapshot()["status"]
+        return {key: status[key] for key in ("mode", "bridge_port", "connected", "manual_model")}
 
     @socketio.on("connect")
     def _on_connect():

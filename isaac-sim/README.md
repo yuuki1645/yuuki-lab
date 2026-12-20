@@ -1,5 +1,7 @@
 # Isaac Sim 6.0.1 • Yuuki Lab
 
+[ylab で一括起動・状態確認・停止](../ylab/README.md)
+
 ## Hub から関節を動かす（PR1_centered）
 
 Ver_002 の PR1_centered を初期状態では腰で固定して使います。学習用の設定は変更しません。

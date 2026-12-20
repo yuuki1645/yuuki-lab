@@ -1,0 +1,1 @@
+"""Yuuki Lab CLI."""

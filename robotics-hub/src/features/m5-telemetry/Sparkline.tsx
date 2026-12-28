@@ -32,6 +32,8 @@ type Props = {
   showAxes?: boolean;
   /** 折れ線の太さ（CSS px）。preserveAspectRatio=none でも vector-effect で伸びない */
   strokeWidth?: number;
+  /** Optional: keep missing samples as gaps, without changing legacy charts. */
+  breakOnMissing?: boolean;
 };
 
 /** 上・中・下の 3 本。左右軸は同じ高さに揃える */
@@ -110,6 +112,7 @@ export function Sparkline({
   className = "m5-spark",
   showAxes = false,
   strokeWidth = 1,
+  breakOnMissing = false,
 }: Props) {
   const w = 640;
   const h = height;
@@ -271,24 +274,35 @@ export function Sparkline({
         />
       ) : null}
       {series.map((s) => {
-        const pts: string[] = [];
+        const segments: { x: number; y: number }[][] = [[]];
         s.values.forEach((v, i) => {
-          if (typeof v !== "number" || !Number.isFinite(v)) return;
-          pts.push(`${xAt(i).toFixed(1)},${yAtSeries(s, v).toFixed(1)}`);
+          const segment = segments[segments.length - 1]!;
+          if (typeof v !== "number" || !Number.isFinite(v)) {
+            if (breakOnMissing && segment.length) segments.push([]);
+            return;
+          }
+          segment.push({ x: xAt(i), y: yAtSeries(s, v) });
         });
-        if (pts.length < 2) return null;
-        return (
-          <polyline
-            key={s.key}
-            fill="none"
-            stroke={s.color || M5_COLORS.cmd}
-            strokeWidth={strokeWidth}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-            points={pts.join(" ")}
-          />
-        );
+        return segments.map((pts, index) => {
+          if (pts.length === 1 && breakOnMissing) {
+            const point = pts[0]!;
+            return <circle key={`${s.key}-${index}`} cx={point.x} cy={point.y}
+              r={2} fill={s.color || M5_COLORS.cmd} />;
+          }
+          if (pts.length < 2) return null;
+          return (
+            <polyline
+              key={`${s.key}-${index}`}
+              fill="none"
+              stroke={s.color || M5_COLORS.cmd}
+              strokeWidth={strokeWidth}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+              points={pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")}
+            />
+          );
+        });
       })}
     </svg>
   );

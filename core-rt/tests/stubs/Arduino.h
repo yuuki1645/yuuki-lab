@@ -7,6 +7,9 @@ class HardwareSerial {
 public:
     explicit HardwareSerial(int) {}
     void setRxBufferSize(size_t) {}
+    void setTxBufferSize(size_t) {}
+    void setTxTimeoutMs(unsigned) {}
+    int availableForWrite() { return 4096; }
     void begin(uint32_t, int, int, int) {}
     void begin(uint32_t) {}
     int available() { return 0; }
@@ -21,3 +24,11 @@ inline uint32_t millis() { static uint32_t now = 0; return ++now; }
 inline void delayMicroseconds(unsigned) {}
 inline void delay(unsigned) {}
 inline void yield() {}
+inline uint32_t micros() { return millis() * 1000; }
+using portMUX_TYPE = int;
+#define portMUX_INITIALIZER_UNLOCKED 0
+inline void portENTER_CRITICAL(portMUX_TYPE*) {}
+inline void portEXIT_CRITICAL(portMUX_TYPE*) {}
+inline void vTaskDelay(unsigned) {}
+#define pdMS_TO_TICKS(ms) (ms)
+inline int xTaskCreatePinnedToCore(void(*)(void*), const char*, unsigned, void*, unsigned, void*, int) { return 1; }

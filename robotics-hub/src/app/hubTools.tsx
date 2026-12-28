@@ -76,7 +76,7 @@ export const hubTools: HubTool[] = [
     label: "実機テレメトリ（M5）",
     group: "device",
     description:
-      "Windows PC の link/host/lab_debug.py 経由で、機体は CoreS3（USB ver 15）、机上は ATOM の rt-usb（ver 14）を iPad から見ます（Socket.IO :8794）。ATOM 手帳は机上の rt-usb 用です。",
+      "現行 Ver_002 は USB ver 16 で10軸・2足の疎通を読み取り専用表示します。旧 ver14/15 と Isaac Sim の表示も維持します。",
     LazyPage: M5TelemetryPage,
   },
   {

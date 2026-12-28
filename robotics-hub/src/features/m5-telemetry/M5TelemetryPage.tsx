@@ -21,7 +21,8 @@ import { M5RecordBar } from "./M5RecordBar";
 import { M5RecordLibrary } from "./M5RecordLibrary";
 import { useM5Camera } from "./useM5Camera";
 import { useM5Recording } from "./useM5Recording";
-import { useM5TelemetryStream } from "./useM5TelemetryStream";
+import { useM5TelemetryStream, type M5TelemetryStream } from "./useM5TelemetryStream";
+import { Ver002TelemetryPage } from "./Ver002TelemetryPage";
 import FieldManual, { useFieldManual } from "./field-manual/FieldManual";
 import { NvsVault } from "./NvsVault";
 import { EventsLog } from "./EventsLog";
@@ -44,6 +45,12 @@ const TABS: { id: TabId; label: string }[] = [
 
 export default function M5TelemetryPage() {
   const stream = useM5TelemetryStream(true);
+  const ver002Requested = new URLSearchParams(window.location.search).get("source") === "ver002";
+  if (ver002Requested || stream.ver002) return <Ver002TelemetryPage stream={stream} />;
+  return <LegacyM5TelemetryPage stream={stream} />;
+}
+
+function LegacyM5TelemetryPage({ stream }: { stream: M5TelemetryStream }) {
   const camera = useM5Camera({
     recordStatus: stream.recordStatus,
   });
@@ -225,6 +232,7 @@ export default function M5TelemetryPage() {
       {stream.lastError ? <div className="m5__error">{stream.lastError}</div> : null}
 
       <div className="m5__toolbar">
+        <a className="m5__btn" href="?source=ver002">Ver_002 実機</a>
         <a className="m5__btn" href="?source=isaac">Isaac Sim 専用接続</a>
         {stream.source === "atom" && <>
         <button type="button" className="m5__btn m5__btn--danger" onClick={() => send({ op: "hold" })}>

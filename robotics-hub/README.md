@@ -13,7 +13,7 @@
 
 - **モーションエディタ** — タイムライン・キーフレーム編集。再生先は MuJoCo（旧スタンドアロン `motion-editor-react-ts` 系から統合）
 - **ポーズエディタ** — メモ風スケッチで脚関節をドラッグし、論理角を MuJoCo へ送る
-- **実機テレメトリ（M5）** — サブ PC の [link/host/lab_debug.py](../link/host/lab_debug.py) が CoreS3 の USB（ver 15）を Socket.IO 既定 :8794 で中継する（`/m5-telemetry`）。10 軸と両足（DF9-40、ATOMS3 Lite スレーブ）が出る。片脚の `rt-usb`（ver 14）を挿したときも同じ画面につながる。HELLO から切断までの実験記録は [link/README.md](../link/README.md) の `storage.yaml`。画面から明示して残す本記録は `atom-rt/data/recordings`。机上の解説は **ATOM 手帳**（正本は [atom-rt/docs/field-manual](../atom-rt/docs/field-manual/)、USB **ver 14**）。機体の基本は [docs/robot_control.md](../docs/robot_control.md)
+- **実機テレメトリ（M5）** — 現行 Ver_002 は [USB ver 16](../docs/ver002_usb.md)。旧機体・机上ではサブ PC の [link/host/lab_debug.py](../link/host/lab_debug.py) が CoreS3 の USB（ver 15）を Socket.IO 既定 :8794 で中継する（`/m5-telemetry`）。10 軸と両足（DF9-40、ATOMS3 Lite スレーブ）が出る。片脚の `rt-usb`（ver 14）を挿したときも同じ画面につながる。HELLO から切断までの実験記録は [link/README.md](../link/README.md) の `storage.yaml`。画面から明示して残す本記録は `atom-rt/data/recordings`。机上の解説は **ATOM 手帳**（正本は [atom-rt/docs/field-manual](../atom-rt/docs/field-manual/)、USB **ver 14**）。機体の基本は [docs/robot_control.md](../docs/robot_control.md)
 - **ATOM 机上ラボ** — 机上の ATOM + サーボ **1 本**で校正・単体テスト（`/atom-bench`）。ファームは `rt-usb`。同じ `lab_debug.py`（:8794）につなぐ。Lab のまま **40〜230°**（ファーム可動域）を出し、AS5600 の **生角**・補正・ズレ、INA226 の V/A/W、プロファイル・NVS を確認できる。トポロジは左カラムに常設（どのタブでも配線と磁石が見える）、画面下端には接続・USB ver・モード・PWM・指令角・電源・周期・I2C エラー増分を 20 Hz で更新する固定ステータスバーがある。**ATOM 手帳**もここから開ける（`?tab=profile#manual/nvs` など）
 - **学習テレメトリ** — mujoco_rl_sim 学習プロセスの Socket.IO（`/training-telemetry`、既定 :8791）
 - **データビュワー** — CSV + 動画の同期表示（`/data-viewer`）。YouTube 紹介用・既存形式。**変更は最小限**
@@ -22,7 +22,19 @@
 - **Isaac 学習進捗** — [isaac-lab](../isaac-lab/) の RSL-RL TensorBoard ログ（`/isaac-rl-log`、API 既定 :8792）
 - **実機カメラ** — メインPCの [robot-recorder](../robot-recorder/)（MJPEG ライブ + 実験フォルダへの記録、既定 :8766）（`/live-capture`）
 
-## 前提
+## 現行 Ver_002 実機（USB ver 16・読み取り専用）
+
+[USB ver 16 の仕様・実機起動手順](../docs/ver002_usb.md)。CoreS3 に新しい `ver002` を書き込み、旧自動USB監視、シリアルモニタ、`dev:m5` を終了してから起動します。
+
+```powershell
+# robotics-hub で実行（初回は npm ci と atom-rt/tools/requirements.txt）
+$env:VER002_SERIAL_PORT = "COM10" # pio device list の CoreS3 に置換
+npm run dev:ver002
+```
+
+[実機テレメトリ（M5） Ver_002](http://localhost:5173/m5-telemetry?source=ver002) に12機器の応答、10軸の生位置・2048基準電気角、およびUSB/RS485通信診断を表示。旧 ver14/15 や Isaac 専用接続は従来通り。実機へのモーター指令・足圧・電源・IMU・記録はこの段階では提供しません。
+
+## 前提（旧機体・その他のツール）
 
 - Node.js（推奨: 現在の LTS）
 - 機体（M5）は **`npm run dev:m5`**（Hub + [link/host/lab_debug.py](../link/host/lab_debug.py)、Socket.IO 既定 **8794**）。`python atom-rt/tools/lab_debug.py` も同じプロセス

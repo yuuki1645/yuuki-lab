@@ -1,0 +1,11 @@
+.ver002__metrics { display: flex; flex-wrap: wrap; gap: .6rem 1.3rem; }
+.ver002__legs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.ver002__leg { display: grid; gap: .45rem; }
+.ver002__leg h2 { font-size: 1rem; margin: .25rem 0; }
+.ver002__joint { border: 1px solid transparent; color: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.ver002__joint--selected { border-color: #54a0ff; }
+.ver002__joint-head, .ver002__joint-values { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; }
+.ver002__joint-values { margin-top: .55rem; font-size: .8rem; color: #8b9bb0; }
+.ver002__joint-values b { color: #e8eef4; font-variant-numeric: tabular-nums; font-size: 1rem; }
+.ver002__graph, .ver002__feet { margin-top: .75rem; }
+@media (max-width: 600px) { .ver002__legs { grid-template-columns: 1fr; } }

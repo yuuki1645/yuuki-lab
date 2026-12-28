@@ -14,7 +14,13 @@ ATOM と CoreS3 が共有する USB 契約と、サブ PC がケーブルを握�
 
 テレメトリの中身は版で違います。ver 14 は片脚 8 軸、ver 15 は CoreS3 の 10 軸と両足です。番号を足すときは `usb_frame.hpp` と `rt_usb_proto.py` を同じ変更にします。
 
-## USB を挿したら Hub を開く
+## 現行 Ver_002 (USB ver 16)
+
+[契約と起動手順](../docs/ver002_usb.md)。共通 AA55/CRC16 フレーム上の別メッセージとして、`include/ver002_usb.hpp` と `py/ver002_usb_proto.py` が正本。新機体は `host/ver002_bridge.py` / `npm run dev:ver002` を使用し、旧制御・旧記録スキーマへ流さない。新旧ブリッジは同じ :8794 を使うため同時起動しない。
+
+## 旧機体・机上用 USB ver 14/15（以下は旧仕様）
+
+### USB を挿したら Hub を開く
 
 常駐するのは `host/usb_hub_watch.ps1` だけです。時計の横の絵は `host/usb_hub_watch.ico` です。差し替えたら監視を終了して、もう一度 `just usb-watch-on` です。右クリックでログを開くか、監視だけ終了できます。`^` の中に入っているときは、そこからドラッグして外に出せます。`robotics-hub` と `lab_debug.py` は、ボードが rt-usb のフレームを出しているときだけ `npm run dev:m5` で起動します。ケーブルは 1 本です。机の rt-usb（ver 14）ならブラウザで `http://127.0.0.1:5173/atom-bench`、腰の CoreS3（ver 15）なら `http://127.0.0.1:5173/m5-telemetry` を開きます。長さで版が分からないときは実機テレメトリです。ケーブルを抜いても Hub は止めません。
 

@@ -1,57 +1,145 @@
 /**
- * Ver_002 CoreS3 direct RS485 commissioning (read-only).
- * PORT.B: U094, UART1 RX=G8 (white), TX=G9 (yellow).
- * No intermediate ATOM, CAN, PWM, legacy policy or servo writes.
+ * Ver_002 CoreS3 direct RS485 commissioning, USB v16 (read-only).
+ * PORT.B U094: UART1 RX=G8, TX=G9. Loop owns RS485; USB task owns Serial.
+ * No torque, EEPROM, movement, CAN, old policy or raw USB text.
  */
 #include <Arduino.h>
+#include <esp_system.h>
+#include <soc/rtc_cntl_reg.h>
 #include "../grove_power.hpp"
 #include "probe.hpp"
+#include "ver002_usb.hpp"
 
+namespace u = ver002_usb;
 static HardwareSerial gBus(1);
 static FtBus gFt;
-static bool gReady = false;
-
+static u::BusState gBusState = u::BusState::GroveError;
+static uint32_t gBootId;
 static constexpr int kRxPin = 8;
 static constexpr int kTxPin = 9;
+static portMUX_TYPE gSnapshotLock = portMUX_INITIALIZER_UNLOCKED;
+static u::Snapshot gSnapshot{};
+static bool gHasSample = false;
+
+static u::NodeStatus nodeStatus(ver002::ProbeStatus s) {
+    switch (s) {
+        case ver002::ProbeStatus::Ok: return u::NodeStatus::Ok;
+        case ver002::ProbeStatus::Timeout: return u::NodeStatus::Timeout;
+        case ver002::ProbeStatus::DeviceError: return u::NodeStatus::DeviceError;
+        default: return u::NodeStatus::InvalidReply;
+    }
+}
+
+// Bounded USB send. Do not wait for a host or queue up old telemetry.
+// A failed/partial frame is recoverable by CRC and magic at the host.
+static bool sendUsb(uint8_t type, const void* payload, uint16_t len) {
+    uint8_t buf[kUsbFrameOverhead + sizeof(u::Snapshot)];
+    const size_t n = usbBuildFrame(buf, sizeof(buf), type, payload, len);
+    return n && Serial.availableForWrite() >= static_cast<int>(n) &&
+           Serial.write(buf, n) == n;
+}
+
+static void usbTask(void*) {
+    u::CommandReader parser;
+    bool active = false;
+    bool sent = false;
+    uint32_t lastHeartbeat = 0;
+    uint32_t lastSeq = 0;
+    uint32_t drops = 0;
+    for (;;) {
+        // Bound input work so a noisy host can't starve snapshot transmission.
+        for (unsigned i = 0; i < 128 && Serial.available() > 0; ++i) {
+            const uint32_t now = millis();
+            const int byte = Serial.read();
+            if (byte < 0) break;
+            parser.feed(static_cast<uint8_t>(byte), now,
+                [&](uint8_t type, const u::Request& request) {
+                    const bool ok = u::dispatch(type, request, gBootId, gBusState, sendUsb);
+                    if (ok && type == u::kHelloRequest) {
+                        active = true;
+                        sent = false; // deliver latest complete sweep after HELLO
+                        lastHeartbeat = now;
+                    } else if (ok && active && type == u::kPing) {
+                        lastHeartbeat = now;
+                    }
+                });
+        }
+        const uint32_t now = millis();
+        parser.expire(now);
+        if (active && uint32_t(now - lastHeartbeat) >= u::kHeartbeatTimeoutMs)
+            active = false;
+        if (active) {
+            u::Snapshot snap{};
+            bool hasSample;
+            portENTER_CRITICAL(&gSnapshotLock);
+            hasSample = gHasSample;
+            if (hasSample) snap = gSnapshot;
+            portEXIT_CRITICAL(&gSnapshotLock);
+            if (hasSample && uint32_t(now - snap.uptime_ms) < u::kHeartbeatTimeoutMs &&
+                (!sent || snap.seq != lastSeq)) {
+                // A missed sweep is never queued. Count skipped samples only
+                // within an active session, plus failed USB writes.
+                if (sent) drops += uint32_t(snap.seq - lastSeq - 1);
+                snap.tx_drops = drops;
+                lastSeq = snap.seq;
+                sent = true;
+                if (!sendUsb(u::kSnapshot, &snap, sizeof(snap))) ++drops;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+}
 
 void setup() {
+    // HWCDC::begin installs the ISR; size the ring before that rather than
+    // reallocating a live interrupt-owned buffer. Keep the queue small.
+    Serial.setTxBufferSize(512);
+    Serial.setTxTimeoutMs(20);
     Serial.begin(115200);
-    if (!core_grove::enablePower()) {
-        Serial.println("@err grove_power; RS485 not started");
-        return;
+#if defined(RTC_CNTL_USB_CONF_REG) && defined(RTC_CNTL_USB_RESET_DISABLE)
+    REG_SET_BIT(RTC_CNTL_USB_CONF_REG, RTC_CNTL_USB_RESET_DISABLE);
+#endif
+    gBootId = esp_random();
+    if (!core_grove::enablePower()) gBusState = u::BusState::GroveError;
+    else if (!ftBuilderOk()) gBusState = u::BusState::ChecksumError;
+    else {
+        gFt.begin(&gBus, kRxPin, kTxPin);
+        gBusState = u::BusState::Ready;
     }
-    if (!ftBuilderOk()) {
-        Serial.println("@err ft_checksum; RS485 not started");
-        return;
-    }
-    gFt.begin(&gBus, kRxPin, kTxPin);
-    gReady = true;
-    Serial.printf("@hello name=core-ver002-id-check mode=read_only rx=%d tx=%d baud=%lu devices=%u\n",
-                  kRxPin, kTxPin, static_cast<unsigned long>(ver002::kBaud),
-                  static_cast<unsigned>(ver002::kNodeCount));
+    // Like legacy core-s3, USB runs independently on core 0.
+    xTaskCreatePinnedToCore(usbTask, "usb16", 4096, nullptr, 2, nullptr, 0);
 }
 
 void loop() {
-    if (!gReady) {
-        delay(1000);
+    if (gBusState != u::BusState::Ready) {
+        delay(500);
         return;
     }
-    unsigned found = 0;
-    for (const auto& node : ver002::kNodes) {
+    static uint32_t seq = 0;
+    static uint32_t previous = 0;
+    static bool havePrevious = false;
+    const uint32_t start = micros();
+    u::Snapshot snap{};
+    snap.version = u::kVersion;
+    snap.boot_id = gBootId;
+    snap.seq = ++seq;
+    snap.period_us = havePrevious ? uint32_t(start - previous) : 0;
+    previous = start;
+    havePrevious = true;
+    for (size_t i = 0; i < ver002::kNodeCount; ++i) {
+        const auto& node = ver002::kNodes[i];
         const auto result = ver002::probe(gFt, node);
-        const bool ok = result.status == ver002::ProbeStatus::Ok;
-        if (ok) ++found;
-        Serial.printf("@node id=%u kind=%s ch=%u name=%s status=%s error=%u",
-                      node.id, node.kind == ver002::Kind::Servo ? "servo" : "foot",
-                      node.channel, node.name, ver002::statusName(result.status), result.error);
-        if (ok && node.kind == ver002::Kind::Servo) {
-            Serial.printf(" raw=%u delta2048=%d", result.rawPosition,
-                          static_cast<int>(result.rawPosition) - ver002::kNominalZeroCount);
-        }
-        Serial.println();
+        const auto status = nodeStatus(result.status);
+        snap.nodes[i] = {node.id, static_cast<uint8_t>(status), result.error,
+            status == u::NodeStatus::Ok && node.kind == ver002::Kind::Servo ?
+                 result.rawPosition : u::kNoPosition};
         yield();
     }
-    Serial.printf("@summary found=%u expected=%u mode=read_only\n", found,
-                  static_cast<unsigned>(ver002::kNodeCount));
+    snap.uptime_ms = millis();
+    snap.scan_us = uint32_t(micros() - start);
+    portENTER_CRITICAL(&gSnapshotLock);
+    gSnapshot = snap;
+    gHasSample = true;
+    portEXIT_CRITICAL(&gSnapshotLock);
     delay(500);
 }

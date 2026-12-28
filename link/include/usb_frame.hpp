@@ -1,7 +1,8 @@
 #pragma once
 
 /**
- * USB CDC の共通契約。ATOM（ver 14）と CoreS3（ver 15）が同じ番号を使う。
+ * USB CDC の共通フレーム。ATOM（ver 14）と旧 CoreS3（ver 15）が下記番号を使う。
+ * Ver_002 (ver 16) の別メッセージ番号・ペイロードは ver002_usb.hpp。
  *
  * 1 フレーム:
  *   0xAA 0x55 | type | len_lo | len_hi | payload[len] | crc16_le

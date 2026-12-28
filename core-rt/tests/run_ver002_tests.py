@@ -7,6 +7,7 @@ from pathlib import Path
 import os
 import subprocess
 import tempfile
+import sys
 
 root = Path(__file__).resolve().parents[2]
 compiler = os.environ.get("CXX", "g++")
@@ -21,6 +22,14 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_bus.cpp"),
                             "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+    usb_exe = Path(tmp) / "test_ver002_usb"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_usb.cpp"),
+                            "-o", str(usb_exe)], check=True)
+    golden = Path(tmp) / "golden.txt"
+    with golden.open("w") as out:
+        subprocess.run([str(usb_exe), "--golden"], stdout=out, check=True)
+    subprocess.run([sys.executable, str(root / "link/tests/test_ver002_usb.py")],
+                   env={**os.environ, "VER002_GOLDEN": str(golden)}, check=True)
     subprocess.run(flags + ["-fsyntax-only", str(root / "core-rt/src/ver002/main.cpp")], check=True)
     for side in (0, 1):
         subprocess.run(flags + [f"-DVER002_FOOT_INDEX={side}", "-fsyntax-only",

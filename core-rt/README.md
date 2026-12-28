@@ -7,10 +7,12 @@
 ```text
 pio run -e ver002
 pio run -e ver002 -t upload
-pio device monitor -e ver002
+# USB ver 16 のデコード済み診断（COM は実際の CoreS3 に置換）
+cd ..
+python link/host/ver002_bridge.py --port COM10 --console
 ```
 
-読み取り専用のため旧実機 Hub の USB ver 15 フレームや歩行方策は話さず、トルクやEEPROMも書き換えません。実機の取り付け方向・制限・周期は未検証です。
+読み取り専用の USB ver 16 は旧 ver 15 と別のペイロードで、AA55 / CRC16 フレームを継承します。USB の HELLO と PING のみ受付。トルク・目標位置・EEPROM・旧歩行方策は書き込みません。実機の取り付け方向・制限・制御周期は未検証です。Hub の起動は [USB ver 16 の手順](../docs/ver002_usb.md)。バイナリのため通常のシリアルモニタでは可読テキストは出ません。
 
 ## 旧機体用 core-s3（以下は旧仕様の記録）
 

@@ -3,6 +3,7 @@ import { io, type Socket } from "socket.io-client";
 import { getIsaacHubSocketUrl, getM5TelemetrySocketUrl } from "@/shared/constants";
 import { M5_EVENTS_MAX, type M5Cal, type M5Cmd, type M5Control, type M5EventAppend, type M5EventSnapshot, type M5Frame, type M5Hello, type M5HistoryPoint, type M5Nvs, type M5Profile, type M5RecordStatus, type M5Scan, type M5Status } from "./types";
 import { frameToHistory } from "./types";
+import { appendVer002History, type Ver002History, type Ver002State } from "./ver002Types";
 
 export type M5WsStatus = "disconnected" | "connecting" | "connected";
 
@@ -66,6 +67,9 @@ export type M5TelemetryStream = {
   recordStatus: M5RecordStatus | null;
   history: M5HistoryPoint[];
   lastError: string | null;
+  ver002: Ver002State | null;
+  ver002History: (Ver002History | null)[];
+  ver002Fresh: boolean;
   send: (cmd: M5Cmd) => void;
   reconnect: () => void;
 };
@@ -76,6 +80,10 @@ export type M5TelemetryStream = {
  * iPad が :8794 に接続すると PC GUI は表示専用になる。
  */
 export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
+  const [ver002, setVer002] = useState<Ver002State | null>(null);
+  const [ver002History, setVer002History] = useState<(Ver002History | null)[]>([]);
+  const [ver002Fresh, setVer002Fresh] = useState(false);
+  const ver002Ref = useRef(false);
   const [wsStatus, setWsStatus] = useState<M5WsStatus>("disconnected");
   const [status, setStatus] = useState<M5Status | null>(null);
   const [control, setControl] = useState<M5Control | null>(null);
@@ -104,7 +112,8 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
 
   const send = useCallback((cmd: M5Cmd) => {
     const socket = socketRef.current;
-    if (!socket?.connected) return;
+    if (!socket?.connected || ver002Ref.current ||
+        new URLSearchParams(window.location.search).get("source") === "ver002") return;
     if (cmd.op === "joint" || cmd.op === "home") {
       if (source !== "isaac") return;
       socket.emit("m5/cmd", cmd);
@@ -118,12 +127,21 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
 
     setWsStatus("connecting");
     setLastError(null);
+    setVer002Fresh(false);
+    setVer002History([]);
     historyRef.current = [];
     setHistory([]);
 
     const atomUrl = getM5TelemetrySocketUrl();
     const isaacUrl = getIsaacHubSocketUrl();
     let cancelled = false;
+    let ver002Timer: number | undefined;
+    const requestedSource = new URLSearchParams(window.location.search).get("source");
+    const markVer002Stale = () => {
+      window.clearTimeout(ver002Timer);
+      setVer002Fresh(false);
+      setVer002History([]);
+    };
 
     const applyEventSnapshot = (raw: M5EventSnapshot | string[]) => {
       // 接続直後は全文。以降は m5/events/append だけ来る
@@ -151,7 +169,21 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
 
     // connect より前に購読しないと、サーバが接続直後に出す m5/hello を取りこぼす。
     const watch = (live: Socket) => {
+      live.on("ver002/state", (payload: Ver002State) => {
+        if (cancelled || payload?.protocol !== 16 || payload.mode !== "read_only") return;
+        ver002Ref.current = true;
+        setVer002(payload);
+        setVer002Fresh(true);
+        setVer002History((prev) => appendVer002History(prev, payload));
+        window.clearTimeout(ver002Timer);
+        ver002Timer = window.setTimeout(markVer002Stale, 3000);
+      });
       live.on("m5/hello", (payload: M5Hello) => {
+        if (cancelled) return;
+        // A legacy bridge or Isaac has its own HELLO and payload contract.
+        ver002Ref.current = false;
+        setVer002(null);
+        markVer002Stale();
         applyHello(
           payload ?? {},
           setStatus,
@@ -237,14 +269,15 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
         candidate.on("connect_error", () => finish(null));
       });
 
-    const failMessage =
-      `ブリッジに接続できません（${atomUrl} / ${isaacUrl}）。` +
-      "実機の日は `npm run dev:m5`、シミュの日は `python robot_description/isaac_hub_bridge.py` を起動してください。";
+    const failMessage = requestedSource === "ver002"
+      ? `Ver_002 ブリッジに接続できません（${atomUrl}）。npm run dev:ver002 を起動してください。`
+      : `ブリッジに接続できません（${atomUrl} / ${isaacUrl}）。` +
+        "新機体は `npm run dev:ver002`、旧機体は `npm run dev:m5`、シミュは Isaac の橋を起動してください。";
 
     const connectLoop = async () => {
       while (!cancelled) {
         setWsStatus("connecting");
-        const atomSock = new URLSearchParams(window.location.search).get("source") === "isaac" ? null : await probe(atomUrl);
+        const atomSock = requestedSource === "isaac" ? null : await probe(atomUrl);
         if (cancelled) {
           atomSock?.close();
           return;
@@ -253,7 +286,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
           bind(atomSock, "atom", atomUrl);
           return;
         }
-        const isaacSock = await probe(isaacUrl);
+        const isaacSock = requestedSource === "ver002" ? null : await probe(isaacUrl);
         if (cancelled) {
           isaacSock?.close();
           return;
@@ -277,6 +310,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
       live.once("disconnect", () => {
         if (cancelled) return;
         socketRef.current = null;
+        markVer002Stale();
         setSource(null);
         setWsStatus("disconnected");
         void connectLoop();
@@ -287,6 +321,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(ver002Timer);
       socketRef.current?.disconnect();
       socketRef.current = null;
     };
@@ -309,6 +344,9 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     recordStatus,
     history,
     lastError,
+    ver002,
+    ver002History,
+    ver002Fresh,
     send,
     reconnect,
   };

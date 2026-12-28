@@ -20,7 +20,7 @@ CoreS3（腰）が唯一の FT-SCS マスター。絶縁 Unit RS485-ISO（U094�
 
 ## CoreS3 からの配線
 
-PORT.B を使用する実装（旧機体の PORT.B の使用実績に合わせた選択。新機体での実通信は未検証）。U094 をストレート Grove ケーブルで接続する。
+PORT.B を使用する実装（旧機体の PORT.B の使用実績に合わせた選択。2026-12-28 ID11 の読み取りを実機ログで確認済み。全12機器は未確認）。U094 をストレート Grove ケーブルで接続する。
 
 | 色 | CoreS3 PORT.B | CoreS3 側の向き |
 |---|---|---|
@@ -38,7 +38,7 @@ U094 のバス側 A / B をサーボと A131 の A / B に接続し、バス側 
 
 ## 今回のファームの対象
 
-- `core-rt` の `ver002`（新しい既定環境）は、直接 FT-SCS で 10 サーボの現在位置と足裏 2 台の識別情報を読む。旧 ID、CAN、PWM、旧方策、目標角書込み、トルク ON/OFF、EEPROM 書換えは行わない。生カウントのみを表示し、物理的な正方向を仮定しない。
+- `core-rt` の `ver002`（新しい既定環境）は、直接 FT-SCS で 10 サーボの現在位置と足裏 2 台の識別情報を読む。旧 ID、CAN、PWM、旧方策、目標角書込み、トルク ON/OFF、EEPROM 書換えは行わない。USB ver 16 で生カウントと応答状態を送信し、物理的な正方向を仮定しない。
 - `atom-foot` の `rs485-id-right` / `rs485-id-left` はそれぞれ ID 19 / 29 のみで、PING と識別用 READ (0x00, 4 bytes: YF/version/ID) に応答する。識別用の暫定プロトコルであり、ADS1115 読み出しや足圧レジスタはまだ実装しない。乱数やダミー値を足圧として返さない。
 - 旧 `core-s3`、`i2c_slave`、`atom-ftscs` の ID 1/2 の机上実験、旧シミュレーション/方策を維持する。Ver_002 の機体では使用しない。
 
@@ -49,11 +49,12 @@ cd core-rt
 pio run -e ver002
 # ビルド成功後、対象ボードを確認してから書き込み
 pio run -e ver002 -t upload
-pio device monitor -e ver002
+cd ..
+python link/host/ver002_bridge.py --port COM10 --console
 ```
 
 足裏のファームは `atom-foot` で `pio run -e rs485-id-right` と `pio run -e rs485-id-left` を別々にビルドし、対象ボードを確認してから同じ環境名で upload する。
 
-`@summary found=12 expected=12 mode=read_only` が継続し、名前と物理的な ID がすべて対応することを確認する。これは疎通と識別の確認であり、歩行や指令の検証ではない。全軸トルク制御、停止、IMU、ADS1115、Hub 実機テレメトリ、周期測定は別途検証・実装する。
+[USB ver 16 の診断・Hub](ver002_usb.md) で 12/12 の応答が継続し、名前と物理的な ID がすべて対応することを確認する。これは疎通と識別の確認であり、歩行や指令の検証ではない。全軸トルク制御、停止、IMU、ADS1115、制御周期は別途検証・実装する。Hub は疎通スイープの周期のみ表示する。
 
 ホスト上の ID / 応答のテスト: `python core-rt/tests/run_ver002_tests.py`（C++11 の g++。ESP32 ビルドや実機試験の代替ではない）。

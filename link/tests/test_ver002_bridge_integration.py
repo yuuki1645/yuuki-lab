@@ -1,6 +1,6 @@
 """Linux/macOS integration smoke: pseudo-COM -> real bridge -> Socket.IO.
 
-Run after installing atom-rt/tools/requirements.txt and requests. No hardware.
+Run after installing link/host/requirements.txt and requests. No hardware.
 """
 from pathlib import Path
 import os
@@ -19,6 +19,7 @@ try:
     import pty
     import serial
     import socketio
+    import requests
 except ImportError:
     pty = None
 
@@ -34,7 +35,7 @@ class BridgeIntegration(unittest.TestCase):
             port = sock.getsockname()[1]
         master, slave = pty.openpty()
         control = {"respond": True, "stop": False, "seq": 0}
-        requests = []
+        usb_requests = []
         errors = []
 
         def emulate():
@@ -54,7 +55,7 @@ class BridgeIntegration(unittest.TestCase):
                             req = p.REQUEST_STRUCT.unpack(packet[5:-2])[1]
                             if packet != p.request_frame(cmd, req):
                                 raise AssertionError("Unexpected host USB write")
-                            requests.append(cmd)
+                            usb_requests.append(cmd)
                             if control["respond"]:
                                 reply = hello(req) if cmd == p.HELLO_REQUEST else ack(req)
                                 os.write(master, reply[:4])
@@ -63,7 +64,7 @@ class BridgeIntegration(unittest.TestCase):
                                 pending = True
                     if pending and control["respond"]:
                         control["seq"] += 1
-                        os.write(master, snapshot(control["seq"]))
+                        os.write(master, snapshot(control["seq"], connected=12))
                         pending = False
                 except (OSError, ValueError, AssertionError) as exc:
                     if not control["stop"]:
@@ -71,10 +72,10 @@ class BridgeIntegration(unittest.TestCase):
                     break
 
         emulator = threading.Thread(target=emulate, daemon=True)
-        with tempfile.TemporaryFile() as log:
+        with tempfile.TemporaryFile() as log, tempfile.TemporaryDirectory() as recordings:
             process = subprocess.Popen(
                 [sys.executable, str(ROOT / "link/host/ver002_bridge.py"),
-                 "--port", os.ttyname(slave), "--bind", "127.0.0.1", "--listen-port", str(port)],
+                 "--port", os.ttyname(slave), "--bind", "127.0.0.1", "--listen-port", str(port), "--recordings", recordings],
                 stdout=log, stderr=log)
             client = socketio.Client(reconnection=False)
             states = []
@@ -101,11 +102,26 @@ class BridgeIntegration(unittest.TestCase):
                         client.connect(f"http://127.0.0.1:{port}", transports=["polling"], wait_timeout=1)
                         break
                     except socketio.exceptions.ConnectionError:
+                        if process.poll() is not None:
+                            log.seek(0)
+                            self.fail(log.read().decode(errors="replace"))
                         time.sleep(0.1)
                 self.assertTrue(client.connected)
                 before = wait_for(lambda s: s["streaming"])
                 self.assertEqual(before["nodes"][0]["raw"], 2111)
-                self.assertEqual(before["found"], 1)
+                self.assertEqual(before["found"], 12)
+                self.assertEqual(before["frame"]["volt"], [12.0]*10)
+                self.assertEqual(before["frame"]["amp"], [0.65]*10)
+                base = f"http://127.0.0.1:{port}/api/m5"
+                record = requests.post(base + "/record/start", json={"name":"test"}).json()
+                self.assertTrue(record["ok"], record)
+                wait_for(lambda s: s["seq"] > before["seq"] + 1)
+                stopped = requests.post(base + "/record/stop").json()
+                self.assertGreaterEqual(stopped["sample_count"], 1)
+                detail = requests.get(base + "/recordings/" + record["id"] + "/frames").json()
+                self.assertEqual(detail["frames"][0]["volt"], [12.0]*10)
+                self.assertEqual(len(detail["frames"][0]["rs485_nodes"]), 12)
+                self.assertEqual(len({f["seq"] for f in detail["frames"]}), detail["total"])
                 # Legacy UI commands must never pass to the serial link.
                 client.emit("m5/cmd", {"op": "joint", "ch": 0, "deg": 90})
                 control["respond"] = False
@@ -114,10 +130,10 @@ class BridgeIntegration(unittest.TestCase):
                 control["respond"] = True
                 after = wait_for(lambda s: s["streaming"] and s["session"] != before["session"])
                 self.assertEqual(after["nodes"][0]["raw"], 2111)
-                self.assertIn(p.HELLO_REQUEST, requests)
-                self.assertIn(p.PING, requests)
+                self.assertIn(p.HELLO_REQUEST, usb_requests)
+                self.assertIn(p.PING, usb_requests)
                 self.assertFalse(errors)
-                self.assertTrue(all(c in (p.HELLO_REQUEST, p.PING) for c in requests))
+                self.assertTrue(all(c in (p.HELLO_REQUEST, p.PING) for c in usb_requests))
                 # Physical serial removal (no further valid frame).
                 control["stop"] = True
                 emulator.join(timeout=1)

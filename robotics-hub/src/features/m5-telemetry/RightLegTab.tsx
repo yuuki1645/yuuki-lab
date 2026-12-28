@@ -25,8 +25,7 @@ type Props = {
   frame: M5Frame | null;
   history: M5HistoryPoint[];
   send: (cmd: M5Cmd) => void;
-  /** 実機の方策が入っている。このあいだ関節バーは動かさない。 */
-  policyOn?: boolean;
+  physical?: boolean;
   /** 再生中は記録の時刻。ライブは null で、タイムラインが壁時計で進む。 */
   sweepClockSec?: number | null;
   /** ライブなら true。再生は記録時刻に合わせ、壁時計では動かさない。 */
@@ -54,7 +53,7 @@ export function RightLegTab({
   frame,
   history,
   send,
-  policyOn = false,
+  physical = false,
   cameraPane,
   sweepClockSec = null,
   sweepLive = true,
@@ -71,15 +70,16 @@ export function RightLegTab({
     setBarOn((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const ready = canCmd && LEG_ROWS.every((_, row) =>
+  const ready = LEG_ROWS.every((_, row) =>
     Number.isFinite(frame?.corr?.[row]) && Number.isFinite(frame?.corr?.[row + 5]));
   const policyOwned = frame?.stick != null;
   const heelOwned = frame?.drive === "heel";
-  // 実機の方策も、再生のスティックと同じくバーを持たせる。
-  const remoteOwned = policyOwned || heelOwned || policyOn;
-  // 実機の補正はエンコーダ処理後。Isaac の同じ欄は、シミュレータの関節角。
+  // シミュレーション中に別の制御経路がある場合はバーで操作しない。
+  const remoteOwned = policyOwned || heelOwned;
+  // 実機はサーボのフィードバック、Isaac はシミュレータの関節角。
   const corrLabel = "実測角";
-  const enabled = ready && !remoteOwned;
+  const enabled = canCmd && ready && !remoteOwned;
+  const rightReady = LEG_ROWS.every((_, row) => Number.isFinite(frame?.corr?.[row]));
   return (
     <section
       className="m5__section m5-leg"
@@ -87,11 +87,11 @@ export function RightLegTab({
     >
       <div className="m5-leg__toolbar">
         <p className="m5__meta">
-          {enabled ? "Isaac Sim · PR1_centered · SM105BL × 10 · 直立 0°" :
+          {physical ? "SM105BL × 10 · 2048 = 0° · 読み取り専用" : enabled ? "Isaac Sim · PR1_centered · SM105BL × 10 · 直立 0°" :
             "表示専用です。手動操作には PR1_centered のシミュレーションを接続してください。"}
         </p>
-        <button type="button" className="m5__btn" disabled={!enabled}
-          onClick={() => send({ op: "home", model: MANUAL_MODEL })}>全10軸を0°へ</button>
+        {!physical && <button type="button" className="m5__btn" disabled={!enabled}
+          onClick={() => send({ op: "home", model: MANUAL_MODEL })}>全10軸を0°へ</button>}
         <div className="m5-leg__plot-togs" role="group" aria-label="バー表示項目">
           <span className="m5-leg__plot-togs-lab">バー</span>
           {LEG_BAR_ITEMS.map((item) => {
@@ -160,7 +160,7 @@ export function RightLegTab({
       </div>
 
       {sweepOpen ? (
-        <CycleSweep history={history} clockSec={sweepClockSec} live={sweepLive} corrLabel={corrLabel} />
+        <CycleSweep history={history} clockSec={sweepClockSec} live={sweepLive} corrLabel={corrLabel} physical={physical} />
       ) : null}
 
       {frame?.policy ? <PolicyObservePanel frame={frame} /> : null}
@@ -169,15 +169,15 @@ export function RightLegTab({
         {/* 左: 映像の下に足圧。中央バー／右グラフは従来幅をほぼ維持 */}
         <div className="m5-leg__sense">
           <div className="m5-leg__cam">{cameraPane}</div>
-          {ready && <RightLegSchematic
+          {rightReady && <RightLegSchematic
             angles={Object.fromEntries(LEG_ROWS.map(({id}, i) => [id, frame?.corr?.[i]]))}
             selected={LEG_ROWS.find(r => selected === "right-" + r.id)?.id ?? null}
             onSelect={id => setSelected("right-" + id)}
           />}
           {policyOwned && frame?.stick ? <StickCommandPad stick={frame.stick} /> : null}
           <div className="m5-leg__foot m5-leg__feet">
-            <RightFootSole title="左足裏" sample={frame?.foot_left} large />
-            <RightFootSole title="右足裏" sample={frame?.foot} large />
+            <RightFootSole title="左足裏" sample={frame?.foot_left} identity={physical ? frame?.rs485_nodes?.find(n => n.id === 29) : undefined} large />
+            <RightFootSole title="右足裏" sample={frame?.foot} identity={physical ? frame?.rs485_nodes?.find(n => n.id === 19) : undefined} large />
           </div>
         </div>
         <div className="m5-leg__rows">
@@ -191,6 +191,8 @@ export function RightLegTab({
                   <JointTripleBar
                     key={j.id}
                     joint={j}
+                    physical={physical}
+                    feedback={frame?.rs485_nodes?.find(n => n.kind === "servo" && n.ch === j.ch)}
                     routeLabel={`${min}° … ${max}°`}
                     cmd={frame?.cmd?.[j.ch]}
                     corr={frame?.corr?.[j.ch]}

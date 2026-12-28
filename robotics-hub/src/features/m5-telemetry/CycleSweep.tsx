@@ -28,12 +28,11 @@ const MARKS = [
 ] as const;
 
 type MarkKey = (typeof MARKS)[number]["key"];
-type FieldKey = "cmd" | "raw" | "corr" | "volt" | "amp";
+type FieldKey = "cmd" | "corr" | "volt" | "amp";
 type Ink = "bright" | "dim";
 
 const FIELDS: { key: FieldKey; label: string; unit: string }[] = [
   { key: "cmd", label: "指令", unit: "°" },
-  { key: "raw", label: "生角", unit: "°" },
   { key: "corr", label: "補正", unit: "°" },
   { key: "volt", label: "電圧", unit: "V" },
   { key: "amp", label: "電流", unit: "A" },
@@ -42,7 +41,7 @@ const FIELDS: { key: FieldKey; label: string; unit: string }[] = [
 /** 段の色。同じ種類を 2 本選んでも線が重なって見えなくならないように、段ごとに固定する。 */
 const SLOT_COLORS = ["#ff9f43", "#54a0ff", "#00d2d3", "#ff6b81", "#feca57"];
 
-const DEFAULT_SLOTS = ["3:cmd", "3:raw", "4:amp", "0:cmd", "1:volt"];
+const DEFAULT_SLOTS = ["3:cmd", "3:corr", "4:amp", "0:cmd", "1:volt"];
 
 type SlotSpec = {
   ch: number;
@@ -60,6 +59,7 @@ type Props = {
   live: boolean;
   /** Isaac のときは「補正（シミュ）」。実機は「補正」。 */
   corrLabel?: string;
+  physical?: boolean;
 };
 
 function loadSlots(): string[] {
@@ -158,11 +158,12 @@ function slices(t0: number, t1: number, now: number): Slice[] {
 }
 
 function stageIntervals(point: M5HistoryPoint): { key: MarkKey; t0: number; t1: number }[] {
-  // 受信時刻を終わりにして、送信・腰・センサの順に左へ戻す。
+  if (!Number.isFinite(point.sense_ms)) return [];
+  // 受信時刻を終わりにして、各処理を左へ戻す。
   let cursor = point.t;
   const act = Math.max(0, point.act_ms) / 1000;
   const core = Math.max(0, point.state_ms + point.policy_ms) / 1000;
-  const sense = Math.max(0, point.sense_ms) / 1000;
+  const sense = Number.isFinite(point.sense_ms) ? Math.max(0, point.sense_ms) / 1000 : 0;
   const rows: { key: MarkKey; dur: number }[] = [
     { key: "act", dur: act },
     { key: "core", dur: core },
@@ -184,17 +185,19 @@ type PropsDraw = {
   slots: string[];
   hoverPhase: number | null;
   corrLabel: string;
+  physical: boolean;
 };
 
 function drawSweep(d: PropsDraw): void {
-  const { ctx, width, now, history, slots, hoverPhase, corrLabel } = d;
+  const { ctx, width, now, history, slots, hoverPhase, corrLabel, physical } = d;
   const gutter = width < 560 ? 78 : 118;
   const padR = 12;
   const plotW = Math.max(20, width - gutter - padR);
   const xOf = (t: number) => gutter + (phaseOf(t) / WINDOW_S) * plotW;
+  const marks = physical ? [{key: "sense" as const, label: "RS485読取", color: "#54a0ff"}] : MARKS;
   const markH = 16;
   const markTop = 10;
-  const laneTop = markTop + MARKS.length * markH + 10;
+  const laneTop = markTop + marks.length * markH + 10;
   const laneH = 46;
   const axisY = laneTop + SLOT_COUNT * (laneH + 4) + 4;
 
@@ -213,8 +216,8 @@ function drawSweep(d: PropsDraw): void {
     ctx.stroke();
   }
 
-  for (let i = 0; i < MARKS.length; i++) {
-    const mark = MARKS[i];
+  for (let i = 0; i < marks.length; i++) {
+    const mark = marks[i];
     if (!mark) continue;
     const y = markTop + i * markH + markH / 2;
     ctx.fillStyle = "#8b9bb0";
@@ -223,9 +226,10 @@ function drawSweep(d: PropsDraw): void {
   }
 
   for (const point of history) {
-    const colorOf = (key: MarkKey) => MARKS.find((m) => m.key === key)?.color ?? "#8b9bb0";
+    const colorOf = (key: MarkKey) => marks.find((m) => m.key === key)?.color ?? "#8b9bb0";
     for (const span of stageIntervals(point)) {
-      const y = markTop + MARKS.findIndex((m) => m.key === span.key) * markH + markH / 2;
+      if (physical && span.key !== "sense") continue;
+      const y = markTop + marks.findIndex((m) => m.key === span.key) * markH + markH / 2;
       const color = point.overrun ? "#ff6b6b" : colorOf(span.key);
       for (const slice of slices(span.t0, span.t1, now)) {
         ctx.globalAlpha = slice.ink === "bright" ? 1 : 0.35;
@@ -415,7 +419,7 @@ function hoverText(
   return [head, ...parts.filter((p): p is string => Boolean(p))].join(" · ");
 }
 
-export function CycleSweep({ history, clockSec, live, corrLabel = "補正" }: Props) {
+export function CycleSweep({ history, clockSec, live, corrLabel = "補正", physical = false }: Props) {
   const reactId = useId();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -427,6 +431,8 @@ export function CycleSweep({ history, clockSec, live, corrLabel = "補正" }: Pr
   const clockRef = useRef(clockSec);
   const liveRef = useRef(live);
   const corrLabelRef = useRef(corrLabel);
+  const physicalRef = useRef(physical);
+  physicalRef.current = physical;
   historyRef.current = history;
   corrLabelRef.current = corrLabel;
   clockRef.current = clockSec;
@@ -472,6 +478,7 @@ export function CycleSweep({ history, clockSec, live, corrLabel = "補正" }: Pr
         slots: slotsRef.current,
         hoverPhase: hoverRef.current,
         corrLabel: corrLabelRef.current,
+        physical: physicalRef.current,
       });
       if (readoutRef.current) {
         const phase = phaseOf(now);
@@ -521,10 +528,9 @@ export function CycleSweep({ history, clockSec, live, corrLabel = "補正" }: Pr
     <section className="m5-sweep" aria-label="制御タイムライン">
       <div className="m5-sweep__head">
         <div>
-          <h2>制御タイムライン</h2>
+          <h2>{physical ? "RS485 読取タイムライン" : "制御タイムライン"}</h2>
           <p>
-            2.0 秒で左から右へ進み、右端で左に戻る。印は受信時刻を周期の終わりにした所要時間。脚が目標角
-            を書く時刻は含まない。
+            2.0 秒で左から右へ進み、右端で左に戻る。{physical ? "印はサブPCの受信時刻を終点としたRS485の読取所要時間（推定位置）です。" : "印は受信時刻を周期の終わりにした所要時間。"}
           </p>
         </div>
         <p className="m5-sweep__readout" ref={readoutRef}>
@@ -573,7 +579,7 @@ export function CycleSweep({ history, clockSec, live, corrLabel = "補正" }: Pr
         />
       </div>
       <div className="m5-sweep__legend">
-        {MARKS.map((m) => (
+        {(physical ? [{key:"sense", label:"RS485読取", color:"#54a0ff"}] : MARKS).map((m) => (
           <span key={m.key}>
             <i style={{ background: m.color }} />
             {m.label}

@@ -7,8 +7,8 @@ import {
   fetchRecordings,
   patchRecording,
 } from "./m5RecordApi";
-import type { M5Cmd, M5Control, M5Frame, M5HistoryPoint, M5Profile, M5RecordMeta, M5RecordStatus, M5Scan } from "./types";
-import { controlFromFrame, frameToHistory } from "./types";
+import type { M5Cmd, M5Frame, M5HistoryPoint, M5RecordMeta, M5RecordStatus } from "./types";
+import { frameToHistory } from "./types";
 
 export type M5ViewMode = "live" | "replay";
 
@@ -45,9 +45,6 @@ export function useM5Recording(opts: {
   const [mode, setMode] = useState<M5ViewMode>("live");
   const [meta, setMeta] = useState<M5RecordMeta | null>(null);
   const [frames, setFrames] = useState<M5Frame[]>([]);
-  const [replayProfile, setReplayProfile] = useState<M5Profile | null>(null);
-  const [replayScan, setReplayScan] = useState<M5Scan | null>(null);
-  const [replayControlBase, setReplayControlBase] = useState<M5Control | null>(null);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState<(typeof RATES)[number]>(1);
@@ -99,9 +96,6 @@ export function useM5Recording(opts: {
     setMode("live");
     setMeta(null);
     setFrames([]);
-    setReplayProfile(null);
-    setReplayScan(null);
-    setReplayControlBase(null);
     setIndex(0);
     setLoadProgress(null);
   }, []);
@@ -123,9 +117,6 @@ export function useM5Recording(opts: {
       });
       setMeta(linked);
       setFrames(all);
-      setReplayProfile(detail.profile ?? null);
-      setReplayScan(detail.scan ?? null);
-      setReplayControlBase(detail.control ?? null);
       setIndex(0);
       setPlaying(false);
       setMode("replay");
@@ -174,18 +165,15 @@ export function useM5Recording(opts: {
 
   useEffect(() => {
     if (mode !== "replay" || !playing || frames.length === 0) return;
-    const ms = Math.max(16, 50 / rate);
-    const timer = window.setInterval(() => {
-      setIndex((i) => {
-        if (i >= frames.length - 1) {
-          setPlaying(false);
-          return i;
-        }
-        return i + 1;
-      });
-    }, ms);
-    return () => window.clearInterval(timer);
-  }, [mode, playing, rate, frames.length]);
+    if (index >= frames.length - 1) {
+      setPlaying(false);
+      return;
+    }
+    const stepSec = elapsedOf(frames, index + 1) - elapsedOf(frames, index);
+    const timer = window.setTimeout(() => setIndex(i => clampIndex(i + 1, frames.length)),
+      Math.max(16, (stepSec > 0 ? stepSec * 1000 : 50) / rate));
+    return () => window.clearTimeout(timer);
+  }, [mode, playing, rate, frames, index]);
 
   const frame = mode === "replay" ? (frames[index] ?? null) : null;
   const history: M5HistoryPoint[] | null = useMemo(() => {
@@ -193,11 +181,6 @@ export function useM5Recording(opts: {
     const start = Math.max(0, index - (HISTORY_MAX - 1));
     return frames.slice(start, index + 1).map(frameToHistory);
   }, [mode, frames, index]);
-
-  const control = useMemo(() => {
-    if (mode !== "replay" || !frame) return null;
-    return controlFromFrame(frame, replayControlBase);
-  }, [mode, frame, replayControlBase]);
 
   const tNow = frames.length ? elapsedOf(frames, index) : 0;
   const tEnd = frames.length ? elapsedOf(frames, frames.length - 1) : 0;
@@ -236,9 +219,6 @@ export function useM5Recording(opts: {
     busy,
     frame,
     history,
-    control,
-    replayProfile,
-    replayScan,
     tNow,
     tEnd,
     sampleCount: frames.length,

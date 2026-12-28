@@ -8,7 +8,7 @@
 
 実機のファイルは本記録フォルダの policy_trace.jsonl。
 シミュの再生は storage.yaml の sim/ 以下（形式 sim_play_v1）。
-storage.yaml が無いときと、以前の再生は atom-rt/data/policy_traces/sim/。
+storage.yaml が無いときと、以前の再生は link/data/policy_traces/sim/。
 画面はどちらもローカル側だけを読む。NAS の写しは見ない。
 """
 
@@ -78,17 +78,17 @@ def repo_root() -> Path:
 
 
 def recordings_root() -> Path:
-    return repo_root() / "atom-rt" / "data" / "recordings"
+    return repo_root() / "link" / "data" / "recordings"
 
 
 def sim_root() -> Path:
-    path = repo_root() / "atom-rt" / "data" / "policy_traces" / "sim"
+    path = repo_root() / "link" / "data" / "policy_traces" / "sim"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def next_name_path() -> Path:
-    return repo_root() / "atom-rt" / "data" / "policy_traces" / "next_name.txt"
+    return repo_root() / "link" / "data" / "policy_traces" / "next_name.txt"
 
 
 def read_next_name() -> str:

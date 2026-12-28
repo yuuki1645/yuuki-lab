@@ -33,7 +33,6 @@ export interface HubTool {
 const MotionEditorPage = lazy(() => import("@/features/motion-editor/MotionEditorPage"));
 const PoseEditorPage = lazy(() => import("@/features/pose-editor/PoseEditorPage"));
 const M5TelemetryPage = lazy(() => import("@/features/m5-telemetry/M5TelemetryPage"));
-const BenchLabPage = lazy(() => import("@/features/atom-bench/BenchLabPage"));
 const TrainingTelemetryPage = lazy(
   () => import("@/features/telemetry/TrainingTelemetryPage")
 );
@@ -76,7 +75,7 @@ export const hubTools: HubTool[] = [
     label: "実機テレメトリ（M5）",
     group: "device",
     description:
-      "現行 Ver_002 は USB ver 16 で10軸・2足の疎通を読み取り専用表示します。旧 ver14/15 と Isaac Sim の表示も維持します。",
+      "CoreS3 USB v16・RS485で10軸のSM105BLフィードバック、2足の通信状態を表示。Isaac Sim と同じ脚モニター。",
     LazyPage: M5TelemetryPage,
   },
   {
@@ -87,15 +86,6 @@ export const hubTools: HubTool[] = [
     description:
       "実機の本記録と Isaac 再生を、方策が見た 38 個の平均・ばらつき・欠測率で比べます。時刻は揃えません。",
     LazyPage: PolicyComparePage,
-  },
-  {
-    id: "atom-bench",
-    path: "/atom-bench",
-    label: "ATOM 机上ラボ",
-    group: "device",
-    description:
-      "机上の ATOM + サーボ 1 本で校正・単体テスト。Lab のまま 40〜230° を出し、AS5600 の生角・補正・ズレ、INA226、トポロジ、NVS を見ます（同じ lab_debug.py :8794）。",
-    LazyPage: BenchLabPage,
   },
   {
     id: "training-telemetry",

@@ -12,7 +12,11 @@ constexpr uint8_t kSnapshot = 0x21;
 constexpr uint8_t kAck = 0x22;
 constexpr uint8_t kHelloRequest = 0xA0;
 constexpr uint8_t kPing = 0xA1;
+// Read-only + extended SM105BL feedback capability. Old 85-byte v16 is
+// intentionally rejected at HELLO (the framing and heartbeat stay unchanged).
 constexpr uint8_t kReadOnly = 1;
+constexpr uint8_t kFullFeedback = 2;
+constexpr uint8_t kCapabilities = kReadOnly | kFullFeedback;
 constexpr uint16_t kNoPosition = 0xFFFF;
 constexpr uint32_t kHeartbeatTimeoutMs = 3000;
 enum class BusState : uint8_t { Ready = 0, GroveError = 1, ChecksumError = 2 };
@@ -26,7 +30,7 @@ struct Request {
 };
 struct Hello {
     uint8_t version;
-    uint8_t capabilities; // only read-only is implemented
+    uint8_t capabilities; // read-only + full servo feedback
     uint8_t bus_state;
     uint8_t nodes;
     uint8_t joints;
@@ -45,6 +49,16 @@ struct NodeSample {
     uint8_t status;
     uint8_t error;
     uint16_t raw; // 0xFFFF for feet and any unsuccessful read
+    uint16_t goal;
+    uint8_t voltage_dv;
+    uint16_t current_raw;
+    uint16_t speed_raw;
+    uint16_t load_raw;
+    uint8_t temp_c;
+    uint8_t torque;
+    uint8_t moving;
+    uint8_t servo_status; // extra servo register; distinct from packet error
+
 };
 struct Snapshot {
     uint8_t version;
@@ -60,8 +74,8 @@ struct Snapshot {
 static_assert(sizeof(Request) == 5, "v16 request layout");
 static_assert(sizeof(Hello) == 13, "v16 hello layout");
 static_assert(sizeof(Ack) == 11, "v16 ack layout");
-static_assert(sizeof(NodeSample) == 5, "v16 node layout");
-static_assert(sizeof(Snapshot) == 85, "v16 snapshot layout");
+static_assert(sizeof(NodeSample) == 18, "v16 node layout");
+static_assert(sizeof(Snapshot) == 241, "v16 snapshot layout");
 static_assert(sizeof(Snapshot) <= kUsbMaxPayload, "v16 snapshot exceeds USB cap");
 
 // The only accepted request envelope is 5 bytes in the reserved v16 command
@@ -119,7 +133,7 @@ bool dispatch(uint8_t type, const Request& request, uint32_t boot_id,
               BusState bus_state, Send send) {
     if (type < 0xA0 || type > 0xAF) return false;
     if (request.version == kVersion && type == kHelloRequest) {
-        Hello hello{kVersion, kReadOnly, static_cast<uint8_t>(bus_state),
+        Hello hello{kVersion, kCapabilities, static_cast<uint8_t>(bus_state),
                     static_cast<uint8_t>(ver002::kNodeCount),
                     static_cast<uint8_t>(ver002::kJointCount), boot_id, request.request_id};
         return send(kHello, &hello, sizeof(hello));

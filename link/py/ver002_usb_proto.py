@@ -1,17 +1,19 @@
 """Ver_002 USB v16, distinct from the existing ver14/15 message payloads.
 
-The shared wire framing/CRC comes from rt_usb_proto. Fixed-size messages
+The shared wire framing/CRC comes from usb_frame. Fixed-size messages
 allow immediate rejection of invalid lengths; read boundaries are irrelevant.
 """
 from __future__ import annotations
 
 import struct
-from rt_usb_proto import MAGIC, FRAME_OVERHEAD, crc16, encode_frame
+from usb_frame import MAGIC, FRAME_OVERHEAD, crc16, encode_frame
 
 VERSION = 16
 HELLO, SNAPSHOT, ACK = 0x20, 0x21, 0x22
 HELLO_REQUEST, PING = 0xA0, 0xA1
 READ_ONLY = 1
+FULL_FEEDBACK = 2
+CAPABILITIES = READ_ONLY | FULL_FEEDBACK
 NO_POSITION = 0xFFFF
 JOINT_NAMES = ("hip_roll", "hip_pitch", "knee_pitch", "ankle_pitch", "ankle_roll")
 NODES = [
@@ -25,7 +27,7 @@ REQUEST_STRUCT = struct.Struct("<BI")
 HELLO_STRUCT = struct.Struct("<5B2I")
 ACK_STRUCT = struct.Struct("<3B2I")
 SNAP_HEADER = struct.Struct("<B6I")
-NODE_STRUCT = struct.Struct("<3BH")
+NODE_STRUCT = struct.Struct("<3BHHBHHH4B")
 SNAP_SIZE = SNAP_HEADER.size + NODE_STRUCT.size * len(NODES)
 RESPONSE_SIZES = {HELLO: HELLO_STRUCT.size, ACK: ACK_STRUCT.size, SNAPSHOT: SNAP_SIZE}
 
@@ -91,7 +93,7 @@ class FrameParser:
 
 def decode_hello(payload):
     version, caps, state, count, joints, boot, req = HELLO_STRUCT.unpack(payload)
-    if (version != VERSION or caps != READ_ONLY or state >= len(BUS_STATES)
+    if (version != VERSION or caps != CAPABILITIES or state >= len(BUS_STATES)
             or count != len(NODES) or joints != 10):
         raise ValueError("Incompatible v16 HELLO")
     return {"boot_id": boot, "request_id": req, "bus_state": BUS_STATES[state]}
@@ -106,31 +108,66 @@ def decode_ack(payload):
 
 def unknown_nodes():
     return [dict(id=i, kind=k, ch=c, name=n, status="unknown", error=None,
-                 raw=None, delta_deg=None) for i, k, c, n in NODES]
+                 raw=None, delta_deg=None, goal_raw=None, goal_deg=None,
+                 volt=None, amp=None, watt=None, current_raw=None, speed_raw=None,
+                 load_raw=None, temp_c=None, torque=None, moving=None,
+                 servo_status=None) for i, k, c, n in NODES]
 
 
 def decode_snapshot(payload):
     version, boot, seq, uptime, period, scan, drops = SNAP_HEADER.unpack_from(payload)
     if version != VERSION or len(payload) != SNAP_SIZE:
         raise ValueError("Incompatible v16 snapshot")
-    nodes = []
+    nodes = unknown_nodes()
     for idx, (expected, kind, ch, name) in enumerate(NODES):
-        node_id, status, error, raw = NODE_STRUCT.unpack_from(
+        (node_id, status, error, raw, goal, volt, curr, speed, load,
+         temp, torque, moving, servo_status) = NODE_STRUCT.unpack_from(
             payload, SNAP_HEADER.size + idx * NODE_STRUCT.size)
         if node_id != expected or status >= len(STATUSES):
             raise ValueError("Invalid snapshot node contract")
         if (error != 0) != (status == 2):
             raise ValueError("Invalid device error")
+        node = nodes[idx]
+        node.update(status=STATUSES[status], error=error)
         if status == 0 and kind == "servo":
             if raw > 4095:
                 raise ValueError("Invalid servo position")
-        elif raw != NO_POSITION:
-            raise ValueError("Unexpected position")
-        else:
-            raw = None
-        nodes.append(dict(id=node_id, kind=kind, ch=ch, name=name,
-                          status=STATUSES[status], error=error, raw=raw,
-                          delta_deg=None if raw is None else (raw - 2048) * 360 / 4096))
+            # Same units as previous SM105BL implementation. A target register
+            # is not a live command if torque is off or the value is invalid.
+            v = volt / 10.0
+            a = curr * 0.0065
+            node.update(raw=raw, delta_deg=(raw - 2048) * 360 / 4096,
+                        goal_raw=goal,
+                        goal_deg=(goal - 2048) * 360 / 4096 if torque == 1 and goal <= 4095 else None,
+                        volt=v, amp=a, watt=v * a, current_raw=curr,
+                        speed_raw=speed, load_raw=load, temp_c=temp,
+                        torque=torque, moving=moving, servo_status=servo_status)
+        elif raw != NO_POSITION or any((goal, volt, curr, speed, load, temp, torque, moving, servo_status)):
+            raise ValueError("Unexpected feedback for missing/foot node")
     return dict(boot_id=boot, seq=seq, uptime_ms=uptime, period_us=period or None,
                 scan_us=scan, tx_drops=drops, nodes=nodes,
                 found=sum(n["status"] == "ok" for n in nodes))
+
+
+def m5_frame(state, timestamp):
+    """One canonical display/record frame, shared by all Hub tabs.
+
+    Legacy recording/Isaac field names are retained as a data schema only.
+    No external encoder, I2C meter or simulated sensor data is generated.
+    """
+    if not state["streaming"]:
+        return None
+    joints = {n["ch"]: n for n in state["nodes"] if n["kind"] == "servo"}
+    def joint_values(key):
+        return [joints[i].get(key) for i in range(10)]
+    return dict(t=timestamp, seq=state["seq"],
+                period_us=state["period_us"] or 0, loop_us=state["scan_us"],
+                sense_us=state["scan_us"], jitter_us=0, overrun=False,
+                cmd=joint_values("goal_deg"), corr=joint_values("delta_deg"),
+                raw=[None]*10, unwrap=[None]*10,
+                as_ok=[joints[i]["status"] == "ok" for i in range(10)],
+                mag=[], agc=[], volt=joint_values("volt"),
+                amp=joint_values("amp"), watt=joint_values("watt"),
+                ina_ok=[], i2c_err=0, servo_ok=state["found"] == 12,
+                mode="read_only", out_mask=0, foot=None, foot_left=None,
+                rs485_nodes=state["nodes"])

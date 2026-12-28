@@ -9,24 +9,25 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "link/host"), str(ROOT / "link/py")]
 import ver002_usb_proto as p
 from ver002_bridge import Session
-from rt_usb_proto import encode_frame
+from usb_frame import encode_frame
 
 
 def hello(req, boot=42, state=0):
-    return encode_frame(p.HELLO, p.HELLO_STRUCT.pack(16, 1, state, 12, 10, boot, req))
+    return encode_frame(p.HELLO, p.HELLO_STRUCT.pack(16, p.CAPABILITIES, state, 12, 10, boot, req))
 
 
 def ack(req, boot=42, result=0, command=p.PING):
     return encode_frame(p.ACK, p.ACK_STRUCT.pack(16, command, result, boot, req))
 
 
-def snapshot(seq, boot=42, raw=2111, corrupt_node=False, node_status=0):
+def snapshot(seq, boot=42, raw=2111, corrupt_node=False, node_status=0, connected=1, torque=1):
     payload = p.SNAP_HEADER.pack(16, boot, seq, 4800, 780000, 280000, 0)
     for idx, (node_id, kind, _, _) in enumerate(p.NODES):
-        status = node_status if idx == 0 else 1
-        value = raw if idx == 0 and status == 0 and kind == "servo" else p.NO_POSITION
+        status = node_status if idx < connected and kind == "servo" else (0 if connected == 12 and kind == "foot" else 1)
+        value = raw if status == 0 and kind == "servo" else p.NO_POSITION
         payload += p.NODE_STRUCT.pack(99 if idx == 0 and corrupt_node else node_id,
-                                      status, 3 if status == 2 else 0, value)
+                                      status, 3 if status == 2 else 0, value,
+                                      *( (2112,120,100,123,44,35,torque,0,0) if status == 0 and kind == "servo" else (0,)*9))
     return encode_frame(p.SNAPSHOT, payload)
 
 
@@ -65,6 +66,9 @@ class USBTests(unittest.TestCase):
             sample = p.decode_snapshot(parsed[2][1])
             self.assertEqual(sample["found"], 2)
             self.assertEqual(sample["nodes"][0]["raw"], 2111)
+            self.assertEqual(sample["nodes"][0]["volt"], 12.0)
+            self.assertAlmostEqual(sample["nodes"][0]["amp"], 0.65)
+            self.assertEqual(sample["nodes"][0]["temp_c"], 35)
             self.assertIsNone(sample["nodes"][10]["raw"])
             self.assertEqual(sample["tx_drops"], 2)
 
@@ -106,10 +110,33 @@ class USBTests(unittest.TestCase):
         self.assertEqual(s["nodes"][0]["raw"], 2111)
         self.assertAlmostEqual(s["nodes"][0]["delta_deg"], 5.537109375)
         self.assertEqual(s["nodes"][1]["status"], "timeout")
+        self.assertEqual(s["frame"]["corr"][0], s["nodes"][0]["delta_deg"])
+        self.assertEqual(s["frame"]["volt"][0], 12.0)
+        self.assertIsNone(s["frame"]["volt"][1])
+        self.assertIsNone(s["frame"]["foot"])
+        self.assertEqual(len(s["frame"]["amp"]), 10)
         self.assertIsNone(s["nodes"][1]["raw"])
         self.session.feed(snapshot(10, node_status=2))
         self.assertEqual(self.session.snapshot()["nodes"][0]["error"], 3)
         self.assertIsNone(self.session.snapshot()["nodes"][0]["raw"])
+
+    def test_full_feedback_all_joints_and_torque_off(self):
+        self.handshake()
+        self.session.feed(snapshot(1, connected=12, raw=2048))
+        state = self.session.snapshot()
+        self.assertEqual(state["found"], 12)
+        self.assertEqual(state["frame"]["corr"], [0.0]*10)
+        self.assertEqual(state["frame"]["volt"], [12.0]*10)
+        self.assertEqual(state["frame"]["amp"], [0.65]*10)
+        self.assertTrue(all(n["raw"] is None for n in state["nodes"][10:]))
+        self.assertIsNone(state["frame"]["foot"])
+        self.session.feed(snapshot(2, connected=10, raw=2047, torque=0))
+        frame = self.session.snapshot()["frame"]
+        self.assertEqual(frame["cmd"], [None]*10)
+        self.assertLess(frame["corr"][0], 0)
+        # Old short-probe capability cannot establish the extended handshake.
+        with self.assertRaises(ValueError):
+            p.decode_hello(p.HELLO_STRUCT.pack(16, 1, 0, 12, 10, 42, 1))
 
     def test_heartbeat_duplicate_gap_and_wrap(self):
         self.handshake()

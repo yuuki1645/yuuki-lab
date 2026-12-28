@@ -2,7 +2,7 @@
 
 実機の制御、強化学習、シミュレーション設計の参照資料です。  
 **いまの方針は [now.md](now.md)** です。  
-**RL 本線は [Isaac Lab](../isaac-lab/README.md)** の `YuukiLab-BipedWalk-v0` です。  
+**RL 本線は [Isaac Lab](../isaac-lab/README.md)** の `YuukiLab-BipedWalk-Ver002-v0` です。  
 **機体の制御の基本は [robot_control.md](robot_control.md)** です。  
 **関節角の正本は [joint_angles.md](joint_angles.md)** です。
 
@@ -11,8 +11,10 @@
 | [now.md](now.md) | **いまの方針**（Fusion の歩行学習、箱モデルと MuJoCo の位置づけ、Hub のポート） |
 | [sim_to_real.md](sim_to_real.md) | **実機とシミュの交互**（直立から始める。自由歩行の前に見る量） |
 | [joint_angles.md](joint_angles.md) | **関節角の正本**（中立、プラスの向き、実機の窓と仮の範囲） |
-| [robot_control.md](robot_control.md) | **実機の制御**（CoreS3、両脚の ATOM S3R、CAN、サブ PC、タブレット） |
-| [heel_teleop.md](heel_teleop.md) | **ゲームパッドで踵を動かす**（Isaac の起動、Hub への出し方、実機の起動と操作） |
+| [robot_control.md](robot_control.md) | **実機の制御**（CoreS3、単一 RS485、サブ PC、タブレット） |
+| [ver002_wiring.md](ver002_wiring.md) | 現行の配線・ID |
+| [ver002_usb.md](ver002_usb.md) | PC と USB の契約・起動 |
+| [heel_teleop.md](heel_teleop.md) | **ゲームパッドで踵を動かす**（Isaac の起動、Hub への出し方、シミュ専用操作） |
 | [rl/](rl/README.md) | **強化学習の汎用解説**（基礎・PPO 等・実務・学び直し） |
 | [experiments/](experiments/README.md) | **強化学習実験の詳細解説**（参照: MuJoCo exp_030。Isaac の現行仕様は isaac-lab） |
 | [prometheus.md](prometheus.md) | **プロメテウス（レガシー）** — 自宅 LAN 分散強化学習（旧 `dispatch`） |

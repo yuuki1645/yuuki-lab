@@ -25,7 +25,6 @@ def _load(name: str):
 
 
 logmod = _load("experiment_log")
-proto = _load("rt_usb_proto")
 
 
 class _Clock:
@@ -71,7 +70,7 @@ class TakeTest(unittest.TestCase):
             self.assertEqual(other.reason, "busy")
             log.append_frame("COM4", {"seq": 1, "cmd": [1.0]})
             log.append_frame("COM4", {"seq": 1, "cmd": [9.0]})
-            log.append_command("COM4", proto.tx_record(proto.cmd_joint(2, 12.5)))
+            log.append_command("COM4", {"text": "CMD", "ch": 2, "deg": 12.5})
             log.append_event("COM4", "09:00:00  スキャン 1 ノード")
             log.end("COM9", "関係ない切断")
             self.assertIsNotNone(log._take)
@@ -331,21 +330,6 @@ class TakeTest(unittest.TestCase):
         log = logmod.ExperimentLog(None, copy_async=False)
         got = log.begin("COM4", "hello", 15)
         self.assertEqual(got.reason, "no_config")
-
-
-class TxRecordTest(unittest.TestCase):
-    def test_joint_keeps_channel_and_degrees(self) -> None:
-        rec = proto.tx_record(proto.cmd_joint(3, 90.0))
-        self.assertEqual(rec["text"], "CMD")
-        self.assertEqual(rec["ch"], 3)
-        self.assertEqual(rec["deg"], 90.0)
-
-    def test_mode_and_output(self) -> None:
-        mode = proto.tx_record(proto.cmd_mode(True))
-        out = proto.tx_record(proto.cmd_out(None, False))
-        self.assertEqual(mode["mode"], "robot")
-        self.assertEqual(out["ch"], 0xFF)
-        self.assertEqual(out["on"], False)
 
 
 if __name__ == "__main__":

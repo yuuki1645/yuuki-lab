@@ -132,7 +132,7 @@ export function getIsaacRlLogApiUrl(): string {
 }
 
 /**
- * ATOM / lab_debug.py の iPad 中継 Socket.IO（既定 :8794）。
+ * CoreS3 / ver002_bridge.py の中継 Socket.IO（既定 :8794）。
  * iPad は Windows PC の LAN IP で Hub を開く。
  * ``VITE_M5_TELEMETRY_SOCKET_URL`` があれば優先。
  */

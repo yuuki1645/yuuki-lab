@@ -5,7 +5,7 @@ Isaac Lab の再生が、方策の 1 周期をローカル SSD へ書く。
 開いている断片は NAS へ送らない。閉じた断片、schema.md、context.json だけを
 archive_root の同じ相対パスへコピーする。失敗した分は印を残し、次の再生で再送する。
 
-storage.yaml が無いときは、リポジトリの atom-rt/data/policy_traces/sim/ へ書く。
+storage.yaml が無いときは、リポジトリの link/data/policy_traces/sim/ へ書く。
 保管先の絶対パスはログに出さない。
 """
 
@@ -538,7 +538,7 @@ def sim_roots() -> list[Path]:
     storage = _real.load_storage()
     if storage is not None:
         roots.append(storage.data_root / SIM_DIR)
-    roots.append(repo_root() / "atom-rt" / "data" / "policy_traces" / SIM_DIR)
+    roots.append(repo_root() / "link" / "data" / "policy_traces" / SIM_DIR)
     unique: list[Path] = []
     seen: set[str] = set()
     for root in roots:
@@ -645,7 +645,7 @@ def shared_sim_log() -> SimPlayLog:
     """再生プロセスの中で 1 つ。設定の再読込はプロセス再起動。"""
     global _SHARED
     if _SHARED is None:
-        fallback = repo_root() / "atom-rt" / "data" / "policy_traces"
+        fallback = repo_root() / "link" / "data" / "policy_traces"
         _SHARED = SimPlayLog(_real.load_storage(), fallback_root=fallback)
         atexit.register(_SHARED.close, "プロセス終了")
     return _SHARED

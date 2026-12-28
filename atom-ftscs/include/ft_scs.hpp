@@ -30,6 +30,8 @@ static constexpr uint8_t kFtRegGoal = 42;
 static constexpr uint8_t kFtRegSpeed = 46;
 static constexpr uint8_t kFtRegTorqueLimit = 48;
 static constexpr uint8_t kFtRegPresent = 56;
+static constexpr uint8_t kFtRegFeedbackBlock = 40;
+static constexpr uint8_t kFtFeedbackBlockLen = 31;
 static constexpr uint8_t kFtTorqueOff = 0;
 
 // Lite が READ で返す並び。0 から 3 バイト読むと乱数とボタンが揃う。

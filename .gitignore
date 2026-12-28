@@ -101,3 +101,6 @@ take-view/.venv/
 
 /robot_description/.usd_centered/
 /isaac-sim/.local/
+
+# 現行 USB ブリッジのローカル記録
+/link/data/

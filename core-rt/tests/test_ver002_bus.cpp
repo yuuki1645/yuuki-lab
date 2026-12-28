@@ -44,8 +44,15 @@ int main() {
         m.response.inst = 0;
         if (i < kJointCount) {
             assert(jointId(i) == node.id && node.kind == Kind::Servo && node.channel == i);
-            m.response.len = 2;
-            m.response.data[0] = 0; m.response.data[1] = 8;
+            m.response.len = kFtFeedbackBlockLen;
+            memset(m.response.data, 0, sizeof(m.response.data));
+            m.response.data[0] = 1; // torque
+            m.response.data[2] = 0x40; m.response.data[3] = 8; // goal 2112
+            m.response.data[16] = 0; m.response.data[17] = 8; // current pos 2048
+            m.response.data[22] = 120; // 12V
+            m.response.data[23] = 35;
+            m.response.data[29] = 100; // 0.65A
+
         } else {
             assert(footId(i - kJointCount) == node.id && node.kind == Kind::Foot);
             uint8_t identity[kFootIdentityLen];
@@ -57,7 +64,8 @@ int main() {
         assert(r.status == ProbeStatus::Ok);
         assert(m.lastId == node.id && m.lastInstruction == kFtRead);
         if (i < kJointCount) {
-            assert(r.rawPosition == 2048 && m.lastParams[0] == kFtRegPresent && m.lastParams[1] == 2);
+            assert(r.rawPosition == 2048 && m.lastParams[0] == kFtRegFeedbackBlock && m.lastParams[1] == kFtFeedbackBlockLen);
+            assert(r.voltage_dv == 120 && r.current_raw == 100 && r.goal == 2112 && r.temp_c == 35 && r.torque == 1);
         } else {
             assert(m.lastParams[0] == kFootIdentityReg && m.lastParams[1] == kFootIdentityLen);
         }
@@ -78,7 +86,7 @@ int main() {
     assert(probe(m, kNodes[0]).status == ProbeStatus::DeviceError);
     m.response.inst = 0; m.response.len = 1;
     assert(probe(m, kNodes[0]).status == ProbeStatus::InvalidReply);
-    m.response.len = 2; m.response.data[0] = 0; m.response.data[1] = 16;
+    m.response.len = kFtFeedbackBlockLen; m.response.data[16] = 0; m.response.data[17] = 16;
     assert(probe(m, kNodes[0]).status == ProbeStatus::InvalidReply);
     m.response.id = 19; m.response.len = 4;
     memset(m.response.data, 0, 4);

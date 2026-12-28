@@ -130,9 +130,23 @@ void loop() {
         const auto& node = ver002::kNodes[i];
         const auto result = ver002::probe(gFt, node);
         const auto status = nodeStatus(result.status);
-        snap.nodes[i] = {node.id, static_cast<uint8_t>(status), result.error,
-            status == u::NodeStatus::Ok && node.kind == ver002::Kind::Servo ?
-                 result.rawPosition : u::kNoPosition};
+        auto& sample = snap.nodes[i];
+        sample.id = node.id;
+        sample.status = static_cast<uint8_t>(status);
+        sample.error = result.error;
+        sample.raw = u::kNoPosition;
+        if (status == u::NodeStatus::Ok && node.kind == ver002::Kind::Servo) {
+            sample.raw = result.rawPosition;
+            sample.goal = result.goal;
+            sample.voltage_dv = result.voltage_dv;
+            sample.current_raw = result.current_raw;
+            sample.speed_raw = result.speed_raw;
+            sample.load_raw = result.load_raw;
+            sample.temp_c = result.temp_c;
+            sample.torque = result.torque;
+            sample.moving = result.moving;
+            sample.servo_status = result.servo_status;
+        }
         yield();
     }
     snap.uptime_ms = millis();

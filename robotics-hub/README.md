@@ -13,8 +13,7 @@
 
 - **モーションエディタ** — タイムライン・キーフレーム編集。再生先は MuJoCo（旧スタンドアロン `motion-editor-react-ts` 系から統合）
 - **ポーズエディタ** — メモ風スケッチで脚関節をドラッグし、論理角を MuJoCo へ送る
-- **実機テレメトリ（M5）** — 現行 Ver_002 は [USB ver 16](../docs/ver002_usb.md)。旧機体・机上ではサブ PC の [link/host/lab_debug.py](../link/host/lab_debug.py) が CoreS3 の USB（ver 15）を Socket.IO 既定 :8794 で中継する（`/m5-telemetry`）。10 軸と両足（DF9-40、ATOMS3 Lite スレーブ）が出る。片脚の `rt-usb`（ver 14）を挿したときも同じ画面につながる。HELLO から切断までの実験記録は [link/README.md](../link/README.md) の `storage.yaml`。画面から明示して残す本記録は `atom-rt/data/recordings`。机上の解説は **ATOM 手帳**（正本は [atom-rt/docs/field-manual](../atom-rt/docs/field-manual/)、USB **ver 14**）。機体の基本は [docs/robot_control.md](../docs/robot_control.md)
-- **ATOM 机上ラボ** — 机上の ATOM + サーボ **1 本**で校正・単体テスト（`/atom-bench`）。ファームは `rt-usb`。同じ `lab_debug.py`（:8794）につなぐ。Lab のまま **40〜230°**（ファーム可動域）を出し、AS5600 の **生角**・補正・ズレ、INA226 の V/A/W、プロファイル・NVS を確認できる。トポロジは左カラムに常設（どのタブでも配線と磁石が見える）、画面下端には接続・USB ver・モード・PWM・指令角・電源・周期・I2C エラー増分を 20 Hz で更新する固定ステータスバーがある。**ATOM 手帳**もここから開ける（`?tab=profile#manual/nvs` など）
+- **実機テレメトリ（M5）** — CoreS3 の [USB ver 16](../docs/ver002_usb.md) を :8794 へ中継。従来の脚部モニター、10軸の角度と電源、通信診断、記録・再生、カメラを使用。
 - **学習テレメトリ** — mujoco_rl_sim 学習プロセスの Socket.IO（`/training-telemetry`、既定 :8791）
 - **データビュワー** — CSV + 動画の同期表示（`/data-viewer`）。YouTube 紹介用・既存形式。**変更は最小限**
 - **ラボデータビュワー** — robot-recorder の実験／take を `format_id` 別サブビュワーで表示（`/lab-data-viewer`）
@@ -24,20 +23,20 @@
 
 ## 現行 Ver_002 実機（USB ver 16・読み取り専用）
 
-[USB ver 16 の仕様・実機起動手順](../docs/ver002_usb.md)。CoreS3 に新しい `ver002` を書き込み、旧自動USB監視、シリアルモニタ、`dev:m5` を終了してから起動します。
+[USB ver 16 の仕様・実機起動手順](../docs/ver002_usb.md)。CoreS3 に新しい `ver002` を書き込み、旧自動USB監視、シリアルモニタ、既存ブリッジ を終了してから起動します。
 
 ```powershell
-# robotics-hub で実行（初回は npm ci と atom-rt/tools/requirements.txt）
+# robotics-hub で実行（初回は npm ci と link/host/requirements.txt）
 $env:VER002_SERIAL_PORT = "COM10" # pio device list の CoreS3 に置換
 npm run dev:ver002
 ```
 
-[実機テレメトリ（M5） Ver_002](http://localhost:5173/m5-telemetry?source=ver002) に12機器の応答、10軸の生位置・2048基準電気角、およびUSB/RS485通信診断を表示。旧 ver14/15 や Isaac 専用接続は従来通り。実機へのモーター指令・足圧・電源・IMU・記録はこの段階では提供しません。
+[実機テレメトリ（M5） Ver_002](http://localhost:5173/m5-telemetry?source=ver002) に12機器の応答、10軸の論理角・電圧・電流・温度と通信診断を表示。記録／再生とカメラも利用できます。Isaac は source=isaac。実機駆動・実足圧・IMU は未実装。
 
-## 前提（旧機体・その他のツール）
+## 前提
 
 - Node.js（推奨: 現在の LTS）
-- 機体（M5）は **`npm run dev:m5`**（Hub + [link/host/lab_debug.py](../link/host/lab_debug.py)、Socket.IO 既定 **8794**）。`python atom-rt/tools/lab_debug.py` も同じプロセス
+- 実機は **`npm run dev:ver002`**（Hub + ver002_bridge.py、Socket.IO :8794）
 - モーションエディタとポーズエディタの再生先は MuJoCo（既定 :8787）。実機のサーボへは出さない
 - 実機カメラ表示時は **`robot-recorder`**（OpenCV・キャプチャデバイス）。Streaming Center 等と同時にデバイスを占有しないこと
 
@@ -80,22 +79,6 @@ npm run dev:lab
 
 カメラ未接続時は `npm run dev` のみで問題ありません。
 
-### ATOM / M5 用（Hub + lab_debug 同時起動）
-
-実機テレメトリ（M5）を使う場合:
-
-```bash
-cd robotics-hub
-npm run dev:m5
-```
-
-- Vite を **`--host 0.0.0.0:5173`** で起動（iPad から LAN アクセス可）
-- あわせて [link/host/lab_debug.py](../link/host/lab_debug.py) を起動（Socket.IO 既定 **:8794**、Tk ウィンドウも開く）。中身は [atom-rt/tools/lab_debug.py](../atom-rt/tools/lab_debug.py) と同じプロセス
-- iPad では Hub の **実機テレメトリ（M5）**（`/m5-telemetry`）を開く。機体は CoreS3（USB ver 15）。机上の `rt-usb`（ver 14）も同じ画面につながる
-- タイトル横の **ATOM 手帳** は机上の `rt-usb` 用（`#manual/usb` など。正本は [atom-rt/docs/field-manual](../atom-rt/docs/field-manual/)）。機体の基本は [docs/robot_control.md](../docs/robot_control.md)
-- パッドで踵を動かすとき、実機は上の `dev:m5`（:8794）のまま [link/host/heel_gamepad.py](../link/host/heel_gamepad.py) を足す。シミュの数値を同じ画面に出す日は `dev:m5` を止めて `npm run dev` と [isaac_hub_bridge.py](../isaac-sim/isaac_hub_bridge.py)（:8795）にする。手順は [docs/heel_teleop.md](../docs/heel_teleop.md)
-- 先に `atom-rt` で `pip install -r tools/requirements.txt` が必要。`:8794` は 1 プロセスだけ
-
 ### LAN に公開する（同一ネット内の他端末からアクセス）
 
 開発 PC ですべてのインターフェースにバインドして起動します。
@@ -108,7 +91,7 @@ npx vite --host 0.0.0.0 --port 5173
 
 別端末のブラウザでは、起動ログに出る **Network** の URL（例: `http://192.168.x.x:5173`）を開くか、開発 PC の LAN IP を確認して `http://<そのIP>:5173` でアクセスします。
 
-**テレメトリについて:** 実機は **実機テレメトリ（M5）**（`/m5-telemetry`、CoreS3 の USB を [link/host/lab_debug.py](../link/host/lab_debug.py) が :8794 で中継。片脚の `rt-usb` も同じ口）です。足圧は ATOMS3 Lite からこの画面に出ます。学習は **学習テレメトリ**（`/training-telemetry`）です。M5 画面は iPad から **Windows PC の LAN IP:5173** で開きます。学習ストリームの接続先は `getTrainingTelemetrySocketUrl()`（`src/shared/constants.ts`）。既定は **`http://<ブラウザの hostname>:8791`**（各 exp の `train.py` / `config.TELEMETRY_PORT`）。別マシンで学習するときは **`VITE_TELEMETRY_SOCKET_URL`**（旧: `VITE_RL_TELEMETRY_SOCKET_URL`）を指定してください。旧 URL **`/rl-telemetry`** は学習へリダイレクトされます。
+**テレメトリについて:** 実機は **実機テレメトリ（M5）**（`/m5-telemetry`、CoreS3 の USB を [link/host/ver002_bridge.py](../link/host/ver002_bridge.py) が :8794 で中継）です。足裏は識別状態のみ表示します。学習は **学習テレメトリ**（`/training-telemetry`）です。M5 画面は iPad から **Windows PC の LAN IP:5173** で開きます。学習ストリームの接続先は `getTrainingTelemetrySocketUrl()`（`src/shared/constants.ts`）。既定は **`http://<ブラウザの hostname>:8791`**（各 exp の `train.py` / `config.TELEMETRY_PORT`）。別マシンで学習するときは **`VITE_TELEMETRY_SOCKET_URL`**（旧: `VITE_RL_TELEMETRY_SOCKET_URL`）を指定してください。旧 URL **`/rl-telemetry`** は学習へリダイレクトされます。
 
 以前のラズパイ制御と Pico の足圧は、いまのファイルからは外してある。コードが要るときは git の履歴を見る。
 
@@ -136,7 +119,7 @@ npm run preview
 | `VITE_RL_TELEMETRY_SOCKET_URL` | （非推奨）上記と同用途。`VITE_TELEMETRY_SOCKET_URL` を優先してください |
 | `VITE_MUJOCO_VIEWER_AUX_URL` | ビュワー補助 API（未設定時は `http://<hostname>:8788`） |
 | `VITE_ISAAC_RL_LOG_API_URL` | Isaac 学習ログ API（未設定時は `http://<hostname>:8792`） |
-| `VITE_M5_TELEMETRY_SOCKET_URL` | CoreS3 / 机上 ATOM の `lab_debug.py` 中継 Socket.IO（未設定時は `http://<hostname>:8794`）。入口は [link/host/lab_debug.py](../link/host/lab_debug.py)。iPad は Windows PC の LAN IP で Hub を開く |
+| `VITE_M5_TELEMETRY_SOCKET_URL` | CoreS3 の `ver002_bridge.py` 中継 Socket.IO（未設定時は `http://<hostname>:8794`）。入口は [link/host/ver002_bridge.py](../link/host/ver002_bridge.py)。iPad は Windows PC の LAN IP で Hub を開く |
 | `VITE_CAPTURE_REALTIME_URL` | 実機カメラ MJPEG ベース URL（未設定時は `http://<hostname>:8766`） |
 
 ## Isaac 学習進捗（TensorBoard ログ）

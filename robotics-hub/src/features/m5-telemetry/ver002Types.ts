@@ -1,4 +1,5 @@
-/** v16 bridge event. Positions are uncalibrated servo counts, not URDF angles. */
+import type { M5Frame, M5EventSnapshot } from "./types";
+/** v16 bridge event. Assembly convention: 2048 = 0°, increasing = URDF positive. */
 export type Ver002Node = {
   id: number;
   kind: "servo" | "foot";
@@ -8,6 +9,18 @@ export type Ver002Node = {
   error: number | null;
   raw: number | null;
   delta_deg: number | null;
+  goal_raw: number | null;
+  goal_deg: number | null;
+  volt: number | null;
+  amp: number | null;
+  watt: number | null;
+  current_raw: number | null;
+  speed_raw: number | null;
+  load_raw: number | null;
+  temp_c: number | null;
+  torque: number | null;
+  moving: number | null;
+  servo_status: number | null;
 };
 
 export type Ver002State = {
@@ -36,16 +49,18 @@ export type Ver002State = {
   expected: number;
   nodes: Ver002Node[];
   error: string | null;
+  frame: M5Frame | null;
+  events?: M5EventSnapshot;
 };
 
-export type Ver002History = { session: string; seq: number; nodes: Ver002Node[] };
+export type Ver002History = { session: string; seq: number; nodes: Ver002Node[]; frame: M5Frame | null };
 
 /** One history sample per complete RS485 sweep, not per Socket.IO update. */
 export function appendVer002History(
   previous: (Ver002History | null)[], state: Ver002State
 ): (Ver002History | null)[] {
   if (!state.streaming || state.seq === null) return [];
-  const sample = { session: state.session, seq: state.seq, nodes: state.nodes };
+  const sample = { session: state.session, seq: state.seq, nodes: state.nodes, frame: state.frame };
   const last = previous[previous.length - 1];
   if (!last || last.session !== state.session) return [sample];
   const delta = (sample.seq - last.seq) >>> 0;

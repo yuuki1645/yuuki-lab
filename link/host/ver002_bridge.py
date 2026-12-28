@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """CoreS3 USB v16 read-only bridge -> Robotics Hub, Socket.IO :8794.
 
-This is the only process opening the selected COM port. The browser has no
-command endpoint; only HELLO_REQUEST and PING can be sent over USB.
+This is the only process opening the selected COM port. Only HELLO_REQUEST and PING can be sent over USB; recording commands act on PC disk only.
 """
 from __future__ import annotations
 
+from collections import deque
 import argparse
 import os
 from pathlib import Path
@@ -39,13 +39,20 @@ class Session:
         self.duplicates = 0
         self.gaps = 0
         self.error = None
+        self.events = deque(maxlen=5000)
+        self.event_seq = 0
         self._reset_link()
+
+    def event(self, message):
+        self.event_seq += 1
+        self.events.append(time.strftime("%H:%M:%S") + " " + message)
 
     def _reset_link(self):
         self.boot = None
         self.bus_state = None
         self.sample = None
         self.sample_at = None
+        self.sample_wall = None
         self.last_ack = None
         self.last_sent = None
         self.pending = None
@@ -55,6 +62,8 @@ class Session:
         self.duplicates = 0
 
     def connection(self, opened, error=None):
+        if opened != self.usb_open or error != self.error:
+            self.event("USB open" if opened else "USB closed: " + str(error or "stopped"))
         self.usb_open = opened
         self.error = error
         self.parser = proto.FrameParser()
@@ -64,6 +73,7 @@ class Session:
     def _lose(self, reason):
         self._reset_link()
         self.error = reason
+        self.event(reason)
 
     def tick(self):
         """Return next whitelisted request, or None. At most one per second."""
@@ -98,6 +108,7 @@ class Session:
                     self.rtt_ms = (now - self.last_sent) * 1000
                     self.pending = None
                     self.error = None
+                    self.event("HELLO: CoreS3 RS485 " + self.bus_state)
                 elif msg == proto.ACK:
                     ack = proto.decode_ack(payload)
                     if self.pending != (ack["command"], ack["request_id"]):
@@ -125,7 +136,12 @@ class Session:
                             self.duplicates += 1
                             continue
                         self.gaps += delta - 1
+                    prior = {n["id"]: (n["status"], n["error"]) for n in self.sample["nodes"]} if self.sample else {}
+                    for n in s["nodes"]:
+                        if prior.get(n["id"]) != (n["status"], n["error"]):
+                            self.event(f'RS485 ID {n["id"]}: {n["status"]} error={n["error"]}')
                     self.sample, self.sample_at = s, now
+                    self.sample_wall = time.time()
             except (ValueError, struct_error):
                 self.invalid_payloads += 1
 
@@ -136,7 +152,7 @@ class Session:
         fresh = (linked and self.sample_at is not None
                  and now - self.sample_at < STALE_SECONDS)
         sample = self.sample if fresh else None
-        return dict(protocol=proto.VERSION, mode="read_only", port=self.port,
+        state = dict(protocol=proto.VERSION, mode="read_only", port=self.port,
                     session=f"{self.bridge_id}:{self.epoch}", usb_open=self.usb_open,
                     linked=linked, streaming=fresh,
                     bus_state=self.bus_state if linked else None,
@@ -155,7 +171,9 @@ class Session:
                     found=sample["found"] if sample else None,
                     expected=len(proto.NODES),
                     nodes=sample["nodes"] if sample else proto.unknown_nodes(),
-                    error=self.error)
+                    error=self.error, events={"seq": self.event_seq, "lines": list(self.events)})
+        state["frame"] = proto.m5_frame(state, self.sample_wall)
+        return state
 
 
 
@@ -200,6 +218,7 @@ def main():
     parser.add_argument("--listen-port", type=int, default=8794, help="Hub Socket.IO port")
     parser.add_argument("--console", action="store_true",
                         help="decode snapshots in terminal instead of starting Hub bridge")
+    parser.add_argument("--recordings", type=Path, help="Optional local recordings directory")
     args = parser.parse_args()
     if not args.port:
         parser.error("Specify --port COMx or VER002_SERIAL_PORT")
@@ -208,8 +227,9 @@ def main():
         if not args.console:
             from flask import Flask, jsonify
             from flask_socketio import SocketIO, emit
+            from flask_cors import CORS
     except ImportError:
-        parser.error("Install dependencies: python -m pip install -r atom-rt/tools/requirements.txt")
+        parser.error("Install dependencies: python -m pip install -r link/host/requirements.txt")
 
     session = Session(args.port)
     lock = threading.Lock()
@@ -220,7 +240,38 @@ def main():
             return session.snapshot()
 
     if not args.console:
+        from m5_record_store import M5RecordStore
+        from ver002_record_api import register_record_routes
+        from policy_trace import register_routes
+        store = M5RecordStore(args.recordings)
         app = Flask("ver002_bridge")
+        CORS(app)
+        record_lock = threading.Lock()
+        record_session = None
+        record_error = None
+        def record_status():
+            return {**store.status(), "error": record_error}
+        def start_record(body):
+            nonlocal record_session, record_error
+            with record_lock:
+                state = get_state()
+                if not state["streaming"]:
+                    return {"ok": False, "error": "CoreS3 telemetry unavailable"}
+                if not isinstance(body, dict):
+                    return {"ok": False, "error": "bad request"}
+                if not all(isinstance(body.get(k, ""), str) for k in ("name", "notes")):
+                    return {"ok": False, "error": "bad name or notes"}
+                record_error = None
+                row = store.start(name=body.get("name", ""), notes=body.get("notes", ""),
+                                  port=args.port, atom_name="CoreS3", mode="read_only",
+                                  hello="USB v16 full feedback")
+                record_session = state["session"]
+                return row
+        def stop_record():
+            with record_lock:
+                return store.stop()
+        register_record_routes(app, store, start_record, stop_record)
+        register_routes(app)
         sio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
         @app.get("/api/ver002/status")
@@ -230,11 +281,40 @@ def main():
         @sio.on("connect")
         def on_connect():
             emit("ver002/state", get_state())
+            emit("m5/record", record_status())
 
-        # No command handlers and no legacy recording/control endpoints.
+        # Disk-only whitelist. No motor, calibration or USB passthrough.
+        @sio.on("m5/cmd")
+        def on_cmd(body):
+            if not isinstance(body, dict):
+                return
+            if body.get("op") == "record_start":
+                result = start_record(body)
+                if not result.get("ok"):
+                    emit("m5/record", {**record_status(), "error": result.get("error")})
+            elif body.get("op") == "record_stop":
+                stop_record()
+
         def publish():
+            nonlocal record_error
             while not stop.wait(0.25):
-                sio.emit("ver002/state", get_state())
+                state = get_state()
+                try:
+                    with record_lock:
+                        if store.is_recording():
+                            if not state["streaming"] or state["session"] != record_session:
+                                store.stop("USB telemetry interrupted")
+                                record_error = "USB telemetry interrupted; recording stopped"
+                            else:
+                                store.append(state["frame"])
+                except OSError as exc:
+                    record_error = str(exc)
+                    try:
+                        stop_record()
+                    except OSError:
+                        pass
+                sio.emit("ver002/state", state)
+                sio.emit("m5/record", record_status())
 
     worker = threading.Thread(target=read_usb, args=(session, lock, stop), daemon=True)
     worker.start()
@@ -258,6 +338,8 @@ def main():
     finally:
         stop.set()
         worker.join(timeout=2)
+        if not args.console:
+            stop_record()
 
 
 if __name__ == "__main__":

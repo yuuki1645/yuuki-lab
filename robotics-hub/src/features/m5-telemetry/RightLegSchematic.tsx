@@ -57,11 +57,6 @@ export function RightLegSchematic({ angles, selected, onSelect }: Props) {
     `${heel.x - nx * (footT / 2 + twist)},${heel.y - ny * (footT / 2 + twist)}`,
   ].join(" ");
 
-  const shinMid = {
-    x: (knee.x + ankle.x) / 2,
-    y: (knee.y + ankle.y) / 2,
-  };
-
   return (
     <svg className="m5-leg-svg" viewBox="0 0 220 640" role="img" aria-label="右脚概略図">
       <defs>
@@ -108,12 +103,6 @@ export function RightLegSchematic({ angles, selected, onSelect }: Props) {
       <ServoBox x={hipX} y={hipY} dir={thighDir} />
       <ServoBox x={knee.x} y={knee.y} dir={shinDir} />
       <ServoBox x={ankle.x} y={ankle.y} dir={footDir} />
-
-      {/* すねの ATOM */}
-      <g transform={`translate(${shinMid.x - 9} ${shinMid.y - 9}) rotate(${(-shinDir * 180) / Math.PI} 9 9)`}>
-        <rect width="18" height="18" rx="2" fill="#1a222c" stroke="#6ee7ff" strokeWidth="1.2" />
-        <circle cx="9" cy="9" r="2.2" fill="#6ee7ff" />
-      </g>
 
       <JointNode
         id="hipRoll"

@@ -42,7 +42,7 @@ int main(int argc, char**) {
     auto badLen = ping;
     badLen[3] = 0xFF;
     for (uint8_t b : badLen) parser.feed(b, 2, handler);
-    auto legacy = frame(kUsbCmdJoint, &request, sizeof(request));
+    auto legacy = frame(0x88, &request, sizeof(request));
     for (uint8_t b : legacy) parser.feed(b, 2, handler);
     for (size_t i = 0; i < 8; ++i) parser.feed(ping[i], 3, handler);
     for (uint8_t b : ping) parser.feed(b, 250, handler);
@@ -54,7 +54,7 @@ int main(int argc, char**) {
         reply = frame(type, data, size);
         return true;
     };
-    assert(!u::dispatch(kUsbCmdJoint, request, boot, u::BusState::Ready, sender));
+    assert(!u::dispatch(0x88, request, boot, u::BusState::Ready, sender));
     assert(reply.empty());
     assert(!u::dispatch(0xA2, request, boot, u::BusState::Ready, sender));
     assert(reply[2] == u::kAck && reply[7] == static_cast<uint8_t>(u::AckResult::Unsupported));
@@ -74,11 +74,12 @@ int main(int argc, char**) {
     snap.scan_us = 280000;
     snap.tx_drops = 2;
     for (size_t i = 0; i < ver002::kNodeCount; ++i) {
-        snap.nodes[i] = {ver002::kNodes[i].id, static_cast<uint8_t>(u::NodeStatus::Timeout),
-                        0, u::kNoPosition};
+        snap.nodes[i].id = ver002::kNodes[i].id;
+        snap.nodes[i].status = static_cast<uint8_t>(u::NodeStatus::Timeout);
+        snap.nodes[i].raw = u::kNoPosition;
     }
-    snap.nodes[0] = {11, static_cast<uint8_t>(u::NodeStatus::Ok), 0, 2111};
-    snap.nodes[10] = {19, static_cast<uint8_t>(u::NodeStatus::Ok), 0, u::kNoPosition};
+    snap.nodes[0] = {11, static_cast<uint8_t>(u::NodeStatus::Ok), 0, 2111, 2112, 120, 100, 123, 44, 35, 1, 0, 0};
+    snap.nodes[10].status = static_cast<uint8_t>(u::NodeStatus::Ok);
     if (argc > 1) {
         printHex(ping);
         printHex(helloReply);

@@ -1,32 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { getIsaacHubSocketUrl, getM5TelemetrySocketUrl } from "@/shared/constants";
-import { M5_EVENTS_MAX, type M5Cal, type M5Cmd, type M5Control, type M5EventAppend, type M5EventSnapshot, type M5Frame, type M5Hello, type M5HistoryPoint, type M5Nvs, type M5Profile, type M5RecordStatus, type M5Scan, type M5Status } from "./types";
+import { M5_EVENTS_MAX, type M5Cmd, type M5EventAppend, type M5EventSnapshot, type M5Frame, type M5Hello, type M5HistoryPoint, type M5RecordStatus, type M5Status } from "./types";
 import { frameToHistory } from "./types";
 import { appendVer002History, type Ver002History, type Ver002State } from "./ver002Types";
 
 export type M5WsStatus = "disconnected" | "connecting" | "connected";
 
-/** 実機の lab_debug（:8794）か、Isaac の橋（:8795）か */
-export type M5LinkSource = "atom" | "isaac";
+/** 実機の ver002_bridge（:8794）か、Isaac の橋（:8795）か */
+export type M5LinkSource = "ver002" | "isaac";
 
 const HISTORY_MAX = 160;
 
 function applyHello(
   hello: M5Hello,
   setStatus: (v: M5Status | null) => void,
-  setControl: (v: M5Control | null) => void,
   setFrame: (v: M5Frame | null) => void,
-  setScan: (v: M5Scan | null) => void,
-  setProfile: (v: M5Profile | null) => void,
   applyEventSnapshot: (snap: M5EventSnapshot | string[]) => void,
-  setCal: (v: M5Cal | null) => void,
-  setNvs: (v: M5Nvs | null) => void,
   historyRef: { current: M5HistoryPoint[] },
   setHistory: (v: M5HistoryPoint[]) => void
 ): void {
   if (hello.status) setStatus(hello.status);
-  if (hello.control) setControl(hello.control);
   if (hello.frame) {
     setFrame(hello.frame);
     const pt = frameToHistory(hello.frame);
@@ -35,11 +29,7 @@ function applyHello(
   } else if (hello.frame === null) {
     setFrame(null);
   }
-  if (hello.scan) setScan(hello.scan);
-  if (hello.profile) setProfile(hello.profile);
   if (hello.events) applyEventSnapshot(hello.events);
-  if (hello.cal) setCal(hello.cal);
-  if (hello.nvs) setNvs(hello.nvs);
 }
 
 function applyHelloRecord(
@@ -55,15 +45,10 @@ export type M5TelemetryStream = {
   source: M5LinkSource | null;
   url: string;
   status: M5Status | null;
-  control: M5Control | null;
   frame: M5Frame | null;
-  scan: M5Scan | null;
-  profile: M5Profile | null;
   events: string[];
   eventHeadSeq: number;
   eventTailSeq: number;
-  cal: M5Cal | null;
-  nvs: M5Nvs | null;
   recordStatus: M5RecordStatus | null;
   history: M5HistoryPoint[];
   lastError: string | null;
@@ -75,9 +60,8 @@ export type M5TelemetryStream = {
 };
 
 /**
- * 実機は lab_debug.py（:8794）、シミュは isaac_hub_bridge.py（:8795）。
+ * 実機は ver002_bridge.py（:8794）、シミュは isaac_hub_bridge.py（:8795）。
  * 先に :8794 を試し、無ければ :8795 へつなぐ。両方は同時に動かさない前提。
- * iPad が :8794 に接続すると PC GUI は表示専用になる。
  */
 export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
   const [ver002, setVer002] = useState<Ver002State | null>(null);
@@ -86,17 +70,12 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
   const ver002Ref = useRef(false);
   const [wsStatus, setWsStatus] = useState<M5WsStatus>("disconnected");
   const [status, setStatus] = useState<M5Status | null>(null);
-  const [control, setControl] = useState<M5Control | null>(null);
   const [frame, setFrame] = useState<M5Frame | null>(null);
-  const [scan, setScan] = useState<M5Scan | null>(null);
-  const [profile, setProfile] = useState<M5Profile | null>(null);
   const [events, setEvents] = useState<string[]>([]);
   const [eventHeadSeq, setEventHeadSeq] = useState(0);
   const [eventTailSeq, setEventTailSeq] = useState(0);
   const eventTailRef = useRef(0);
   const eventLenRef = useRef(0);
-  const [cal, setCal] = useState<M5Cal | null>(null);
-  const [nvs, setNvs] = useState<M5Nvs | null>(null);
   const [recordStatus, setRecordStatus] = useState<M5RecordStatus | null>(null);
   const [history, setHistory] = useState<M5HistoryPoint[]>([]);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -112,14 +91,19 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
 
   const send = useCallback((cmd: M5Cmd) => {
     const socket = socketRef.current;
-    if (!socket?.connected || ver002Ref.current ||
-        new URLSearchParams(window.location.search).get("source") === "ver002") return;
+    if (!socket?.connected) return;
+    if (ver002Ref.current || source === "ver002" ||
+        new URLSearchParams(window.location.search).get("source") === "ver002") {
+      if (cmd.op === "record_start" || cmd.op === "record_stop") socket.emit("m5/cmd", cmd);
+      return;
+    }
     if (cmd.op === "joint" || cmd.op === "home") {
       if (source !== "isaac") return;
       socket.emit("m5/cmd", cmd);
       return;
     }
-    socket.emit("m5/cmd", cmd);
+    // Simulator policy / manual commands remain independent.
+    if (source === "isaac") socket.emit("m5/cmd", cmd);
   }, [source]);
 
   useEffect(() => {
@@ -127,6 +111,13 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
 
     setWsStatus("connecting");
     setLastError(null);
+    setFrame(null);
+    setStatus(null);
+    setRecordStatus(null);
+    setEvents([]);
+    setEventHeadSeq(0);
+    setEventTailSeq(0);
+    eventTailRef.current = 0;
     setVer002Fresh(false);
     setVer002History([]);
     historyRef.current = [];
@@ -141,6 +132,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
       window.clearTimeout(ver002Timer);
       setVer002Fresh(false);
       setVer002History([]);
+      if (ver002Ref.current) setFrame(null);
     };
 
     const applyEventSnapshot = (raw: M5EventSnapshot | string[]) => {
@@ -168,44 +160,38 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     };
 
     // connect より前に購読しないと、サーバが接続直後に出す m5/hello を取りこぼす。
-    const watch = (live: Socket) => {
+    const watch = (live: Socket, physical: boolean) => {
       live.on("ver002/state", (payload: Ver002State) => {
-        if (cancelled || payload?.protocol !== 16 || payload.mode !== "read_only") return;
+        if (!physical || cancelled || payload?.protocol !== 16 || payload.mode !== "read_only") return;
         ver002Ref.current = true;
+        setFrame(payload.streaming ? payload.frame : null);
         setVer002(payload);
+        if (payload.events && payload.events.seq !== eventTailRef.current) applyEventSnapshot(payload.events);
         setVer002Fresh(true);
         setVer002History((prev) => appendVer002History(prev, payload));
         window.clearTimeout(ver002Timer);
         ver002Timer = window.setTimeout(markVer002Stale, 3000);
       });
-      live.on("m5/hello", (payload: M5Hello) => {
+      if (!physical) live.on("m5/hello", (payload: M5Hello) => {
         if (cancelled) return;
-        // A legacy bridge or Isaac has its own HELLO and payload contract.
+        // Isaac has its own HELLO and payload contract.
         ver002Ref.current = false;
         setVer002(null);
         markVer002Stale();
         applyHello(
           payload ?? {},
           setStatus,
-          setControl,
           setFrame,
-          setScan,
-          setProfile,
           applyEventSnapshot,
-          setCal,
-          setNvs,
           historyRef,
           setHistory
         );
         applyHelloRecord(payload ?? {}, setRecordStatus);
       });
-      live.on("m5/status", (payload: M5Status) => {
+      if (!physical) live.on("m5/status", (payload: M5Status) => {
         setStatus(payload);
       });
-      live.on("m5/control", (payload: M5Control) => {
-        setControl(payload);
-      });
-      live.on("m5/frame", (payload: M5Frame | null) => {
+      if (!physical) live.on("m5/frame", (payload: M5Frame | null) => {
         setFrame(payload);
         if (!payload) return;
         const next = [...historyRef.current, frameToHistory(payload)];
@@ -213,16 +199,10 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
         historyRef.current = next;
         setHistory(next);
       });
-      live.on("m5/scan", (payload: M5Scan) => {
-        setScan(payload);
-      });
-      live.on("m5/profile", (payload: M5Profile) => {
-        setProfile(payload);
-      });
-      live.on("m5/events", (payload: M5EventSnapshot | string[]) => {
+      if (!physical) live.on("m5/events", (payload: M5EventSnapshot | string[]) => {
         applyEventSnapshot(payload);
       });
-      live.on("m5/events/append", (payload: M5EventAppend) => {
+      if (!physical) live.on("m5/events/append", (payload: M5EventAppend) => {
         const batch = Array.isArray(payload?.lines) ? payload.lines : [];
         const fresh = batch.filter((row) => Number(row.seq) > eventTailRef.current);
         if (!fresh.length) return;
@@ -237,25 +217,19 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
           return next.length > M5_EVENTS_MAX ? next.slice(next.length - M5_EVENTS_MAX) : next;
         });
       });
-      live.on("m5/cal", (payload: M5Cal) => {
-        setCal(payload);
-      });
-      live.on("m5/nvs", (payload: M5Nvs) => {
-        setNvs(payload);
-      });
       live.on("m5/record", (payload: M5RecordStatus) => {
         setRecordStatus(payload);
       });
     };
 
-    const probe = (linkUrl: string) =>
+    const probe = (linkUrl: string, physical: boolean) =>
       new Promise<Socket | null>((resolve) => {
         const candidate = io(linkUrl, {
           transports: ["polling", "websocket"],
           reconnection: false,
           timeout: 1200,
         });
-        watch(candidate);
+        watch(candidate, physical);
         let settled = false;
         const finish = (found: Socket | null) => {
           if (settled) return;
@@ -272,21 +246,21 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     const failMessage = requestedSource === "ver002"
       ? `Ver_002 ブリッジに接続できません（${atomUrl}）。npm run dev:ver002 を起動してください。`
       : `ブリッジに接続できません（${atomUrl} / ${isaacUrl}）。` +
-        "新機体は `npm run dev:ver002`、旧機体は `npm run dev:m5`、シミュは Isaac の橋を起動してください。";
+        "実機は `npm run dev:ver002`、シミュは Isaac の橋を起動してください。";
 
     const connectLoop = async () => {
       while (!cancelled) {
         setWsStatus("connecting");
-        const atomSock = requestedSource === "isaac" ? null : await probe(atomUrl);
+        const atomSock = requestedSource === "isaac" ? null : await probe(atomUrl, true);
         if (cancelled) {
           atomSock?.close();
           return;
         }
         if (atomSock) {
-          bind(atomSock, "atom", atomUrl);
+          bind(atomSock, "ver002", atomUrl);
           return;
         }
-        const isaacSock = requestedSource === "ver002" ? null : await probe(isaacUrl);
+        const isaacSock = requestedSource === "ver002" ? null : await probe(isaacUrl, false);
         if (cancelled) {
           isaacSock?.close();
           return;
@@ -312,6 +286,11 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
         socketRef.current = null;
         markVer002Stale();
         setSource(null);
+        setFrame(null);
+        setStatus(null);
+        setRecordStatus(null);
+        historyRef.current = [];
+        setHistory([]);
         setWsStatus("disconnected");
         void connectLoop();
       });
@@ -332,15 +311,10 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     source,
     url,
     status,
-    control,
     frame,
-    scan,
-    profile,
     events,
     eventHeadSeq,
     eventTailSeq,
-    cal,
-    nvs,
     recordStatus,
     history,
     lastError,

@@ -286,12 +286,12 @@ export function JointTripleBar({
           <BarRow label="ズレ" value={fmtSigned(err)} color={LEG_BAR.err}>
             <div className="m5-barhost">
             <div className="m5-bar m5-bar--err">
-              {corrVal != null ? (
+              {corrVal != null && shownCmd != null ? (
                 <i
                   className="m5-bar__fill m5-bar__fill--err"
                   style={{
-                    left: `${Math.min(pct(shownCmd ?? motion.neutral, viewMin, viewMax), pct(corrVal, viewMin, viewMax))}%`,
-                    width: `${Math.max(0.8, Math.abs(pct(corrVal, viewMin, viewMax) - pct(shownCmd ?? motion.neutral, viewMin, viewMax)))}%`,
+                    left: `${Math.min(pct(shownCmd, viewMin, viewMax), pct(corrVal, viewMin, viewMax))}%`,
+                    width: `${Math.max(0.8, Math.abs(pct(corrVal, viewMin, viewMax) - pct(shownCmd, viewMin, viewMax)))}%`,
                   }}
                 />
               ) : null}
@@ -349,6 +349,7 @@ export function JointTripleBar({
             plotOn={plotOn}
             cmd={inactive ? null : shownCmd}
             corr={inactive ? null : corrVal}
+            corrLabel={corrLabel}
             volt={volt}
             amp={amp}
           />
@@ -443,9 +444,11 @@ function PlotLiveReadout({
   plotOn,
   cmd,
   corr,
+  corrLabel,
   volt,
   amp,
 }: {
+  corrLabel: string;
   plotOn: LegPlotVisibility;
   cmd: number | null;
   corr: number | null;
@@ -468,7 +471,7 @@ function PlotLiveReadout({
             className={"m5-jrow__live-item" + (idle ? " m5-jrow__live-item--idle" : "")}
           >
             <span className="m5-jrow__live-lab" style={idle ? undefined : { color: item.color }}>
-              {item.label}
+              {item.key === "corr" ? corrLabel : item.label}
             </span>
             <span className="m5-jrow__live-val" style={idle ? undefined : { color: item.color }}>
               {fmtLive(value, spec.intWidth, spec.frac, spec.unit)}

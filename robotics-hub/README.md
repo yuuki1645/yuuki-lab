@@ -13,7 +13,7 @@
 
 - **モーションエディタ** — タイムライン・キーフレーム編集。再生先は MuJoCo（旧スタンドアロン `motion-editor-react-ts` 系から統合）
 - **ポーズエディタ** — メモ風スケッチで脚関節をドラッグし、論理角を MuJoCo へ送る
-- **実機テレメトリ（M5）** — CoreS3 の [USB ver 16](../docs/ver002_usb.md) を :8794 へ中継。従来の脚部モニター、10軸の角度と電源、通信診断、記録・再生、カメラを使用。
+- **実機テレメトリ（M5）** — CoreS3 の [USB ver 17](../docs/ver002_usb.md) を :8794 へ中継。従来の脚部モニター、10軸の角度と電源、通信診断、記録・再生、カメラを使用。
 - **学習テレメトリ** — mujoco_rl_sim 学習プロセスの Socket.IO（`/training-telemetry`、既定 :8791）
 - **データビュワー** — CSV + 動画の同期表示（`/data-viewer`）。YouTube 紹介用・既存形式。**変更は最小限**
 - **ラボデータビュワー** — robot-recorder の実験／take を `format_id` 別サブビュワーで表示（`/lab-data-viewer`）
@@ -21,9 +21,9 @@
 - **Isaac 学習進捗** — [isaac-lab](../isaac-lab/) の RSL-RL TensorBoard ログ（`/isaac-rl-log`、API 既定 :8792）
 - **実機カメラ** — メインPCの [robot-recorder](../robot-recorder/)（MJPEG ライブ + 実験フォルダへの記録、既定 :8766）（`/live-capture`）
 
-## 現行 Ver_002 実機（USB ver 16・読み取り専用）
+## 現行 Ver_002 実機（USB ver 17・通常は読み取り専用）
 
-[USB ver 16 の仕様・実機起動手順](../docs/ver002_usb.md)。CoreS3 に新しい `ver002` を書き込み、旧自動USB監視、シリアルモニタ、既存ブリッジ を終了してから起動します。
+[USB ver 17 の仕様・実機起動手順](../docs/ver002_usb.md)。CoreS3 に新しい `ver002` を書き込み、旧自動USB監視、シリアルモニタ、既存ブリッジ を終了してから起動します。
 
 ```powershell
 # robotics-hub で実行（初回は npm ci と link/host/requirements.txt）
@@ -31,7 +31,7 @@ $env:VER002_SERIAL_PORT = "COM10" # pio device list の CoreS3 に置換
 npm run dev:ver002
 ```
 
-[実機テレメトリ（M5） Ver_002](http://localhost:5173/m5-telemetry?source=ver002) に12機器の応答、10軸の論理角・電圧・電流・温度と通信診断を表示。記録／再生とカメラも利用できます。Isaac は source=isaac。実機駆動・実足圧・IMU は未実装。
+[実機テレメトリ（M5） Ver_002](http://localhost:5173/m5-telemetry?source=ver002) に12機器の応答、10軸の論理角・電圧・電流・温度と通信診断を表示。記録／再生とカメラも利用できます。Isaac は source=isaac。右脚動作確認は `VER002_ENABLE_RIGHT_TEST=1` で明示的に有効化できる（[手順と制限](../docs/ver002_usb.md#右脚の初期動作確認任意)）。左脚駆動・実足圧・IMU は未実装。
 
 ## 前提
 

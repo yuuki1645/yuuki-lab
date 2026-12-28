@@ -5,6 +5,7 @@ import { M5_COLORS, M5_POWER_CHS, M5_POWER_PLOT_COLORS, frameToHistory } from ".
 import type { M5HistoryPoint } from "./types";
 import type { Ver002Node } from "./ver002Types";
 import { fmt, fmtMs, Metric } from "./m5Widgets";
+import { RightDrivePanel } from "./RightDrivePanel";
 import { RightLegTab } from "./RightLegTab";
 import { legJoint, MANUAL_MODEL, barViewWindow } from "./rightLeg";
 import { M5CameraPane } from "./M5CameraPane";
@@ -85,7 +86,7 @@ export default function M5TelemetryPage() {
   return <div className="m5">
     <header className="m5__header">
       <div className="m5__header-title"><h1>実機テレメトリ（M5）</h1></div>
-      <p>{physical ? "Ver_002 · CoreS3 USB v16 · SM105BL × 10 · 読み取り専用" : "Isaac Sim · PR1_centered · SM105BL × 10"}</p>
+      <p>{physical ? "Ver_002 · CoreS3 USB v17 · SM105BL × 10" : "Isaac Sim · PR1_centered · SM105BL × 10"}</p>
     </header>
     <div className="m5__status">
       <span className={badge(stream.wsStatus === "connected")}>{stream.wsStatus === "connected" ? "ブリッジ接続" : stream.wsStatus === "connecting" ? "接続中" : "未接続"}</span>
@@ -117,6 +118,8 @@ export default function M5TelemetryPage() {
       {TABS.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id}
         className={"m5__tab" + (tab === t.id ? " m5__tab--on" : "")} onClick={() => setTab(t.id)}>{t.label}</button>)}
     </div>
+    {physical && !replaying && tab === "right-leg" && <RightDrivePanel
+      state={state} send={stream.sendDrive} owns={stream.ownsDrive} />}
     {tab === "right-leg" && <RightLegTab canCmd={manualCmd} frame={frame} history={history} send={stream.send}
       physical={physical || Boolean(frame?.rs485_nodes)}
       sweepClockSec={replaying ? frame?.t ?? null : null} sweepLive={!replaying}

@@ -1,4 +1,4 @@
-"""Host-only regression tests: IDs, read-only requests, and the two firmware sources.
+"""Host-only regression tests: IDs, session-scoped right-leg requests, and the two firmware sources.
 
 No ESP32 toolchain or devices are required. This does not replace PlatformIO
 firmware builds or hardware validation.
@@ -22,6 +22,10 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_bus.cpp"),
                             "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+    drive_exe = Path(tmp) / "test_right_test"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_right_test.cpp"),
+                            "-o", str(drive_exe)], check=True)
+    subprocess.run([str(drive_exe)], check=True)
     usb_exe = Path(tmp) / "test_ver002_usb"
     subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_usb.cpp"),
                             "-o", str(usb_exe)], check=True)
@@ -34,4 +38,4 @@ with tempfile.TemporaryDirectory() as tmp:
     for side in (0, 1):
         subprocess.run(flags + [f"-DVER002_FOOT_INDEX={side}", "-fsyntax-only",
                                 str(root / "atom-foot/src/rs485_id/main.cpp")], check=True)
-print("PASS: 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs, host syntax checks")
+print("PASS: right-leg controller, lease and fault tests, 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs, host syntax checks")

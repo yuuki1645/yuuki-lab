@@ -1,4 +1,4 @@
-import type { Ver002Node } from "./ver002Types";
+import type { Ver002Node, Ver002Drive } from "./ver002Types";
 /** Ver_002 と Isaac Sim の表示・記録用の型。旧記録のフィールド名は保存形式としてのみ残す。 */
 
 /** Hub / PC 共通のイベントリング。追記配信 */
@@ -39,6 +39,7 @@ export type M5Frame = {
   seq: number;
   /** Physical RS485 nodes (absent in simulation and historical recordings). */
   rs485_nodes?: Ver002Node[];
+  rs485_drive?: Ver002Drive | null;
   period_us: number;
   loop_us: number;
   sense_us: number;

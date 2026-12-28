@@ -1,26 +1,26 @@
 #pragma once
 
-// Ver_002 USB v16. Uses the existing AA55/type/len16/CRC16 envelope.
+// Ver_002 USB v17. Uses the existing AA55/type/len16/CRC16 envelope.
 // Payloads are little endian; distinct message IDs cannot be interpreted as v15.
 #include "usb_frame.hpp"
 #include "ver002_bus.hpp"
 
 namespace ver002_usb {
-constexpr uint8_t kVersion = 16;
+constexpr uint8_t kVersion = 17;
 constexpr uint8_t kHello = 0x20;
 constexpr uint8_t kSnapshot = 0x21;
 constexpr uint8_t kAck = 0x22;
 constexpr uint8_t kHelloRequest = 0xA0;
 constexpr uint8_t kPing = 0xA1;
-// Read-only + extended SM105BL feedback capability. Old 85-byte v16 is
-// intentionally rejected at HELLO (the framing and heartbeat stay unchanged).
-constexpr uint8_t kReadOnly = 1;
+// v17 adds a dedicated, session-scoped right-leg control request.
+constexpr uint8_t kRightTest = 4;
+constexpr uint8_t kControl = 0xA5;
 constexpr uint8_t kFullFeedback = 2;
-constexpr uint8_t kCapabilities = kReadOnly | kFullFeedback;
+constexpr uint8_t kCapabilities = kRightTest | kFullFeedback;
 constexpr uint16_t kNoPosition = 0xFFFF;
 constexpr uint32_t kHeartbeatTimeoutMs = 3000;
 enum class BusState : uint8_t { Ready = 0, GroveError = 1, ChecksumError = 2 };
-enum class NodeStatus : uint8_t { Ok = 0, Timeout = 1, DeviceError = 2, InvalidReply = 3 };
+enum class NodeStatus : uint8_t { Ok = 0, Timeout = 1, DeviceError = 2, InvalidReply = 3, NotPolled = 4 };
 enum class AckResult : uint8_t { Ok = 0, BadVersion = 1, Unsupported = 2 };
 
 #pragma pack(push, 1)
@@ -28,14 +28,35 @@ struct Request {
     uint8_t version;
     uint32_t request_id;
 };
+// All drive messages are bound to the current boot and HELLO request.
+enum class Op : uint8_t { Arm = 1, Zero = 2, Plus = 3, Minus = 4, Stop = 5, Lease = 6 };
+enum class DriveMode : uint8_t { Idle, Holding, Moving, Fault };
+enum class Fault : uint8_t { None, Lease, Feedback, Range, NotStationary, Register, Following, Rejected, Timeout };
+struct ControlRequest {
+    uint8_t version;
+    uint32_t request_id;
+    uint32_t boot_id;
+    uint32_t session;
+    uint8_t op;
+    uint8_t mask;
+};
+struct ControlState {
+    uint32_t request_id;
+    uint8_t mode;
+    uint8_t mask;
+    uint8_t unconfirmed;
+    uint8_t fault;
+    uint8_t fault_ch; // 255 = not axis-specific
+};
 struct Hello {
     uint8_t version;
-    uint8_t capabilities; // read-only + full servo feedback
+    uint8_t capabilities; // right-leg test + full servo feedback
     uint8_t bus_state;
     uint8_t nodes;
     uint8_t joints;
     uint32_t boot_id;
     uint32_t request_id;
+    uint32_t session; // fresh CoreS3 nonce for each successful HELLO
 };
 struct Ack {
     uint8_t version;
@@ -69,17 +90,19 @@ struct Snapshot {
     uint32_t scan_us;   // full RS485 sweep duration
     uint32_t tx_drops;  // failed/skipped snapshot USB transmissions since boot
     NodeSample nodes[ver002::kNodeCount];
+    ControlState drive;
 };
 #pragma pack(pop)
-static_assert(sizeof(Request) == 5, "v16 request layout");
-static_assert(sizeof(Hello) == 13, "v16 hello layout");
-static_assert(sizeof(Ack) == 11, "v16 ack layout");
-static_assert(sizeof(NodeSample) == 18, "v16 node layout");
-static_assert(sizeof(Snapshot) == 241, "v16 snapshot layout");
-static_assert(sizeof(Snapshot) <= kUsbMaxPayload, "v16 snapshot exceeds USB cap");
+static_assert(sizeof(ControlRequest) == 15, "control layout");
+static_assert(sizeof(ControlState) == 9, "drive state layout");
+static_assert(sizeof(Request) == 5, "v17 request layout");
+static_assert(sizeof(Hello) == 17, "v17 hello layout");
+static_assert(sizeof(Ack) == 11, "v17 ack layout");
+static_assert(sizeof(NodeSample) == 18, "v17 node layout");
+static_assert(sizeof(Snapshot) == 250, "v17 snapshot layout");
+static_assert(sizeof(Snapshot) <= kUsbMaxPayload, "v17 snapshot exceeds USB cap");
 
-// The only accepted request envelope is 5 bytes in the reserved v16 command
-// range. Old commands and corrupted lengths are discarded, not dispatched.
+// Each request type has an exact length. Old commands cannot drive the bus.
 // A partial command expires after 200 ms of inactivity. On bad CRC/length
 // immediately search for another magic, rather than waiting for a new read.
 class CommandReader {
@@ -90,6 +113,10 @@ public:
 
     template <class Handler>
     void feed(uint8_t byte, uint32_t now, Handler handler) {
+        feed(byte, now, handler, [](const ControlRequest&) {});
+    }
+    template <class Handler, class ControlHandler>
+    void feed(uint8_t byte, uint32_t now, Handler handler, ControlHandler control) {
         expire(now);
         last_ = now;
         buf_[len_++] = byte;
@@ -99,14 +126,22 @@ public:
             if (len_ == 1) return;
             if (buf_[1] != kUsbMagic1) { discardOne(); continue; }
             if (len_ < 5) return;
+            const size_t size = buf_[2] == kControl ? sizeof(ControlRequest) : sizeof(Request);
             if (buf_[2] < 0xA0 || buf_[2] > 0xAF ||
-                buf_[3] != sizeof(Request) || buf_[4] != 0) {
+                buf_[3] != size || buf_[4] != 0) {
                 discardOne(); continue;
             }
-            if (len_ < sizeof(buf_)) return;
-            uint16_t got = uint16_t(buf_[10]) | (uint16_t(buf_[11]) << 8);
-            if (usbCrc16(buf_ + 2, 3 + sizeof(Request)) != got) {
+            if (len_ < kUsbFrameOverhead + size) return;
+            uint16_t got = uint16_t(buf_[5 + size]) | (uint16_t(buf_[6 + size]) << 8);
+            if (usbCrc16(buf_ + 2, 3 + size) != got) {
                 discardOne(); continue;
+            }
+            if (buf_[2] == kControl) {
+                ControlRequest request{};
+                memcpy(&request, buf_ + 5, sizeof(request));
+                len_ = 0;
+                control(request);
+                return;
             }
             Request request{};
             memcpy(&request, buf_ + 5, sizeof(request));
@@ -121,21 +156,21 @@ private:
         --len_;
         memmove(buf_, buf_ + 1, len_);
     }
-    uint8_t buf_[kUsbFrameOverhead + sizeof(Request)]{};
+    uint8_t buf_[kUsbFrameOverhead + sizeof(ControlRequest)]{};
     size_t len_ = 0;
     uint32_t last_ = 0;
 };
 
 // Explicit whitelist. No bus/master reference is available to this dispatcher.
-// HELLO is acknowledged by Hello; ping and unsupported v16 commands by Ack.
+// HELLO is acknowledged by Hello; ping and unsupported v17 commands by Ack.
 template <class Send>
 bool dispatch(uint8_t type, const Request& request, uint32_t boot_id,
-              BusState bus_state, Send send) {
+              BusState bus_state, Send send, uint32_t session = 0) {
     if (type < 0xA0 || type > 0xAF) return false;
     if (request.version == kVersion && type == kHelloRequest) {
         Hello hello{kVersion, kCapabilities, static_cast<uint8_t>(bus_state),
                     static_cast<uint8_t>(ver002::kNodeCount),
-                    static_cast<uint8_t>(ver002::kJointCount), boot_id, request.request_id};
+                    static_cast<uint8_t>(ver002::kJointCount), boot_id, request.request_id, session};
         return send(kHello, &hello, sizeof(hello));
     }
     AckResult result = request.version != kVersion ? AckResult::BadVersion :

@@ -94,7 +94,9 @@ class ControlIntegration(unittest.TestCase):
         with tempfile.TemporaryFile() as log, tempfile.TemporaryDirectory() as recordings:
             proc=subprocess.Popen([sys.executable,str(ROOT/"link/host/ver002_bridge.py"),
                     "--port",os.ttyname(slave),"--bind","127.0.0.1","--listen-port",str(port),
-                    "--recordings",recordings],env={**os.environ,"VER002_ENABLE_RIGHT_TEST":"1"},stdout=log,stderr=log)
+                    "--recordings",recordings],env={**os.environ,"VER002_ENABLE_RIGHT_TEST":"1",
+                         "VER002_LAN_CONTROL_ORIGIN":"http://192.168.0.2:5173",
+                         "PYTHONIOENCODING":"cp932"},stdout=log,stderr=log)
             em.thread.start()
             def connect(headers):
                 c=socketio.Client(reconnection=False)
@@ -105,7 +107,7 @@ class ControlIntegration(unittest.TestCase):
                         return c
                     except socketio.exceptions.ConnectionError:
                         if proc.poll() is not None:
-                            log.seek(0); self.fail(log.read().decode())
+                            log.seek(0); self.fail(log.read().decode("cp932", errors="replace"))
                         time.sleep(.1)
                 self.fail("bridge not reachable")
             def wait(predicate):
@@ -148,6 +150,8 @@ class ControlIntegration(unittest.TestCase):
                 proc.terminate(); proc.wait(timeout=5)
                 em.thread.join(timeout=1)
                 os.close(master); os.close(slave)
+            log.seek(0)
+            self.assertRegex(log.read(), rb"LAN control http://192\.168\.0\.2:5173 - Access code: [0-9a-f]{8}")
 
 
 if __name__ == "__main__":

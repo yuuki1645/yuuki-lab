@@ -530,7 +530,7 @@ def main():
     worker.start()
     print(f"Ver_002 USB v18, {'right-leg test enabled' if enabled else 'read-only'}, {args.port}", flush=True)
     if access.origin:
-        print(f"LAN control {access.origin} — 操作コード: {access.code}", flush=True)
+        print(f"LAN control {access.origin} - Access code: {access.code}", flush=True)
     try:
         if args.console:
             last = None

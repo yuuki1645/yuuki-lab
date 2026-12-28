@@ -98,7 +98,8 @@ static bool pullPacket(uint8_t* buf, size_t* n, const uint8_t* echo, size_t echo
     return false;
 }
 
-static bool transact(uint8_t inst, const uint8_t* params, uint8_t nparams, SmsReply* reply) {
+static bool transact(uint8_t inst, const uint8_t* params, uint8_t nparams, SmsReply* reply,
+                     uint32_t timeoutMs = kReplyTimeoutMs) {
     uint8_t tx[40];
     const size_t txLen = buildPacket(gId, inst, params, nparams, tx);
     rememberTx(tx, txLen);
@@ -118,7 +119,7 @@ static bool transact(uint8_t inst, const uint8_t* params, uint8_t nparams, SmsRe
     size_t n = 0;
     bool echoSkipped = false;
     const uint32_t start = millis();
-    while ((uint32_t)(millis() - start) < kReplyTimeoutMs) {
+    while ((uint32_t)(millis() - start) < timeoutMs) {
         while (gBus.available() > 0 && n < sizeof(buf)) {
             buf[n++] = (uint8_t)gBus.read();
         }
@@ -185,6 +186,15 @@ uint16_t smsEncodeSigned15(int32_t value) {
 
 bool smsPing(SmsReply* reply) {
     return transact(0x01, nullptr, 0, reply);
+}
+
+bool smsPingId(uint8_t id, SmsReply* reply, uint32_t timeoutMs) {
+    // 検索が終わったあと、GUI が選んでいた宛先のまま操作を続ける。
+    const uint8_t previous = gId;
+    gId = id;
+    const bool ok = transact(0x01, nullptr, 0, reply, timeoutMs);
+    gId = previous;
+    return ok;
 }
 
 bool smsRead(uint8_t addr, uint8_t len, SmsReply* reply) {

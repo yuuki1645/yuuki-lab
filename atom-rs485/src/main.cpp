@@ -1,12 +1,14 @@
 /**
- * ATOM S3R + ATOMIC RS485 ベースから、SM105BL を 1 台だけ試験する。
+ * ATOM S3R から SM105BL を 1 台試験する。
+ * iso は PORT.A の絶縁ユニット（受信 G1、送信 G2）。
+ * servo-bench は ATOMIC RS485 ベース（受信 GPIO5、送信 GPIO6）。
  *
  * USB（PC の GUI）と RS485（サーボ）のあいだを中継する。角度の計算はしない。
  * 起動時はトルクを入れない。arm は、現在位置を目標に書いてから保持させる。
  * 目標レジスタの初期値が 0 なので、先にトルクだけ入れると 0 カウントへ回る。
  *
  * PC からは 1 行 1 コマンド。応答も 1 行。
- *   hello / ping / info / id N / stream HZ
+ *   hello / ping / info / id N / scan / scan FROM TO / stream HZ
  *   apply LIMIT SPEED ACC / arm LIMIT SPEED ACC / damp LIMIT
  *   move COUNTS / torque 0
  * 20Hz の監視は stream 20。フィードバックはアドレス 40 から 31 バイト。
@@ -32,7 +34,14 @@ static void printErr(const char* cmd, const char* msg) {
 
 static void printHello() {
     // self=0 はパケット組み立ての自己検査に落ちたとき。サーボにはまだ何も書いていない。
-    Serial.printf("@hello name=atom-rs485 rx=%d tx=%d baud=%lu id=%u self=%d\n",
+    // link=iso は PORT.A の絶縁ユニット。link=atomic は底面の RS485 ベース。
+#if defined(ISO_RS485)
+    const char* link = "iso";
+#else
+    const char* link = "atomic";
+#endif
+    Serial.printf("@hello name=atom-rs485 link=%s rx=%d tx=%d baud=%lu id=%u self=%d\n",
+                  link,
                   kRs485RxPin,
                   kRs485TxPin,
                   static_cast<unsigned long>(kRs485Baud),
@@ -111,6 +120,26 @@ static void cmdPing() {
         return;
     }
     Serial.printf("@ok cmd=ping id=%u st=%u\n", smsId(), reply.status);
+}
+
+// ID は EEPROM を読まない。0〜253 へ PING を出し、返事があった番号だけ返す。
+// 254 は一斉送信なので叩かない。複数が同時に話すと、パケットが壊れる。
+static void cmdScan(int from, int to) {
+    if (!rangeOk(from, 0, 253) || !rangeOk(to, 0, 253) || from > to) {
+        printErr("scan", "bad_arg");
+        return;
+    }
+    int found = 0;
+    for (int id = from; id <= to; ++id) {
+        SmsReply reply;
+        if (smsPingId((uint8_t)id, &reply, kScanTimeoutMs)) {
+            Serial.printf("@scan id=%d ok=1 st=%u\n", id, reply.status);
+            ++found;
+        }
+        // 無い ID が続いても、USB とタスク監視を止めない。
+        yield();
+    }
+    Serial.printf("@ok cmd=scan n=%d from=%d to=%d\n", found, from, to);
 }
 
 static void cmdInfo() {
@@ -304,6 +333,10 @@ static void handleLine(char* line) {
         cmdInfo();
     } else if (strcmp(line, "torque 0") == 0 || strcmp(line, "torque0") == 0) {
         cmdTorqueOff();
+    } else if (strcmp(line, "scan") == 0) {
+        cmdScan(0, 253);
+    } else if (sscanf(line, "scan %d %d", &a, &b) == 2) {
+        cmdScan(a, b);
     } else if (sscanf(line, "id %d", &a) == 1) {
         if (!rangeOk(a, 0, 253)) {
             printErr("id", "bad_arg");

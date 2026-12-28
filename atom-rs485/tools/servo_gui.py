@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-SM105BL の机上試験。ATOM S3R + ATOMIC RS485 ベースの USB CDC を開く。
+SM105BL の机上試験。ATOM S3R の USB CDC を開く。
 
 ファーム（atom-rs485）が RS485 を話し、この GUI は行テキストで指示する。
+既定の iso は PORT.A の絶縁ユニット。ID が不明なら「検索」が 0〜253 を順に叩く。
 接続してもトルクは入らない。トルク ON は、今の位置を目標にして保持させる。
 目標が 0 のまま出力すると、中点付近から 0 カウントへ回るため。
 
@@ -10,7 +11,7 @@ SM105BL の机上試験。ATOM S3R + ATOMIC RS485 ベースの USB CDC を開く
     pip install -r tools/requirements.txt
     python tools/servo_gui.py
 
-書き込みは atom-rs485 で pio run -t upload。この個体の can-leg は置き換わる。
+書き込みは atom-rs485 で pio run -e iso -t upload。この個体の can-leg は置き換わる。
 """
 
 from __future__ import annotations
@@ -152,7 +153,7 @@ def parse_line(text: str) -> tuple[str, dict[str, str]]:
 class ServoApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("SM105BL 試験  /  ATOM S3R + ATOMIC RS485")
+        self.title("SM105BL 試験  /  ATOM S3R")
         self.configure(bg=BG)
         self.minsize(1080, 760)
         self.geometry("1180x820")
@@ -167,6 +168,8 @@ class ServoApp(tk.Tk):
         self.connected = False
         self.online = False
         self.armed = False
+        self._scanning = False
+        self._found_ids: list[int] = []
         self._stop_pending = False
         self._closing = False
         self._jog_buttons: list[tk.Button] = []
@@ -207,7 +210,9 @@ class ServoApp(tk.Tk):
         tk.Entry(top, textvariable=self.id_var, width=4, bg=CARD, fg=TEXT, insertbackground=TEXT, relief="flat").pack(
             side="left", padx=(4, 4)
         )
-        self._button(top, "IDを使う", self._apply_id).pack(side="left", padx=(0, 12))
+        self._button(top, "IDを使う", self._apply_id).pack(side="left", padx=(0, 4))
+        self.scan_btn = self._button(top, "検索", self._scan)
+        self.scan_btn.pack(side="left", padx=(0, 12))
         self.link_var = tk.StringVar(value="未接続")
         self.link_label = tk.Label(top, textvariable=self.link_var, bg=BG, fg=MUTED, font=FONT)
         self.link_label.pack(side="left")
@@ -262,8 +267,8 @@ class ServoApp(tk.Tk):
         self._build_bottom()
 
         hint = (
-            "ベースは A・B・GND だけ。12V 端子は空。サーボの VCC だけ 12V、GND は共通。ATOM は USB。"
-            "  Esc でもトルク切断。"
+            "絶縁ユニットは PORT.A。黄 G2 が送信、白 G1 が受信。サーボは A/B/GND と、電源ピンだけ 12V。"
+            " ID が不明なら検索。Esc でもトルク切断。"
         )
         tk.Label(self, text=hint, bg=BG, fg=MUTED, font=FONT_SM, anchor="w").pack(fill="x", padx=14, pady=(0, 8))
 
@@ -529,7 +534,9 @@ class ServoApp(tk.Tk):
         self.online = False
         self.armed = False
         self._stop_pending = False
+        self._scanning = False
         self._pos = None
+        self.scan_btn.configure(state="normal")
         self.connect_btn.configure(text="接続")
         self.link_var.set("未接続")
         self.link_label.configure(fg=MUTED)
@@ -612,6 +619,18 @@ class ServoApp(tk.Tk):
     # ------------------------------------------------------------------
     # 操作
     # ------------------------------------------------------------------
+
+    def _scan(self) -> None:
+        """ID 0〜253 を順に PING する。EEPROM は変えない。"""
+        if not self.connected or self._scanning:
+            return
+        self._scanning = True
+        self._found_ids = []
+        self.scan_btn.configure(state="disabled")
+        self.link_var.set("ID を検索しています")
+        self.link_label.configure(fg=WARN)
+        self._log("scan 0..253")
+        self._send("scan 0 253")
 
     def _apply_id(self) -> None:
         if not self.connected:
@@ -750,6 +769,8 @@ class ServoApp(tk.Tk):
             self._on_info(kv)
         elif kind == "hello":
             self._on_hello(kv)
+        elif kind == "scan":
+            self._on_scan(kv)
         elif kind == "dead":
             self._log(f"ポートが落ちました: {kv.get('text', '')}")
             self._disconnect(send_off=False)
@@ -757,9 +778,15 @@ class ServoApp(tk.Tk):
             self._log(kv.get("text", ""))
 
     def _on_hello(self, kv: dict[str, str]) -> None:
-        self._log(
-            f"hello rx={kv.get('rx')} tx={kv.get('tx')} baud={kv.get('baud')} self={kv.get('self', '?')}"
-        )
+        link = kv.get("link", "")
+        if link == "iso":
+            where = "絶縁ユニット  受信G1 送信G2"
+        elif link == "atomic":
+            where = "ATOMIC ベース  受信G5 送信G6"
+        else:
+            where = "rx=%s tx=%s" % (kv.get("rx", "?"), kv.get("tx", "?"))
+        self._log(f"hello {where} baud={kv.get('baud')} self={kv.get('self', '?')}")
+        self.link_var.set(where)
         if kv.get("self") == "0":
             self._log("ファームのチェックサム自己検査に失敗しています。焼き直してください。")
 
@@ -787,6 +814,8 @@ class ServoApp(tk.Tk):
             self._stop_pending = False
             self._log("トルク切断")
             self._set_motion_buttons()
+        elif cmd == "scan":
+            self._finish_scan(kv)
         elif cmd in ("apply", "id", "stream", "move"):
             self._log(" ".join(f"{key}={value}" for key, value in kv.items()))
             if cmd == "id":
@@ -794,6 +823,35 @@ class ServoApp(tk.Tk):
                 self._set_motion_buttons()
         else:
             self._log(" ".join(f"{key}={value}" for key, value in kv.items()))
+
+    def _on_scan(self, kv: dict[str, str]) -> None:
+        found = _int_token(kv, "id")
+        if found is None or kv.get("ok") != "1":
+            return
+        self._found_ids.append(found)
+        self._log(f"発見 ID {found}")
+        shown = ", ".join(str(item) for item in self._found_ids)
+        self.link_var.set(f"発見 {shown}")
+        self.link_label.configure(fg=GOOD)
+
+    def _finish_scan(self, kv: dict[str, str]) -> None:
+        self._scanning = False
+        self.scan_btn.configure(state="normal")
+        count = _int_token(kv, "n")
+        if count is None:
+            count = len(self._found_ids)
+        self._log(f"検索終了 n={count}")
+        if count == 0:
+            self.link_var.set("サーボが見つかりません。A/B、GND、12V を確認")
+            self.link_label.configure(fg=BAD)
+            return
+        if count == 1:
+            self.id_var.set(str(self._found_ids[0]))
+            self._apply_id()
+            return
+        shown = ", ".join(str(item) for item in self._found_ids)
+        self.link_var.set(f"複数の ID: {shown}。使う番号を入れてください")
+        self.link_label.configure(fg=WARN)
 
     def _on_err(self, kv: dict[str, str]) -> None:
         cmd = kv.get("cmd", "?")
@@ -803,6 +861,9 @@ class ServoApp(tk.Tk):
         if cmd == "torque":
             self._stop_pending = False
             self._set_motion_buttons()
+        if cmd == "scan":
+            self._scanning = False
+            self.scan_btn.configure(state="normal")
         if cmd == "ping":
             self.link_var.set("PING 応答なし。A/B、GND、12V、ID を確認")
             self.link_label.configure(fg=BAD)

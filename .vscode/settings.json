@@ -24,5 +24,6 @@
       "Z:/Projects/IsaacLab/source/isaaclab_rl",
       "Z:/Projects/IsaacLab/source/isaaclab_tasks",
       "Z:/Projects/yuuki-lab/isaac-lab/source/yuuki_isaac_lab"
-    ]
+    ],
+    "cmake.sourceDirectory": "C:/Users/yuuki/Projects/yuuki-lab/fusion-urdf-export/BipedAssembly_description"
 }

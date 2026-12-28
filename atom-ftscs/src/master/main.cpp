@@ -1,8 +1,8 @@
 /**
  * ATOM S3R を FT-SCS のマスターにする。
  *
- * PORT.A の絶縁 RS485 ユニット（ストレートケーブル）:
- *   受信 G2 = GPIO2（黄）、送信 G1 = GPIO1（白）。
+ * PORT.A の絶縁 RS485 ユニット（ストレートケーブル）。
+ * シールは黄が TXD、白が RXD。こちらは黄 G2 へ送信し、白 G1 で受信する。
  * バスの ID 1 は SM105BL、ID 2 は ATOMS3 Lite。
  * 画面には Lite の乱数、サーボへ出した目標カウント、読み戻した現在カウントを出す。
  * Lite の表面ボタンが押されているあいだは、画面を赤にして BTN を出す。
@@ -22,8 +22,9 @@
 static HardwareSerial gBus(1);
 static FtBus gFt;
 
-static constexpr int kRs485RxPin = 2;
-static constexpr int kRs485TxPin = 1;
+// 白 G1 がユニットの RXD、黄 G2 が TXD。atom-rs485 の iso で通った向き。
+static constexpr int kRs485RxPin = 1;
+static constexpr int kRs485TxPin = 2;
 
 // 読んだ位置から、この幅だけ往復する。4096 カウントで 1 周。400 は約 35 度。
 static constexpr int kSweepAmp = 400;

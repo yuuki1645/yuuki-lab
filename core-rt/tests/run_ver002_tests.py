@@ -1,0 +1,37 @@
+"""Host-only regression tests: IDs, read-only requests, and the two firmware sources.
+
+No ESP32 toolchain or devices are required. This does not replace PlatformIO
+firmware builds or hardware validation.
+"""
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+import sys
+
+root = Path(__file__).resolve().parents[2]
+compiler = os.environ.get("CXX", "g++")
+includes = [
+    "core-rt/tests/stubs", "core-rt/src", "link/include", "atom-ftscs/include"
+]
+flags = [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror"] + [
+    f"-I{root / path}" for path in includes
+]
+with tempfile.TemporaryDirectory() as tmp:
+    exe = Path(tmp) / "test_ver002_bus"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_bus.cpp"),
+                            "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+    usb_exe = Path(tmp) / "test_ver002_usb"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_usb.cpp"),
+                            "-o", str(usb_exe)], check=True)
+    golden = Path(tmp) / "golden.txt"
+    with golden.open("w") as out:
+        subprocess.run([str(usb_exe), "--golden"], stdout=out, check=True)
+    subprocess.run([sys.executable, str(root / "link/tests/test_ver002_usb.py")],
+                   env={**os.environ, "VER002_GOLDEN": str(golden)}, check=True)
+    subprocess.run(flags + ["-fsyntax-only", str(root / "core-rt/src/ver002/main.cpp")], check=True)
+    for side in (0, 1):
+        subprocess.run(flags + [f"-DVER002_FOOT_INDEX={side}", "-fsyntax-only",
+                                str(root / "atom-foot/src/rs485_id/main.cpp")], check=True)
+print("PASS: 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs, host syntax checks")

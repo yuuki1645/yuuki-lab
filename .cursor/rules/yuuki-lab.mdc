@@ -7,7 +7,8 @@ alwaysApply: true
 
 作業の前に `docs/now.md` を読む。数値の表はルールへ写さず、そのページが指す文書とコードを正本にする。
 
-- 学習は `YuukiLab-BipedWalk-v0`、再生は `YuukiLab-BipedWalk-Play-v0`。機体は `FUSION_LEGS_CFG` の `BipedAssembly.urdf`。
+- 現行 Ver_002 は PR1_centered・全10軸 SM105BL、新機体の学習/再生は Ver002 の Gym ID。既存のシミュレーション実験・データは維持するが旧実機方策は新機体に使わない。
+- 実機の通信・ID は `docs/ver002_wiring.md` と `link/include/ver002_bus.hpp`。CoreS3 の直接 RS485。不要な旧 CAN/PWM、中継 ATOM、外部エンコーダ校正、電流計測、旧 UI は削除し、現行構成へ最適化する。必要なら Git 履歴を参照する。
 - 関節の意味を変えるときは、`docs/joint_angles.md` と、その表が指すコードを同じ変更で直す。
 - `fusion-urdf-export/` の URDF とメッシュは手で直さない。直す場所は `fusion2URDF/core/yuuki_joint_names.py`。
 - `yuuki_biped.urdf` は踵の手動操作だけ。MuJoCo の exp は以前の実験で、歩行学習の仕様にしない。

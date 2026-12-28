@@ -1,16 +1,13 @@
-/** lab_debug.py の Socket.IO 中継（:8794）と揃える型。 */
+import type { Ver002Node } from "./ver002Types";
+/** Ver_002 と Isaac Sim の表示・記録用の型。旧記録のフィールド名は保存形式としてのみ残す。 */
 
-export const M5_JOINTS = 10;
 /** Hub / PC 共通のイベントリング。追記配信 */
 export const M5_EVENTS_MAX = 5000;
-/** 電源監視枠。論理関節と同じ 8。未割当は欠測 */
-export const M5_INA_CHS = 8;
-/** 既定プロファイルで INA を付ける軸数（PaHub 0x71 CH0/CH1） */
-export const M5_INA_DEFAULT_ASSIGNED = 2;
-export const M5_PANEL_COUNT = 2;
+/** 全10軸のサーボ報告電源値。 */
+export const M5_POWER_CHS = 10;
 
 /** 関節ごとの電源グラフ色 */
-export const M5_INA_PLOT_COLORS = [
+export const M5_POWER_PLOT_COLORS = [
   "#feca57",
   "#e67e22",
   "#00d2d3",
@@ -19,6 +16,8 @@ export const M5_INA_PLOT_COLORS = [
   "#ee5253",
   "#54a0ff",
   "#c8d6e5",
+  "#a29bfe",
+  "#ff9ff3",
 ];
 
 export type M5Status = {
@@ -33,85 +32,13 @@ export type M5Status = {
   fw_ver?: number;
   mode: string;
   bridge_port: number;
-  /** 実機の方策。シミュの橋には無い。 */
-  policy?: M5Policy;
-};
-
-/** 腰の USB 0x19。重力は体座標。直立なら z が約 -1。 */
-export type M5Policy = {
-  enable: boolean;
-  ran: boolean;
-  reason: number;
-  reason_text: string;
-  /** 0 なし、1 速度制限、2 直立へ戻している、3 目標を固定。 */
-  safety?: number;
-  safety_text?: string;
-  gravity: number[];
-  gyro: number[];
-  vx: number;
-};
-
-export type M5Control = {
-  out: boolean[];
-  cmd: number[];
-  rand: boolean[];
-  amp_limit: number;
-  auto_scan: boolean;
-  rand_min: number;
-  rand_max: number;
-  rand_hold_min: number;
-  rand_hold_max: number;
-  rand_jump: number;
-  /** かかとピッチ COP 中心化（lab_debug の PC 閉ループ） */
-  cop?: M5CopState;
-};
-
-/** PC 側 CopCtrl.to_dict() と揃える */
-export type M5CopState = {
-  p_on: boolean;
-  sweep_on: boolean;
-  sign: number;
-  kp: number;
-  neutral_confirmed: number | null;
-  neutral_estimated: number | null;
-  neutral_display: number | null;
-  cop_y: number | null;
-  cop_x: number | null;
-  force_kg: number;
-  force_ok: boolean;
-  held: boolean;
-  status: string;
-  cmd_min: number;
-  cmd_max: number;
-  p_slew_dps: number;
-  sweep_slew_dps: number;
-  heel_ch: number;
-};
-
-export const M5_COP_IDLE: M5CopState = {
-  p_on: false,
-  sweep_on: false,
-  sign: 1,
-  kp: 10,
-  neutral_confirmed: null,
-  neutral_estimated: null,
-  neutral_display: null,
-  cop_y: null,
-  cop_x: null,
-  force_kg: 0,
-  force_ok: false,
-  held: false,
-  status: "待機",
-  cmd_min: 100,
-  cmd_max: 170,
-  p_slew_dps: 5,
-  sweep_slew_dps: 2,
-  heel_ch: 3,
 };
 
 export type M5Frame = {
   t: number;
   seq: number;
+  /** Physical RS485 nodes (absent in simulation and historical recordings). */
+  rs485_nodes?: Ver002Node[];
   period_us: number;
   loop_us: number;
   sense_us: number;
@@ -142,10 +69,10 @@ export type M5Frame = {
   mode: string;
   out_mask: number;
   map_ok?: boolean[];
-  /** 右足 DF9-40（ATOM S3 Lite スレーブ）。未割当・欠測なら ok=false */
+  /** 右足 DF9-40（足裏センサー）。未割当・欠測なら ok=false */
   foot?: M5FootSample | null;
   /**
-   * 左足。CoreS3（USB ver 15）は両足を入れる。片脚の rt-usb（ver 14）では欠ける。
+   * 左足。現行実機では足圧未取得。
    * Isaac は右足と同じ四隅を入れる。無いときは左足裏を未検出のままにする。
    */
   foot_left?: M5FootSample | null;
@@ -200,19 +127,6 @@ export type M5Stick = {
   dead_zone: number;
 };
 
-export type M5ScanNode = {
-  hub: string;
-  ch: number;
-  addr: string;
-  kind: string;
-  mag: number;
-  agc: number;
-};
-
-export type M5Scan = {
-  nodes: M5ScanNode[];
-};
-
 /** 右足スレーブ 1 隅（Hub の PressureCornerSample と同じ形） */
 export type M5FootCorner = {
   force_kg: number;
@@ -236,67 +150,6 @@ export type M5FootSample = {
   corners: M5FootCorners;
 };
 
-export type M5FootRoute = {
-  hub: number;
-  ch: number;
-  addr: number;
-  /** false でも経路は残す。I2C から外すだけ */
-  enabled?: boolean;
-};
-
-export type M5Route = {
-  enc_hub: number;
-  enc_ch: number;
-  enc_addr: number;
-  act_hub: number;
-  act_ch: number;
-  act_addr: number;
-  servo_ch: number;
-  ina_hub: number;
-  ina_ch: number;
-  ina_addr: number;
-  /** false でも経路は残す。I2C から外すだけ */
-  enabled?: boolean;
-};
-
-export type M5Profile = {
-  routes: M5Route[];
-  ina_options: string[];
-  foot?: M5FootRoute;
-  /** CoreS3 の左足。片脚ファームは欠ける。 */
-  foot_left?: M5FootRoute | null;
-  foot_options?: string[];
-};
-
-/** 校正マップ 1 点。as5600-servo-map-v1 の points[] と同じ */
-export type M5CalPoint = {
-  as5600: number;
-  servo: number;
-};
-
-export type M5Cal = {
-  status: string;
-  map_ch: number;
-  map_count: number;
-  /** 最後に受信または送信した点列。未取得なら空 */
-  map_points?: M5CalPoint[];
-};
-
-export type M5NvsEntry = {
-  ns: string;
-  key: string;
-  type: number;
-  size: number;
-  /** 実バイトの hex（ファームが値を送ったとき） */
-  data_hex?: string;
-};
-
-export type M5Nvs = {
-  ok: boolean;
-  entries: M5NvsEntry[];
-  bytes: number;
-};
-
 export type M5EventSnapshot = {
   seq: number;
   lines: string[];
@@ -308,17 +161,12 @@ export type M5EventAppend = {
 
 export type M5Hello = {
   status?: M5Status;
-  control?: M5Control;
   frame?: M5Frame | null;
-  scan?: M5Scan;
-  profile?: M5Profile;
   events?: M5EventSnapshot | string[];
-  cal?: M5Cal;
-  nvs?: M5Nvs;
   record?: M5RecordStatus;
 };
 
-/** lab_debug 本記録のライブ状態（Socket.IO m5/record） */
+/** CoreS3 本記録のライブ状態（Socket.IO m5/record） */
 export type M5RecordStatus = {
   recording: boolean;
   id: string | null;
@@ -364,11 +212,7 @@ export type M5RecordCamera = {
   error?: string;
 };
 
-export type M5RecordDetail = M5RecordMeta & {
-  profile?: M5Profile;
-  scan?: M5Scan;
-  control?: M5Control;
-};
+export type M5RecordDetail = M5RecordMeta;
 
 /** グラフ用のリングバッファ 1 点 */
 export function frameToHistory(frame: M5Frame): M5HistoryPoint {
@@ -391,26 +235,6 @@ export function frameToHistory(frame: M5Frame): M5HistoryPoint {
   };
 }
 
-/** 再生中のスライダ 表示を、そのフレームの指令に合わせる */
-export function controlFromFrame(frame: M5Frame, base?: M5Control | null): M5Control {
-  const cmd = frame.cmd.map((v) => (typeof v === "number" && Number.isFinite(v) ? v : 0));
-  // 再生でも 10 軸の出力ビットを落とさない。out_mask は uint16。
-  const n = Math.max(M5_JOINTS, cmd.length);
-  const out = Array.from({ length: n }, (_, i) => ((frame.out_mask >> i) & 1) === 1);
-  return {
-    out,
-    cmd,
-    rand: base?.rand ?? Array.from({ length: n }, () => false),
-    amp_limit: base?.amp_limit ?? 8,
-    auto_scan: false,
-    rand_min: base?.rand_min ?? 40,
-    rand_max: base?.rand_max ?? 230,
-    rand_hold_min: base?.rand_hold_min ?? 0.7,
-    rand_hold_max: base?.rand_hold_max ?? 1.4,
-    rand_jump: base?.rand_jump ?? 25,
-  };
-}
-
 /** グラフ用のリングバッファ 1 点 */
 export type M5HistoryPoint = {
   t: number;
@@ -424,7 +248,7 @@ export type M5HistoryPoint = {
   period_ms: number;
   loop_ms: number;
   sense_ms: number;
-  /** アンラップと校正マップ。政策の前 */
+  /** シミュレーションまたは旧記録の状態処理 */
   state_ms: number;
   /** 角度を決める処理。いまのファームは 0 */
   policy_ms: number;
@@ -434,15 +258,6 @@ export type M5HistoryPoint = {
 };
 
 export type M5Cmd = Record<string, unknown> & { op: string };
-
-export const MAG_LABEL: Record<number, string> = {
-  0: "OK",
-  1: "磁石なし",
-  2: "弱い",
-  3: "強い",
-  4: "I2C",
-  255: "—",
-};
 
 export const M5_COLORS = {
   cmd: "#ff9f43",
@@ -457,15 +272,3 @@ export const M5_COLORS = {
   sense: "#54a0ff",
 };
 
-/** トポロジのユニット種類。PC の lab_debug 木と同じ色分け */
-export const KIND_META: Record<string, { label: string; color: string }> = {
-  pahub: { label: "PaHub", color: "#a29bfe" },
-  servo: { label: "サーボ", color: "#ff9f43" },
-  as5600: { label: "AS5600", color: "#54a0ff" },
-  ina226: { label: "INA226", color: "#feca57" },
-  foot: { label: "足圧", color: "#ff6b9d" },
-};
-
-export function kindMeta(kind: string): { label: string; color: string } {
-  return KIND_META[kind] ?? { label: kind, color: "#8b9bb0" };
-}

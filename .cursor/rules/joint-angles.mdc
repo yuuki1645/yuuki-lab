@@ -4,8 +4,8 @@ globs:
   - docs/joint_angles.md
   - robot_description/hub_link.py
   - robotics-hub/**/rightLeg.ts
-  - core-rt/src/main.cpp
-  - core-rt/src/sms_link.cpp
+  - core-rt/src/ver002/**
+  - link/py/ver002_usb_proto.py
   - "**/BipedAssembly.urdf"
   - "**/yuuki_joint_names.py"
 alwaysApply: false
@@ -15,13 +15,6 @@ alwaysApply: false
 
 正本は `docs/joint_angles.md`。画面のプラスは URDF のプラス。左右でプラスの意味は同じ。
 
-直立の 0 rad を画面の度にするとき、RDS51150 は 135° を足し、SM105BL（ひざ、かかとピッチ）は度にするだけ。表示側で軸をひっくり返さない。左股ロール、両ひざ、左かかとロールの軸反転は、書き出し側の `_SERVO_NEGATIVE_Z` で済んでいる。
+現行 Ver_002 は PR1_centered の全10軸 SM105BL。直立の 0 rad は画面の 0°。関節方向・可動範囲は URDF 正本を参照し、取り付け仕様は全軸2048=0°、カウント増加=URDF 正方向。個別オフセットや反転はしない。
 
-プラスは、股ロールが外側、股ピッチが前、ひざが後ろ、かかとピッチがつま先を上げる、かかとロールが内側が下がる。
-
-```text
-右股ロールが 0 rad
-→ 画面は 135°。0° や -135° にはしない。
-右ひざが 0 rad
-→ 画面は 0°。135° は足さない。
-```
+RS485 ID と論理 ch の対応は `docs/ver002_wiring.md` と `link/include/ver002_bus.hpp`。旧機体の角度規則は現行実機に適用しない。

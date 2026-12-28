@@ -80,62 +80,28 @@ python replay_incident.py --run-dir ../../runs/mujoco_biped_control/walk_v0/run_
 
 # 実機制御
 
-機体の関節は、腰の **CoreS3** と両脚の **ATOM S3R** です。基本は [docs/robot_control.md](docs/robot_control.md) にまとめています。ゲームパッドで踵を動かす起動と操作は [docs/heel_teleop.md](docs/heel_teleop.md) です。
-
-以前のラズパイ制御と Pico の足圧は、いまのファイルからは外してある。コードが要るときは git の履歴を見る。
+現行 Ver_002 は全10軸 SM105BL-C001、CoreS3 と絶縁 RS485 Unit 1 台による単一バスです。
+- [現行方針](docs/now.md)
+- [実機配線・確定 ID](docs/ver002_wiring.md)
+- [関節角](docs/joint_angles.md)
+- [USB プロトコル・セットアップ](docs/ver002_usb.md)
 
 # ディレクトリ解説
 
-## ■ robotics-hub（メイン）
-
-**フロントエンドの中心となる作業場所です。** モーションエディタ、ポーズエディタなど複数ツールを 1 つの Vite + React + TypeScript アプリにまとめています。
-
-機体の関節・電源・校正は、サブ PC の **`link/host/lab_debug.py`** が CoreS3 の USB（ver 15）を握り、**「実機テレメトリ（M5）」**（`/m5-telemetry`、Socket.IO 既定 **8794**）へ中継します。iPad はサブ PC の LAN からこの画面を開きます。
-
-- **Isaac Lab 学習** … ハブの **「Isaac 学習進捗」**（`/isaac-rl-log`）で `isaac-lab/logs/rsl_rl/` を参照できます。
-- **MuJoCo RL（レガシー）** … [exp_030](mujoco-sim/mujoco_rl_sim/experiments/exp_030_biped_ppo_walk/) の `train.py` と併用する場合は **「学習テレメトリ」**（`/training-telemetry`、Socket.IO 既定 **8791**）が利用できます。
-- **実機（M5）** … [docs/robot_control.md](docs/robot_control.md)。中継は [link/host/lab_debug.py](link/host/lab_debug.py)、画面は **「実機テレメトリ（M5）」**（`/m5-telemetry`、Socket.IO 既定 **8794**）。
-
-詳細は [robotics-hub/README.md](robotics-hub/README.md) を参照してください。
+## ■ robotics-hub
+実機テレメトリ、Isaac Sim 手動操作・再生、学習ログ等の統合 UI。[README](robotics-hub/README.md)
 
 ## ■ link
-
-ATOM と CoreS3 が共有する USB 契約と、サブ PC が USB-C を握る入口です。
-
-- フレームとメッセージ番号: [link/include/usb_frame.hpp](link/include/usb_frame.hpp)
-- 中継の起動: `python link/host/lab_debug.py`（Socket.IO 既定 **8794**）
-- USB を挿したら Hub を開く監視: `just usb-watch-on`（外すときは `just usb-watch-off`）
-
-詳細は [link/README.md](link/README.md) を参照してください。
+USB フレーム・RS485 ID・サブ PC ブリッジ・記録形式。[README](link/README.md)
 
 ## ■ core-rt
-
-腰の **CoreS3** 用 20 Hz ファームです。左右の ATOM S3R から CAN で 10 軸と両足を受け、USB（ver 15）でサブ PC へ出します。脚の PaHub は CoreS3 では開きません。
-
-- 書き込み: `cd core-rt` → `pio run -t upload`
-- サブ PC: `python link/host/lab_debug.py`
-- 表示: Hub の **実機テレメトリ（M5）**。10 軸が届くと左右の列が両方生きます
-
-詳細は [core-rt/README.md](core-rt/README.md) を参照してください。
-
-## ■ atom-rt
-
-脚の **ATOM S3R** 用ファーム（`can-leg`）と、机上の USB 直結（`rt-usb`、ver 14）です。機体ではセンサを読み、腰からの角度を PWM にします。角度の計算は [core-rt](core-rt/) です。
-
-- 機体への書き込み: `cd atom-rt` → `pio run -e can-leg -t upload`
-- 机上（`rt-usb`）: `pio run -e rt-usb -t upload`（`pio run -t upload` もこちら）
-- デバッグ: リポジトリ直下で `python link/host/lab_debug.py`（`atom-rt/tools/lab_debug.py` も同じプロセスです）
-
-詳細は [atom-rt/README.md](atom-rt/README.md) を参照してください。
+CoreS3 の現行ファーム。SM105BL フィードバックと足裏 ID を直接読み取る。[README](core-rt/README.md)
 
 ## ■ atom-foot
+足裏 ATOMS3 Lite の RS485 ID 19/29 用ファーム。現段階は識別のみ。[README](atom-foot/README.md)
 
-足裏 DF9-40 四隅用の **I2C スレーブ**（ATOMS3 Lite、`0x28`）です。機体では各脚の ATOM S3R（`can-leg`）が PaHub 越しに 20 Hz で読みます。専用の脚マスターは机上確認用です。
-
-- スレーブ書き込み: `cd atom-foot` → `pio run -e i2c_slave -t upload`（書き込み後は USB を外し Grove 給電）
-- 表示: Hub の **実機テレメトリ（M5）**。CoreS3（ver 15）では左右の足裏が出ます
-
-詳細は [atom-foot/README.md](atom-foot/README.md) を参照してください。
+## ■ atom-ftscs / atom-rs485
+RS485 / FT-SCS の共通定数とサーボの単体確認・ID 設定用ツール。
 
 ## ■ 削除済み：旧スタンドアロンのフロントエンド
 

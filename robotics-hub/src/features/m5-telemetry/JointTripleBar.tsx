@@ -11,7 +11,11 @@ import {
   type RightLegJoint,
 } from "./rightLeg";
 
+import type { Ver002Node } from "./ver002Types";
+
 type Props = {
+  physical?: boolean;
+  feedback?: Ver002Node;
   joint: RightLegJoint;
   routeLabel: string;
   torqueSource?: "projected" | "estimated";
@@ -93,6 +97,8 @@ function fmtLive(
  */
 export function JointTripleBar({
   joint,
+  physical = false,
+  feedback,
   routeLabel,
   torqueSource,
   torqueNm,
@@ -190,7 +196,7 @@ export function JointTripleBar({
           <div className="m5-jrow__name">
             <header className="m5-jrow__head">
               <h2>{joint.label}</h2>
-              <span>ch{joint.ch}</span>
+              <span>ch{joint.ch}{physical ? ` · ID ${joint.ch < 5 ? 11 + joint.ch : 16 + joint.ch}` : ""}</span>
               <span className="m5-jrow__kind">SM105BL</span>
               <span
                 className={
@@ -198,7 +204,7 @@ export function JointTripleBar({
                   (!inactive ? " m5-jrow__pwm--on" : "")
                 }
               >
-                {inactive ? "未接続" : policyOwned ? "外部操作" : "受信中"}
+                {physical ? ({ok:"応答 OK", timeout:"タイムアウト", device_error:"機器エラー", invalid_reply:"応答異常", unknown:"未取得"})[feedback?.status ?? "unknown"] : inactive ? "未接続" : policyOwned ? "外部操作" : "受信中"}
               </span>
             </header>
             <p
@@ -349,6 +355,7 @@ export function JointTripleBar({
           <Sparkline
             className="m5-spark m5-spark--row"
             height={112}
+            breakOnMissing={physical}
             showAxes
             series={buildPlotSeries(
               plotOn,

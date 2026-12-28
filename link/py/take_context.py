@@ -19,8 +19,31 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from policy_trace import DIMS
-from rt_usb_proto import JOINT_FLAG_JUMP, JOINT_FLAG_MISSING, JOINT_FLAG_SHAKE, JOINT_FLAG_VALID
-from rt_usb_proto import POLICY_REASON, POLICY_SAFETY
+# Frozen historical data-format constants, not hardware control.
+POLICY_REASON = {
+    0: "切",
+    1: "実行",
+    2: "関節欠測",
+    3: "IMU欠測",
+    4: "足裏欠測",
+    5: "直立ではない",
+    6: "故障",
+    7: "直立範囲",
+    8: "目標固定",
+}
+
+POLICY_SAFETY = {
+    0: "",
+    1: "速度制限",
+    2: "直立へ戻している",
+    3: "目標を固定",
+}
+
+# ファームの joint_flag。平均に入れるのは 0 だけ。
+JOINT_FLAG_VALID = 0
+JOINT_FLAG_MISSING = 1
+JOINT_FLAG_JUMP = 2
+JOINT_FLAG_SHAKE = 3
 
 # ネットの生出力に掛ける係数。直立からの目標 [rad] = action * ACTION_SCALE。
 # 包絡と速度制限の前の値。walk_policy.cpp の kActionScale。

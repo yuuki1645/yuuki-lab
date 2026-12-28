@@ -1,38 +1,18 @@
 # link
 
-ATOM と CoreS3 が共有する USB 契約と、サブ PC がケーブルを握る入口です。機体の全体は [docs/robot_control.md](../docs/robot_control.md) です。
+現行 Ver_002 の CoreS3 USB とサブ PC。[USB 契約と起動](../docs/ver002_usb.md)。
+- `include/usb_frame.hpp` / `py/usb_frame.py`: フレーム、CRC
+- `include/ver002_bus.hpp`: 確定 ID
+- `include/ver002_usb.hpp` / `py/ver002_usb_proto.py`: v16 拡張フィードバック
+- `host/ver002_bridge.py`: COM と Socket.IO :8794
+- `py/m5_record_store.py` / `ver002_record_api.py`: Hub の記録／再生。保存先 `link/data/recordings`
 
-| 場所 | 役割 |
-|---|---|
-| `include/usb_frame.hpp` | フレーム、CRC、メッセージ番号 |
-| `py/rt_usb_proto.py` | 上と同じ並びの Python |
-| `host/lab_debug.py` | COM を開くプロセス。中継は Socket.IO :8794 |
-| `host/heel_gamepad.py` | パッドで実機の踵を動かす。COM は開かない。手順は [docs/heel_teleop.md](../docs/heel_teleop.md) |
-| `host/usb_hub_watch.ps1` | サインイン後に残る監視。VID `303A` で rt-usb が見えたら Hub を起動する |
-| `host/usb_hub_watch.ico` | 時計の横に出す絵。元の画像は隣の `usb_hub_watch.png` |
-| `host/install_usb_watch.cmd` | 監視をスタートアップへ登録する。外すのは `uninstall_usb_watch.cmd` |
+旧起動監視を登録していた場合は停止して `just usb-watch-off` を実行する。
+既存ローカル録画は必要なら `atom-rt/data/recordings` から `link/data/recordings`、方策トレースは `atom-rt/data/policy_traces` から `link/data/policy_traces` にコピーする（元を消さない）。
 
-テレメトリの中身は版で違います。ver 14 は片脚 8 軸、ver 15 は CoreS3 の 10 軸と両足です。番号を足すときは `usb_frame.hpp` と `rt_usb_proto.py` を同じ変更にします。
+## 既存実験記録（履歴データ・シミュレーション）
 
-## USB を挿したら Hub を開く
-
-常駐するのは `host/usb_hub_watch.ps1` だけです。時計の横の絵は `host/usb_hub_watch.ico` です。差し替えたら監視を終了して、もう一度 `just usb-watch-on` です。右クリックでログを開くか、監視だけ終了できます。`^` の中に入っているときは、そこからドラッグして外に出せます。`robotics-hub` と `lab_debug.py` は、ボードが rt-usb のフレームを出しているときだけ `npm run dev:m5` で起動します。ケーブルは 1 本です。机の rt-usb（ver 14）ならブラウザで `http://127.0.0.1:5173/atom-bench`、腰の CoreS3（ver 15）なら `http://127.0.0.1:5173/m5-telemetry` を開きます。長さで版が分からないときは実機テレメトリです。ケーブルを抜いても Hub は止めません。
-
-登録は今サインインしているユーザーだけです。どちらか一方で足ります。
-
-```text
-just usb-watch-on
-link\host\install_usb_watch.cmd
-```
-
-外すときは `just usb-watch-off` または `link\host\uninstall_usb_watch.cmd` です。失敗したときの記録は `%LOCALAPPDATA%\yuuki-lab\usb_hub_watch.log` です。
-
-ダウンロードモードはフレームを出さないので、監視はポートをすぐ閉じます。`pio` や `esptool` が動いているあいだは開きません。すでに Hub が COM を握っているときは、書く前にその窓を閉じてください。
-
-## 実験記録
-
-CoreS3 の USB ver 15 HELLO から切断まで、`lab_debug.py` がセンサー・指令・イベントと、方策の 1 周期を自動で残します。実験名の入力はありません。ver 14 の片脚接続では記録しません。
-
+旧実機の自動 take 形式は保持するが、新しい実機ブリッジは Hub から明示開始する記録のみ。
 保存先はリポジトリの外です。`storage.example.yaml` を次のファイルへコピーし、パスだけ書き換えます。
 
 ```text
@@ -43,4 +23,4 @@ C:\Users\<ユーザー名>\.yuuki-lab\storage.yaml
 
 閉じた take の診断と異常マップは [take-view](../take-view/README.md) です。`archive_root` だけを読み、自宅PCで常時起動します。
 
-再生 `YuukiLab-BipedWalk-Play-v0` の方策ステップは、同じ二つの根の `sim/年/月/日/連番_時分秒/` です。形式は `sim_play_v1` で、実機の take とは混ぜません。開いている断片は NAS へ送りません。正本は [schema/sim_play_v1.md](schema/sim_play_v1.md) です。`storage.yaml` が無いときは、リポジトリの `atom-rt/data/policy_traces/sim/` にだけ残します。
+再生 `YuukiLab-BipedWalk-Play-v0` の方策ステップは、同じ二つの根の `sim/年/月/日/連番_時分秒/` です。形式は `sim_play_v1` で、実機の take とは混ぜません。開いている断片は NAS へ送りません。正本は [schema/sim_play_v1.md](schema/sim_play_v1.md) です。`storage.yaml` が無いときは、リポジトリの `link/data/policy_traces/sim/` にだけ残します。

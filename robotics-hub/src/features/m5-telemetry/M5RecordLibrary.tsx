@@ -85,7 +85,7 @@ export function M5RecordLibrary({
         <header className="m5-lib__head">
           <div>
             <h2>記録ライブラリ</h2>
-            <p>ATOM 接続 PC の <code>atom-rt/data/recordings</code>。名前とメモはここから直せます。</p>
+            <p>CoreS3 接続 PC の <code>link/data/recordings</code>。名前とメモはここから直せます。</p>
           </div>
           <div className="m5-lib__head-actions">
             <button type="button" className="m5__btn" onClick={onRefresh} disabled={loading}>
@@ -100,7 +100,7 @@ export function M5RecordLibrary({
         <input
           className="m5-lib__search"
           type="search"
-          placeholder="名前・メモ・ATOM で検索"
+          placeholder="名前・メモ・機器名で検索"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -142,7 +142,7 @@ export function M5RecordLibrary({
                       <dd>{row.sample_count.toLocaleString()}</dd>
                     </div>
                     <div>
-                      <dt>ATOM</dt>
+                      <dt>機器</dt>
                       <dd>{row.atom_name || row.port || "—"}</dd>
                     </div>
                     <div>

@@ -278,7 +278,7 @@ export default function PolicyComparePage() {
           <tbody>
             {rows.map(({ real, sim }) => {
               const delta =
-                real.mean != null && sim.mean != null ? sim.mean - real.mean : null;
+                real.mean != null && sim?.mean != null ? sim.mean - real.mean : null;
               return (
                 <tr
                   key={real.index}

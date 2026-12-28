@@ -2,7 +2,7 @@
 """robotics-hub と Isaac 再生スクリプトのあいだに立つ橋。
 
 Hub とは実機と同じ Socket.IO イベント（m5/frame, m5/cmd, m5/control）。
-ポートは 8795。実機の lab_debug.py（8794）とは同時に使わない。
+ポートは 8795。実機の ver002_bridge.py（8794）とは同時に使わない。
 
 Isaac とは 127.0.0.1:8796 の TCP で JSON を 1 行ずつやり取りする。
 度とラジアンの変換はここだけで行う。Isaac 側に flask は入れない。

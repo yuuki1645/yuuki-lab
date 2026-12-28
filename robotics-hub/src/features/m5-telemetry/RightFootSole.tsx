@@ -11,7 +11,10 @@ const CORNERS: { id: CornerId; label: string; area: string }[] = [
   { id: "bottom_right", label: "かかと右", area: "br" },
 ];
 
+import type { Ver002Node } from "./ver002Types";
+
 type Props = {
+  identity?: Ver002Node;
   sample: M5FootSample | null | undefined;
   /** 右脚タブ左列向け。パッドと数字を大きくする */
   large?: boolean;
@@ -49,7 +52,7 @@ const DF9_FORCE_MAX_KG = 2;
  * 右脚タブ左列用のコンパクトな足裏四隅 + 圧力中心。
  * 四隅の力から圧力中心を置き、定格に対する比で熱色にする。
  */
-export function RightFootSole({ sample, large, title = "右足裏" }: Props) {
+export function RightFootSole({ sample, large, identity, title = "右足裏" }: Props) {
   const corners = sample?.corners ?? null;
   const ok = Boolean(sample?.ok);
   const totalKg = sample?.force_kg ?? 0;
@@ -110,7 +113,7 @@ export function RightFootSole({ sample, large, title = "右足裏" }: Props) {
       <div className="m5-foot__head">
         <span className="m5-foot__title">{title}</span>
         <span className={"m5-foot__badge" + (ok ? " m5-foot__badge--ok" : "")}>
-          {ok ? "live" : "未検出"}
+          {ok ? "live" : identity?.status === "ok" ? "ID応答 / 圧力未取得" : identity?.status === "timeout" ? "タイムアウト" : "未検出"}
         </span>
       </div>
       <div className="m5-foot__orient">つま先</div>

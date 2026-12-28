@@ -1,5 +1,5 @@
 /**
- * ATOM 接続 PC（lab_debug :8794）上の本記録 REST。
+ * CoreS3 接続 PC（ver002_bridge :8794）上の本記録 REST。
  * ブラウザはディスクを直接触れないので、この API 経由で一覧・配信・メモ編集する。
  */
 import { getM5TelemetrySocketUrl } from "@/shared/constants";

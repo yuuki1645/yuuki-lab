@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "link/host"), str(ROOT / "link/py")]
 import ver002_usb_proto as p
-from ver002_bridge import Session, RIGHT_LIMITS, ControlAccess, valid_lan_origin
+from ver002_bridge import Session, RIGHT_LIMITS, control_origin_allowed
 from usb_frame import encode_frame
 
 
@@ -250,24 +250,14 @@ class USBTests(unittest.TestCase):
         self.assertTrue(self.session.request_control("a",{"op":"stop"})["ok"])
         self.assertEqual(p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[-3:],(p.OPS["stop"],0,0))
 
-    def test_lan_requires_explicit_private_origin_and_code(self):
-        self.assertFalse(valid_lan_origin("http://example.com:5173"))
-        self.assertFalse(valid_lan_origin("http://192.168.0.2:5173/path"))
-        origin="http://192.168.0.2:5173"
-        self.assertTrue(valid_lan_origin(origin))
-        access=ControlAccess(origin,"1234abcd",self.clock)
-        self.assertTrue(access.allowed("local","127.0.0.1","http://localhost:5173",{}))
-        self.assertFalse(access.allowed("ipad","192.168.0.3",origin,{"op":"target"}))
-        self.assertFalse(access.allowed("ipad","192.168.0.3","http://wrong:5173",{"op":"arm","pin":"1234abcd"}))
-        self.assertFalse(access.allowed("ipad","8.8.8.8",origin,{"op":"arm","pin":"1234abcd"}))
-        self.assertFalse(access.allowed("ipad","192.168.0.3",origin,{"op":"arm","pin":"badcode!"}))
-        self.assertFalse(access.allowed("ipad","192.168.0.3",origin,{"op":"arm","pin":"1234abcd"}))
-        self.clock.now=1.1
-        self.assertTrue(access.allowed("ipad","192.168.0.3",origin,{"op":"arm","pin":"1234abcd"}))
-        self.assertTrue(access.allowed("ipad","192.168.0.3",origin,{"op":"target"}))
-        access.release("ipad")
-        self.assertFalse(access.allowed("ipad","192.168.0.3",origin,{"op":"target"}))
-        self.assertFalse(ControlAccess().allowed("ipad","192.168.0.3",origin,{"op":"arm","pin":"1234abcd"}))
+    def test_lan_control_without_login_or_origin_configuration(self):
+        for origin in ("http://192.168.100.126:5173", "http://10.0.0.2:5173", "http://172.16.0.2:5173"):
+            self.assertTrue(control_origin_allowed("192.168.100.42", origin))
+        self.assertTrue(control_origin_allowed("127.0.0.1", "http://localhost:5173"))
+        self.assertFalse(control_origin_allowed("8.8.8.8", "http://192.168.100.126:5173"))
+        for origin in (None, "http://example.com:5173", "http://192.168.0.2:5173/path",
+                       "http://192.168.0.2:9999", "http://192.168.0.2:5173.example.com"):
+            self.assertFalse(control_origin_allowed("192.168.100.42", origin))
 
     def test_control_lease_expiry_disconnect_reboot_and_default_off(self):
         self.handshake()

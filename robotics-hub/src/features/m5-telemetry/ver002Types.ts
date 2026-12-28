@@ -32,14 +32,13 @@ export type Ver002Drive = {
   fault_ch: number | null;
   targets: Array<number | null>;
 };
-export type DriveCommand = { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; confirmed?: boolean; ch?: number; deg?: number; pin?: string };
+export type DriveCommand = { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; confirmed?: boolean; ch?: number; deg?: number };
 export type DriveReply = { ok: boolean; error?: string };
 
 export type Ver002State = {
   protocol: 18;
   mode: "read_only" | "right_test";
   control_enabled: boolean;
-  control_lan_origin: string | null;
   control_owner: string | null;
   control_pending: boolean;
   drive: Ver002Drive | null;

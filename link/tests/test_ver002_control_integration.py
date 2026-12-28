@@ -95,7 +95,6 @@ class ControlIntegration(unittest.TestCase):
             proc=subprocess.Popen([sys.executable,str(ROOT/"link/host/ver002_bridge.py"),
                     "--port",os.ttyname(slave),"--bind","127.0.0.1","--listen-port",str(port),
                     "--recordings",recordings],env={**os.environ,"VER002_ENABLE_RIGHT_TEST":"1",
-                         "VER002_LAN_CONTROL_ORIGIN":"http://192.168.0.2:5173",
                          "PYTHONIOENCODING":"cp932"},stdout=log,stderr=log)
             em.thread.start()
             def connect(headers):
@@ -151,7 +150,7 @@ class ControlIntegration(unittest.TestCase):
                 em.thread.join(timeout=1)
                 os.close(master); os.close(slave)
             log.seek(0)
-            self.assertRegex(log.read(), rb"LAN control http://192\.168\.0\.2:5173 - Access code: [0-9a-f]{8}")
+            self.assertIn(b"Hub bridge: Socket.IO", log.read())
 
 
 if __name__ == "__main__":

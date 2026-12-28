@@ -17,12 +17,10 @@ const reasons: Record<string, string> = {
 const labels = { idle: "停止", holding: "現在位置保持", moving: "低速移動中", fault: "異常停止" };
 const touchDevice = () => navigator.maxTouchPoints > 0;
 const foreground = () => !document.hidden && (touchDevice() || document.hasFocus());
-const local = () => ["localhost", "127.0.0.1"].includes(window.location.hostname) && window.location.port === "5173";
 
 export function RightDrivePanel({ state, send, owns, children }: Props) {
   const [mask, setMask] = useState(1);
   const [confirmed, setConfirmed] = useState(false);
-  const [pin, setPin] = useState("");
   const [optimistic, setOptimistic] = useState<Array<number|null>>([null,null,null,null,null]);
   const queue = useRef(new Map<number,number>());
   const [enabledSeen, setEnabledSeen] = useState(Boolean(state?.control_enabled));
@@ -135,11 +133,8 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
     };
   }, [send, owns, sendAction, clearTargets]);
 
-  const isLocal=local();
-  const permittedOrigin=isLocal || Boolean(state?.control_lan_origin && window.location.origin===state.control_lan_origin);
-  if (!permittedOrigin || !state?.control_enabled) return <>
+  if (!state?.control_enabled) return <>
     {enabledSeen && !state ? <section className="m5__error" role="alert">右脚の駆動状態未確認 — 通信が回復するまでサーボ電源を遮断してください。</section> : null}
-    {state?.control_enabled && !permittedOrigin && <p className="m5__meta">LANは監視専用です。iPad操作を許可するにはサブPCで VER002_LAN_CONTROL_ORIGIN を設定してください。</p>}
     {children()}
   </>;
   const drive = state.drive;
@@ -155,7 +150,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
   });
   const canArm = Boolean(state.streaming && (state.age_ms ?? Infinity) < 1000 && !busy &&
     !state.control_owner && drive?.mode === "idle" && !drive.unconfirmed &&
-    confirmed && (isLocal || pin.length===8) && !blocked.length && selected.length === (mask === 31 ? 5 : 1));
+    confirmed && !blocked.length && selected.length === (mask === 31 ? 5 : 1));
   const activeMask = mine && intent.current && state.streaming && (state.age_ms ?? Infinity) < 1000 &&
     (drive?.mode === "holding" || drive?.mode === "moving") ? drive.mask : 0;
   const canMove = Boolean(activeMask && !busy);
@@ -169,14 +164,14 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
   const stop = () => {
     intent.current = false;
     setConfirmed(false); clearTargets();
-    sendAction({op:"stop",pin});
+    sendAction({op:"stop"});
   };
   const arm = () => {
     if (!canArm || !foreground()) return;
     intent.current = true;
     session.current = state.session;
     setConfirmed(false);
-    sendAction({op:"arm",mask,confirmed:true,pin});
+    sendAction({op:"arm",mask,confirmed:true});
   };
   return <><section className="m5__card m5-right-test" aria-label="右脚 初期動作確認">
     <div className="m5__card-head">
@@ -190,7 +185,6 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
         {Array.from({length:5},(_,ch)=><option key={ch} value={1<<ch}>{legJoint("right",ch).label} (ID {11+ch})</option>)}
         <option value={31}>右脚5軸</option>
       </select></label>
-      {!isLocal && <label>操作コード <input type="password" autoComplete="off" value={pin} maxLength={8} onChange={e=>setPin(e.target.value)} disabled={Boolean(state.control_owner || busy)} /></label>}
       <label><input type="checkbox" checked={confirmed} disabled={Boolean(state.control_owner || busy)}
         onChange={e => setConfirmed(e.target.checked)}/> 機体支持・退避・電源遮断手段を確認</label>
     </div>

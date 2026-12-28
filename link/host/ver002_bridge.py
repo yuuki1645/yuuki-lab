@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CoreS3 USB v18 bridge -> Robotics Hub, Socket.IO :8794.
 
-This is the only process opening the selected COM port. Right-leg commissioning is opt-in, with separately authorized iPad/LAN access. Recording commands act on PC disk only.
+This is the only process opening the selected COM port. Right-leg commissioning is opt-in, with direct access from a private LAN. Recording commands act on PC disk only.
 """
 from __future__ import annotations
 
@@ -35,56 +35,26 @@ def private_ipv4(value):
     except (ValueError, TypeError):
         return False
 
-def valid_lan_origin(origin):
-    if not origin:
+def control_origin_allowed(peer, origin):
+    """Allow the Hub on localhost or a private IPv4 LAN without login/setup."""
+    if peer in ("127.0.0.1", "::1") and origin in ("http://localhost:5173", "http://127.0.0.1:5173"):
+        return True
+    if not origin or not private_ipv4(peer):
         return False
     try:
-        parsed=urlparse(origin)
-        return (parsed.scheme=="http" and parsed.port==5173 and private_ipv4(parsed.hostname)
-                and origin==f"http://{parsed.hostname}:5173")
+        parsed = urlparse(origin)
+        return (parsed.scheme == "http" and parsed.port == 5173 and private_ipv4(parsed.hostname)
+                and origin == f"http://{parsed.hostname}:5173")
     except ValueError:
         return False
-
-class ControlAccess:
-    """Default local-only. Optional exact private LAN origin + per-launch code."""
-    def __init__(self, lan_origin=None, code=None, clock=time.monotonic):
-        if lan_origin and not valid_lan_origin(lan_origin):
-            raise ValueError("VER002_LAN_CONTROL_ORIGIN must be http://<private IPv4>:5173")
-        self.origin=lan_origin
-        self.code=code or secrets.token_hex(4)
-        self.clock=clock
-        self.authorized=set()
-        self.last_attempt={}
-    def allowed(self, sid, peer, origin, body):
-        if peer in ("127.0.0.1","::1") and origin in ("http://localhost:5173","http://127.0.0.1:5173"):
-            return True
-        if not self.origin or origin != self.origin or not private_ipv4(peer):
-            return False
-        if sid in self.authorized:
-            return True
-        if not isinstance(body,dict) or body.get("op") not in ("arm","stop"):
-            return False
-        code=body.get("pin")
-        now=self.clock()
-        if not isinstance(code,str) or not code.isascii() or len(code)!=len(self.code) or now-self.last_attempt.get(peer,-1e9)<1:
-            return False
-        self.last_attempt[peer]=now
-        if not secrets.compare_digest(code,self.code):
-            return False
-        self.authorized.add(sid)
-        return True
-    def release(self,sid):
-        self.authorized.discard(sid)
-
 
 
 class Session:
     """USB session state machine, independent of pyserial and Socket.IO."""
 
-    def __init__(self, port, clock=time.monotonic, control_enabled=False, lan_origin=None):
+    def __init__(self, port, clock=time.monotonic, control_enabled=False):
         self.port = port
         self.control_enabled = control_enabled
-        self.lan_origin = lan_origin
         self.clock = clock
         self.bridge_id = uuid.uuid4().hex
         self.epoch = 0
@@ -360,7 +330,7 @@ class Session:
                     expected=len(proto.NODES),
                     nodes=sample["nodes"] if sample else proto.unknown_nodes(),
                     error=self.error, events={"seq": self.event_seq, "lines": list(self.events)})
-        state.update(control_enabled=self.control_enabled, control_lan_origin=self.lan_origin, control_owner=self.owner,
+        state.update(control_enabled=self.control_enabled, control_owner=self.owner,
                      drive=sample["drive"] if sample else None,
                      control_pending=(self.control_queue is not None or self.control_pending is not None or
                                       self.stop_id is not None))
@@ -424,11 +394,7 @@ def main():
         parser.error("Install dependencies: python -m pip install -r link/host/requirements.txt")
 
     enabled = not args.console and os.environ.get("VER002_ENABLE_RIGHT_TEST") == "1"
-    try:
-        access = ControlAccess(os.environ.get("VER002_LAN_CONTROL_ORIGIN") if enabled else None)
-    except ValueError as exc:
-        parser.error(str(exc))
-    session = Session(args.port, control_enabled=enabled, lan_origin=access.origin)
+    session = Session(args.port, control_enabled=enabled)
     lock = threading.Lock()
     stop = threading.Event()
 
@@ -483,14 +449,13 @@ def main():
         @sio.on("ver002/control")
         def on_control(body):
             with lock:
-                if not enabled or not access.allowed(request.sid, request.remote_addr, request.headers.get("Origin"), body):
-                    return {"ok": False, "error": "操作許可なし（LANは起動時の操作コードが必要）"}
+                if not enabled or not control_origin_allowed(request.remote_addr, request.headers.get("Origin")):
+                    return {"ok": False, "error": "操作はローカルPC・プライベートLANからのみ可能です"}
                 return session.request_control(request.sid, body)
 
         @sio.on("disconnect")
         def on_disconnect(*_):
             with lock:
-                access.release(request.sid)
                 session.release(request.sid)
 
         # Disk-only whitelist. No motor, calibration or USB passthrough.
@@ -529,8 +494,6 @@ def main():
     worker = threading.Thread(target=read_usb, args=(session, lock, stop), daemon=True)
     worker.start()
     print(f"Ver_002 USB v18, {'right-leg test enabled' if enabled else 'read-only'}, {args.port}", flush=True)
-    if access.origin:
-        print(f"LAN control {access.origin} - Access code: {access.code}", flush=True)
     try:
         if args.console:
             last = None

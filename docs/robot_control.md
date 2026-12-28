@@ -1,5 +1,7 @@
 # 実機の制御
 
+新機体 Ver_002 の確定通信構成・ID・配線は [ver002_wiring.md](ver002_wiring.md) が正本です。以下は旧機体の CAN/PWM と 4 軸 SM105BL の記録であり、新機体の制御・配線には使用しません。
+
 機体に載っている制御の基本です。寸法と重量は [robot_spec.md](robot_spec.md)、関節角の中立とプラスの向きは [joint_angles.md](joint_angles.md) です。机上で ATOM を USB 直結する手順は [現場手帳](../atom-rt/docs/field-manual/README.md)（`rt-usb`、USB ver 14）です。
 
 ## 役割

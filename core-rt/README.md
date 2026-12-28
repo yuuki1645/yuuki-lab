@@ -1,5 +1,19 @@
 # core-rt
 
+## 現行 Ver_002（直接 RS485 の ID 疎通）
+
+`ver002` は既定環境。腰の CoreS3 の PORT.B に U094 をつなぎ、確定 ID の全12機器を直接読み取ります。 [配線と ID](../docs/ver002_wiring.md) を参照してください。
+
+```text
+pio run -e ver002
+pio run -e ver002 -t upload
+pio device monitor -e ver002
+```
+
+読み取り専用のため旧実機 Hub の USB ver 15 フレームや歩行方策は話さず、トルクやEEPROMも書き換えません。実機の取り付け方向・制限・周期は未検証です。
+
+## 旧機体用 core-s3（以下は旧仕様の記録）
+
 腰の CoreS3 用ファームです。制御周期は 33333 µs（約 30 Hz）で、シミュの方策と同じ間隔です。左右の ATOM S3R から CAN で 10 軸と両足を受け、USB でサブ PC へ出します。機体の全体は [docs/robot_control.md](../docs/robot_control.md)、関節角の正本は [docs/joint_angles.md](../docs/joint_angles.md) です。
 
 方策 `model_2200` の重みは `src/policy_weights.hpp` に入っています。ネットは CoreS3 が回します。起動時は切れています。サブ PC は書き込みと、USB のスイッチだけを担当します。
@@ -27,7 +41,7 @@ USB のフレームとメッセージ番号は [link/include/usb_frame.hpp](../l
 
 ```text
 cd core-rt
-pio run -t upload
+pio run -e core-s3 -t upload
 ```
 
 CoreS3 はリセット長押しでダウンロードモードに入ります。`lab_debug.py` が COM を開いたままだと書けません。USB 監視はフレームの無いポートを握り続けません。Hub がすでに上がっているときは、書く前にその窓を閉じます。
@@ -67,7 +81,7 @@ pio device monitor -e i2c-scan
 pio run -e core-s3 -t upload
 ```
 
-最後の 1 行で腰の本線に戻します。`pio run -t upload` は本線のままです。
+最後の 1 行で旧機体ファームに戻します。環境名を省略すると現行 Ver_002 が選ばれます。
 
 ## チャンネルを開いたまま測る
 

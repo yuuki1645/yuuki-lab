@@ -1,5 +1,7 @@
 # ロボットのスペック
 
+以下は旧機体の外観・混在サーボ構成の記録です。Ver_002 は全10軸 SM105BL。現行の配線と確定 ID は [ver002_wiring.md](ver002_wiring.md) を参照してください。
+
 ## 正面
 
 <img src="images/robot_front.jpg" alt="ロボット正面" width="300">

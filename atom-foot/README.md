@@ -1,5 +1,11 @@
 # atom-foot
 
+## 現行 Ver_002（ID 疎通）
+
+CoreS3 が直接読む FT-SCS バス。右足は `rs485-id-right` (19)、左足は `rs485-id-left` (29)。A131 は RS485、Grove は将来の ADS1115 用とし、現在は PING と識別用 READ のみ応答します。足圧データは未実装です。左右の書き込み環境を間違えないように、対象ボードを確認して個別に書き込んでください。配線と手順は [Ver_002](../docs/ver002_wiring.md)。
+
+## 旧機体の I2C 足圧ファーム
+
 足裏の ATOMS3 Lite を I2C スレーブにして、四隅 DF9-40@2kg をレジスタ公開するファームです。
 
 機体のマスターは各脚の **ATOM S3R**（[atom-rt](../atom-rt/) の `can-leg`）です。すねの PaHub 越しに、右はチャンネル 1、左はチャンネル 4 で `0x28` を読みます。全体は [docs/robot_control.md](../docs/robot_control.md) です。専用脚マスター（`i2c_master`）は机上確認用に残していますが、機体では使いません。

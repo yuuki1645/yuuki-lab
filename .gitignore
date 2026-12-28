@@ -104,3 +104,5 @@ take-view/.venv/
 
 # 現行 USB ブリッジのローカル記録
 /link/data/
+
+.pio/

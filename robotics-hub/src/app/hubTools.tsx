@@ -75,7 +75,7 @@ export const hubTools: HubTool[] = [
     label: "実機テレメトリ（M5）",
     group: "device",
     description:
-      "CoreS3 USB v17・RS485で10軸のSM105BLフィードバック、2足の通信状態を表示。Isaac Sim と同じ脚モニター。",
+      "CoreS3 USB v18・RS485で10軸のSM105BLフィードバック、2足の通信状態を表示。Isaac Sim と同じ脚モニター。",
     LazyPage: M5TelemetryPage,
   },
   {

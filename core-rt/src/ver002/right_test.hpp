@@ -9,10 +9,15 @@ namespace right_test {
 namespace u = ver002_usb;
 constexpr uint8_t kRight = 31;
 constexpr uint32_t kLeaseMs = 900;
-constexpr uint16_t kSpeed = 23; // raw counts/s (~2 deg/s)
-constexpr uint16_t kTorque = 100; // 10% of 1000, not a safety-rated torque limit
+constexpr uint16_t kSpeed = 69; // raw counts/s (~6 deg/s)
+constexpr uint16_t kTorque = 250; // 25% of 1000, not a safety-rated torque limit
 constexpr uint8_t kAcc = 1;
-constexpr uint16_t kFollow = 34; // ~3 degrees
+constexpr uint16_t kFollow = 91; // hard following error (~8 degrees)
+constexpr uint16_t kPause = 34; // pause ramp if lag exceeds ~3 degrees
+constexpr uint32_t kStallMs = 4000;
+constexpr double kRate = 68.0; // counts/s (~6 deg/s)
+constexpr double kRampAcc = 100.0; // counts/s^2
+constexpr unsigned kMaxStep = 4; // max 50ms increment, rounded
 constexpr uint16_t kJog = 22; // ~1.93 degrees
 constexpr uint8_t kModeReg = 33; // SMS position mode = 0 (read only)
 // Rounded INWARD from the centered URDF's right-side revolute limits.
@@ -21,6 +26,7 @@ constexpr uint16_t kMax[] = {2560, 2389, 3527, 3072, 2275};
 inline bool selection(uint8_t mask) {
     return mask && !(mask & ~kRight) && (mask == kRight || !(mask & (mask - 1)));
 }
+inline bool single(uint8_t mask) { return selection(mask) && mask != kRight; }
 inline bool within(unsigned ch, uint16_t raw) {
     return ch < 5 && raw >= kMin[ch] && raw <= kMax[ch];
 }
@@ -49,12 +55,15 @@ struct Inbox {
             return false;
         valid(now);
         const auto op = static_cast<u::Op>(r.op);
+        if (op != u::Op::Target && r.target != 0) return false;
         if (op == u::Op::Stop && r.mask == 0) {
             live = false; cancelled = true; command = r; pending = true;
         } else if (op == u::Op::Arm && !pending && !live && !cancelled && selection(r.mask)) {
             live = true; lease = now; command = r; pending = true;
         } else if (op == u::Op::Lease && r.mask == 0 && valid(now)) {
             lease = now;
+        } else if (op == u::Op::Target && single(r.mask) && r.target <= 4095 && !pending && valid(now)) {
+            command = r; pending = true;
         } else if ((op == u::Op::Zero || op == u::Op::Plus || op == u::Op::Minus) &&
                    r.mask == 0 && !pending && valid(now)) {
             command = r; pending = true;
@@ -69,6 +78,7 @@ class Controller {
 public:
     Controller(Bus& bus, Guard guard, Clock clock) : bus_(bus), guard_(guard), clock_(clock) {
         state.fault_ch = 255;
+        clearTargets();
     }
     u::ControlState state{};
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving); }
@@ -102,25 +112,24 @@ public:
             arm(r.mask);
             return;
         }
-        if (state.mode != uint8_t(u::DriveMode::Holding)) return;
-        if (op != u::Op::Zero && op != u::Op::Plus && op != u::Op::Minus) return;
-        if (op != u::Op::Zero && state.mask == kRight) return;
-        double duration = 0.25;
-        for (unsigned ch=0; ch<5; ++ch) if (selected(ch)) {
-            auto p = read(ch);
-            if (!check(ch,p,true)) return;
-            if (p.moving || (p.speed_raw & 0x7fff) || distance(p.rawPosition, goal_[ch]) > 2) {
-                fail(u::Fault::NotStationary,ch); return;
+        if (!active()) return;
+        if (op == u::Op::Target) {
+            // No arbitrary servo IDs, no unchecked counts, no left-leg writes.
+            if (!single(r.mask) || !(state.mask & r.mask)) return;
+            for (unsigned ch=0; ch<5; ++ch) if (r.mask & (1u<<ch)) {
+                if (!within(ch,r.target)) return;
+                state.targets[ch]=r.target;
             }
-            start_[ch] = goal_[ch];
-            int target = op == u::Op::Zero ? 2048 : int(goal_[ch]) + (op == u::Op::Plus ? kJog : -int(kJog));
-            if (target < kMin[ch] || target > kMax[ch]) { fail(u::Fault::Range,ch); return; }
-            target_[ch] = uint16_t(target);
-            const double d = distance(start_[ch],target_[ch]);
-            // Smoothstep: peak velocity=1.5*d/T, acceleration=6*d/T^2.
-            duration = fmax(duration, fmax(1.5*d/22.0, sqrt(6*d/45.0)));
+        } else {
+            if (op != u::Op::Zero && op != u::Op::Plus && op != u::Op::Minus) return;
+            if (op != u::Op::Zero && state.mask == kRight) return;
+            for (unsigned ch=0; ch<5; ++ch) if (selected(ch)) {
+                int target = op == u::Op::Zero ? 2048 :
+                    int(state.targets[ch]) + (op == u::Op::Plus ? kJog : -int(kJog));
+                state.targets[ch] = uint16_t(fmax(kMin[ch],fmin(kMax[ch],target)));
+            }
         }
-        elapsed_=0; duration_=duration; lastStep_=clock_(); completedAt_=0;
+        // Retarget during motion without re-arming or resetting the current ramp.
         state.mode = uint8_t(u::DriveMode::Moving);
     }
     void step() {
@@ -131,36 +140,61 @@ public:
         if (dt < 25) return;
         lastStep_=now;
         // Check ALL selected feedback before any new motion write.
-        bool settled = true;
+        uint16_t actual[5]{};
         for (unsigned ch=0; ch<5; ++ch) if (selected(ch)) {
             auto p = read(ch);
             if (!check(ch,p,true)) return;
-            settled &= distance(p.rawPosition,goal_[ch]) <= 2 && !p.moving && !(p.speed_raw & 0x7fff);
+            actual[ch]=p.rawPosition;
         }
-        if (state.mode != uint8_t(u::DriveMode::Moving)) return;
-        if (elapsed_ >= duration_) {
-            if (settled) { state.mode = uint8_t(u::DriveMode::Holding); return; }
-            if (uint32_t(now-completedAt_) >= 2000) fail(u::Fault::Timeout);
-            return;
-        }
-        elapsed_=fmin(duration_,elapsed_+fmin(dt,50u)/1000.0);
-        const double t=elapsed_/duration_, s=t*t*(3-2*t);
+        const double seconds=fmin(dt,50u)/1000.0;
+        bool moving=false;
         for (unsigned ch=0; ch<5; ++ch) if (selected(ch)) {
-            const uint16_t next=uint16_t(lround(start_[ch]+(int(target_[ch])-int(start_[ch]))*s));
-            if (next == goal_[ch]) continue;
-            if (!within(ch,next) || distance(next,goal_[ch])>2) { fail(u::Fault::Range,ch); return; }
-            if (!write(ch,kFtRegGoal,next,2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
-            goal_[ch]=next;
+            const unsigned lag=distance(actual[ch],goal_[ch]);
+            if (lag > kPause) {
+                // Do not accumulate a larger position error against a stuck joint.
+                // Let the servo catch up to its last bounded goal.
+                if (!lagging_[ch]) { lagging_[ch]=true; lagSince_[ch]=now; }
+                else if (uint32_t(now-lagSince_[ch]) >= kStallMs) {
+                    fail(u::Fault::Following,ch); return;
+                }
+                position_[ch]=goal_[ch]; velocity_[ch]=0; moving=true; continue;
+            }
+            lagging_[ch]=false;
+            const double target=state.targets[ch];
+            const double remain=target-position_[ch];
+            if (fabs(remain)<1e-6) { velocity_[ch]=0; continue; }
+            const double desired=copysign(fmin(kRate,sqrt(2*kRampAcc*fabs(remain))),remain);
+            const double dv=kRampAcc*seconds;
+            velocity_[ch]+=fmax(-dv,fmin(dv,desired-velocity_[ch]));
+            // A reversal never sends a further step away from the new target.
+            if (velocity_[ch]*remain < 0) velocity_[ch]=0;
+            const double increment=copysign(fmin(fabs(remain),fabs(velocity_[ch])*seconds),remain);
+            position_[ch]+=increment;
+            if (fabs(target-position_[ch])<1e-6) { position_[ch]=target; velocity_[ch]=0; }
+            const uint16_t next=uint16_t(lround(position_[ch]));
+            if (!within(ch,next) || distance(next,goal_[ch])>kMaxStep) { fail(u::Fault::Range,ch); return; }
+            if (next!=goal_[ch]) {
+                if (!write(ch,kFtRegGoal,next,2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
+                goal_[ch]=next;
+            }
+            moving |= fabs(target-position_[ch])>1e-6;
         }
-        if (elapsed_ >= duration_) completedAt_=now;
+        // Do not require sub-degree encoder convergence or an exact zero
+        // speed flag. Residual angle remains visible; sustained >3deg lag
+        // still stops, as do communication, current and temperature faults.
+        state.mode=uint8_t(moving ? u::DriveMode::Moving : u::DriveMode::Holding);
     }
 private:
     Bus& bus_;
     Guard guard_;
     Clock clock_;
-    uint16_t goal_[5]{}, start_[5]{}, target_[5]{};
-    uint32_t lastOff_=0,lastStep_=0,completedAt_=0;
-    double elapsed_=0,duration_=0;
+    uint16_t goal_[5]{};
+    double position_[5]{}, velocity_[5]{};
+    uint32_t lastOff_=0,lastStep_=0,lagSince_[5]{};
+    bool lagging_[5]{};
+    void clearTargets() {
+        for (unsigned ch=0;ch<5;++ch) { state.targets[ch]=u::kNoPosition; velocity_[ch]=0; lagging_[ch]=false; }
+    }
     bool selected(unsigned ch) const { return state.mask & (1u<<ch); }
     ver002::ProbeResult read(unsigned ch) { return ver002::probe(bus_,ver002::kNodes[ch]); }
     bool reg(unsigned ch,uint8_t addr,uint16_t value,uint8_t size) {
@@ -209,6 +243,7 @@ private:
             if(!check(ch,p,false)) return;
             if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
             goal_[ch]=p.rawPosition;
+            state.targets[ch]=p.rawPosition; position_[ch]=p.rawPosition; velocity_[ch]=0; lagging_[ch]=false;
             if(!write(ch,kFtRegGoal,goal_[ch],2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
             // On this servo the goal write energizes torque. Verify both.
             if(!check(ch,read(ch),true)) return;
@@ -225,6 +260,7 @@ private:
     }
     void off() {
         state.unconfirmed |= energized_; energized_=0;
+        clearTargets();
         lastOff_=clock_();
         for(unsigned ch=0;ch<5;++ch) if(state.unconfirmed&(1u<<ch)) {
             // No guard for torque-off; readback is stronger evidence than ACK.

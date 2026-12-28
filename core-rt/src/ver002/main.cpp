@@ -1,5 +1,5 @@
 /**
- * Ver_002 CoreS3 direct RS485 commissioning, USB v17 (right-leg test).
+ * Ver_002 CoreS3 direct RS485 commissioning, USB v18 (right-leg test).
  * PORT.B U094: UART1 RX=G8, TX=G9. Loop owns RS485; USB task owns Serial.
  * Only the RS485 loop may control right-leg SRAM; no EEPROM or CAN.
  */

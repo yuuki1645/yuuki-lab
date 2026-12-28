@@ -8,6 +8,7 @@ struct Fake {
     uint16_t raw[5]{2100,2000,2100,2100,2000}, goal[5]{}, speed[5]{}, limit[5]{};
     uint8_t acc[5]{}, torque[5]{}, mode[5]{}, temp[5]{35,35,35,35,35};
     uint16_t current[5]{};
+    uint16_t residual=0;
     bool response[5]{true,true,true,true,true}, stuck=false, lossOnGoal=false, noOff=false;
     int failGoalCh=-1;
     std::vector<Write> writes;
@@ -40,7 +41,7 @@ struct Fake {
             else if(addr==kFtRegGoal) {
                 assert(limit[ch]==r::kTorque && acc[ch]==r::kAcc && speed[ch]==r::kSpeed);
                 assert(r::within(ch,v)); goal[ch]=v; torque[ch]=1;
-                if(!stuck) raw[ch]=v;
+                if(!stuck) raw[ch]=v+residual;
                 if(lossOnGoal || int(ch)==failGoalCh) return false; // write applied, ACK lost
             } else assert(false);
         }
@@ -52,8 +53,8 @@ static bool lease=true;
 static bool guard(){return lease;}
 static uint32_t clockFn(){return now;}
 using C=r::Controller<Fake,decltype(&guard),decltype(&clockFn)>;
-static u::ControlRequest cmd(u::Op op,uint8_t mask=0,uint32_t id=1) {
-    return {u::kVersion,id,42,123,uint8_t(op),mask};
+static u::ControlRequest cmd(u::Op op,uint8_t mask=0,uint32_t id=1,uint16_t target=0) {
+    return {u::kVersion,id,42,123,uint8_t(op),mask,target};
 }
 static void advance(C& c,unsigned n=1) {for(unsigned i=0;i<n;++i){now+=50;c.step();}}
 static unsigned mode(const C& c){return c.state.mode;}
@@ -89,16 +90,27 @@ int main(){
       assert(mode(c)==3 && f.writes.empty()); }
     { Fake f; f.mode[0]=1; C c(f,guard,clockFn); c.execute(cmd(u::Op::Arm,1));
       assert(mode(c)==3 && f.writes.empty()); }
-    // Single-axis holding and monotonic neutral trajectory, max 2-count step.
+    // Single-axis holding and monotonic neutral trajectory, bounded step.
     { Fake f; C c(f,guard,clockFn); const auto initial=f.raw[0];
       c.execute(cmd(u::Op::Arm,1)); assert(mode(c)==1 && f.goal[0]==initial);
       c.execute(cmd(u::Op::Zero)); assert(mode(c)==2);
       advance(c,200); assert(mode(c)==1 && f.raw[0]==2048);
       unsigned prev=initial;
-      for(auto w:f.writes) {assert(w.ch==0); if(w.addr==kFtRegGoal){assert(w.value<=prev && prev-w.value<=2);prev=w.value;}}
+      for(auto w:f.writes) {assert(w.ch==0); if(w.addr==kFtRegGoal){assert(w.value<=prev && prev-w.value<=r::kMaxStep);prev=w.value;}}
       c.execute(cmd(u::Op::Plus)); advance(c,100); assert(f.raw[0]==2048+r::kJog);
       c.execute(cmd(u::Op::Minus)); advance(c,100); assert(f.raw[0]==2048);
       c.execute(cmd(u::Op::Stop)); assert(mode(c)==0 && f.torque[0]==0 && !c.state.unconfirmed); }
+    // Small nonzero residual is not a fault; a new bar target can be set
+    // without meeting sub-count settling, including during a reversal.
+    { Fake f; C c(f,guard,clockFn); c.execute(cmd(u::Op::Arm,1)); f.residual=6;
+      c.execute(cmd(u::Op::Target,1,2,2400)); advance(c,10);
+      assert(mode(c)==2 && f.goal[0]>2100 && c.state.targets[0]==2400);
+      c.execute(cmd(u::Op::Target,1,3,2000)); advance(c,200);
+      assert(mode(c)==1 && f.goal[0]==2000 && f.raw[0]==2006 && f.torque[0]);
+      c.execute(cmd(u::Op::Target,2,4,2100)); assert(c.state.targets[1]==u::kNoPosition);
+      c.execute(cmd(u::Op::Target,1,5,4095)); assert(c.state.targets[0]==2000);
+      c.execute(cmd(u::Op::Zero)); advance(c,100);
+      assert(mode(c)==1 && f.goal[0]==2048 && f.raw[0]==2054); }
     // Right-five no left/foot transactions; synchronized completion.
     { Fake f; C c(f,guard,clockFn); c.execute(cmd(u::Op::Arm,31)); assert(mode(c)==1);
       for(unsigned i=0;i<5;++i) assert(f.torque[i] && f.goal[i]==f.raw[i]);
@@ -128,5 +140,5 @@ int main(){
       assert(mode(c)==3 && !f.torque[0] && f.writes.size()==1 && f.writes[0].addr==kFtRegTorque); }
     // Lower knee boundary: do not wrap or issue an out-of-range negative jog.
     { Fake f; f.raw[2]=2048; C c(f,guard,clockFn); c.execute(cmd(u::Op::Arm,4));
-      c.execute(cmd(u::Op::Minus)); assert(mode(c)==3 && !f.torque[2]); }
+      c.execute(cmd(u::Op::Minus)); assert(mode(c)==2 && f.torque[2]); advance(c,5); assert(mode(c)==1 && f.raw[2]==2048); }
 }

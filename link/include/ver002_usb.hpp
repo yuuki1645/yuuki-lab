@@ -1,18 +1,18 @@
 #pragma once
 
-// Ver_002 USB v17. Uses the existing AA55/type/len16/CRC16 envelope.
+// Ver_002 USB v18. Uses the existing AA55/type/len16/CRC16 envelope.
 // Payloads are little endian; distinct message IDs cannot be interpreted as v15.
 #include "usb_frame.hpp"
 #include "ver002_bus.hpp"
 
 namespace ver002_usb {
-constexpr uint8_t kVersion = 17;
+constexpr uint8_t kVersion = 18;
 constexpr uint8_t kHello = 0x20;
 constexpr uint8_t kSnapshot = 0x21;
 constexpr uint8_t kAck = 0x22;
 constexpr uint8_t kHelloRequest = 0xA0;
 constexpr uint8_t kPing = 0xA1;
-// v17 adds a dedicated, session-scoped right-leg control request.
+// v18 adds a dedicated, session-scoped right-leg control request.
 constexpr uint8_t kRightTest = 4;
 constexpr uint8_t kControl = 0xA5;
 constexpr uint8_t kFullFeedback = 2;
@@ -29,7 +29,7 @@ struct Request {
     uint32_t request_id;
 };
 // All drive messages are bound to the current boot and HELLO request.
-enum class Op : uint8_t { Arm = 1, Zero = 2, Plus = 3, Minus = 4, Stop = 5, Lease = 6 };
+enum class Op : uint8_t { Arm = 1, Zero = 2, Plus = 3, Minus = 4, Stop = 5, Lease = 6, Target = 7 };
 enum class DriveMode : uint8_t { Idle, Holding, Moving, Fault };
 enum class Fault : uint8_t { None, Lease, Feedback, Range, NotStationary, Register, Following, Rejected, Timeout };
 struct ControlRequest {
@@ -39,6 +39,7 @@ struct ControlRequest {
     uint32_t session;
     uint8_t op;
     uint8_t mask;
+    uint16_t target; // absolute raw count for Target; otherwise zero
 };
 struct ControlState {
     uint32_t request_id;
@@ -47,6 +48,7 @@ struct ControlState {
     uint8_t unconfirmed;
     uint8_t fault;
     uint8_t fault_ch; // 255 = not axis-specific
+    uint16_t targets[5]; // requested endpoints, kNoPosition when inactive
 };
 struct Hello {
     uint8_t version;
@@ -93,14 +95,14 @@ struct Snapshot {
     ControlState drive;
 };
 #pragma pack(pop)
-static_assert(sizeof(ControlRequest) == 15, "control layout");
-static_assert(sizeof(ControlState) == 9, "drive state layout");
-static_assert(sizeof(Request) == 5, "v17 request layout");
-static_assert(sizeof(Hello) == 17, "v17 hello layout");
-static_assert(sizeof(Ack) == 11, "v17 ack layout");
-static_assert(sizeof(NodeSample) == 18, "v17 node layout");
-static_assert(sizeof(Snapshot) == 250, "v17 snapshot layout");
-static_assert(sizeof(Snapshot) <= kUsbMaxPayload, "v17 snapshot exceeds USB cap");
+static_assert(sizeof(ControlRequest) == 17, "control layout");
+static_assert(sizeof(ControlState) == 19, "drive state layout");
+static_assert(sizeof(Request) == 5, "v18 request layout");
+static_assert(sizeof(Hello) == 17, "v18 hello layout");
+static_assert(sizeof(Ack) == 11, "v18 ack layout");
+static_assert(sizeof(NodeSample) == 18, "v18 node layout");
+static_assert(sizeof(Snapshot) == 260, "v18 snapshot layout");
+static_assert(sizeof(Snapshot) <= kUsbMaxPayload, "v18 snapshot exceeds USB cap");
 
 // Each request type has an exact length. Old commands cannot drive the bus.
 // A partial command expires after 200 ms of inactivity. On bad CRC/length
@@ -162,7 +164,7 @@ private:
 };
 
 // Explicit whitelist. No bus/master reference is available to this dispatcher.
-// HELLO is acknowledged by Hello; ping and unsupported v17 commands by Ack.
+// HELLO is acknowledged by Hello; ping and unsupported v18 commands by Ack.
 template <class Send>
 bool dispatch(uint8_t type, const Request& request, uint32_t boot_id,
               BusState bus_state, Send send, uint32_t session = 0) {

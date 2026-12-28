@@ -1,4 +1,4 @@
-"""Ver_002 USB v17, distinct from the existing ver14/15 message payloads.
+"""Ver_002 USB v18, distinct from the existing ver14/15 message payloads.
 
 The shared wire framing/CRC comes from usb_frame. Fixed-size messages
 allow immediate rejection of invalid lengths; read boundaries are irrelevant.
@@ -8,12 +8,12 @@ from __future__ import annotations
 import struct
 from usb_frame import MAGIC, FRAME_OVERHEAD, crc16, encode_frame
 
-VERSION = 17
+VERSION = 18
 HELLO, SNAPSHOT, ACK = 0x20, 0x21, 0x22
 HELLO_REQUEST, PING = 0xA0, 0xA1
 RIGHT_TEST = 4
 CONTROL = 0xA5
-OPS = dict(arm=1, zero=2, plus=3, minus=4, stop=5, lease=6)
+OPS = dict(arm=1, zero=2, plus=3, minus=4, stop=5, lease=6, target=7)
 FULL_FEEDBACK = 2
 CAPABILITIES = RIGHT_TEST | FULL_FEEDBACK
 NO_POSITION = 0xFFFF
@@ -30,8 +30,8 @@ HELLO_STRUCT = struct.Struct("<5B3I")
 ACK_STRUCT = struct.Struct("<3B2I")
 SNAP_HEADER = struct.Struct("<B6I")
 NODE_STRUCT = struct.Struct("<3BHHBHHH4B")
-CONTROL_STRUCT = struct.Struct("<BIIIBB")
-DRIVE_STRUCT = struct.Struct("<I5B")
+CONTROL_STRUCT = struct.Struct("<BIIIBBH")
+DRIVE_STRUCT = struct.Struct("<I5B5H")
 DRIVE_MODES = ("idle", "holding", "moving", "fault")
 FAULTS = ("none", "lease", "feedback", "range", "not_stationary", "register", "following", "rejected", "timeout")
 SNAP_SIZE = SNAP_HEADER.size + NODE_STRUCT.size * len(NODES) + DRIVE_STRUCT.size
@@ -44,10 +44,12 @@ def request_frame(command: int, request_id: int) -> bytes:
     return encode_frame(command, REQUEST_STRUCT.pack(VERSION, request_id))
 
 
-def control_frame(request_id, boot, session, op, mask=0):
-    if op not in OPS or (op == "arm" and mask not in (1,2,4,8,16,31)) or (op != "arm" and mask != 0):
+def control_frame(request_id, boot, session, op, mask=0, target=0):
+    if (op not in OPS or (op == "arm" and mask not in (1,2,4,8,16,31)) or
+            (op == "target" and (mask not in (1,2,4,8,16) or not 0 <= target <= 4095)) or
+            (op not in ("arm","target") and mask != 0) or (op != "target" and target != 0)):
         raise ValueError("Invalid right-leg control")
-    return encode_frame(CONTROL, CONTROL_STRUCT.pack(VERSION, request_id, boot, session, OPS[op], mask))
+    return encode_frame(CONTROL, CONTROL_STRUCT.pack(VERSION, request_id, boot, session, OPS[op], mask, target))
 
 
 class FrameParser:
@@ -107,14 +109,14 @@ def decode_hello(payload):
     version, caps, state, count, joints, boot, req, session = HELLO_STRUCT.unpack(payload)
     if (version != VERSION or caps != CAPABILITIES or state >= len(BUS_STATES)
             or count != len(NODES) or joints != 10):
-        raise ValueError("Incompatible v17 HELLO")
+        raise ValueError("Incompatible v18 HELLO")
     return {"boot_id": boot, "request_id": req, "session": session, "bus_state": BUS_STATES[state]}
 
 
 def decode_ack(payload):
     version, command, result, boot, req = ACK_STRUCT.unpack(payload)
     if version != VERSION or result > 2:
-        raise ValueError("Invalid v17 ACK")
+        raise ValueError("Invalid v18 ACK")
     return {"command": command, "result": result, "boot_id": boot, "request_id": req}
 
 
@@ -129,7 +131,7 @@ def unknown_nodes():
 def decode_snapshot(payload):
     version, boot, seq, uptime, period, scan, drops = SNAP_HEADER.unpack_from(payload)
     if version != VERSION or len(payload) != SNAP_SIZE:
-        raise ValueError("Incompatible v17 snapshot")
+        raise ValueError("Incompatible v18 snapshot")
     nodes = unknown_nodes()
     for idx, (expected, kind, ch, name) in enumerate(NODES):
         (node_id, status, error, raw, goal, volt, curr, speed, load,
@@ -156,12 +158,15 @@ def decode_snapshot(payload):
                         torque=torque, moving=moving, servo_status=servo_status)
         elif raw != NO_POSITION or any((goal, volt, curr, speed, load, temp, torque, moving, servo_status)):
             raise ValueError("Unexpected feedback for missing/foot node")
-    request_id, mode, mask, unconfirmed, fault, ch = DRIVE_STRUCT.unpack_from(payload, SNAP_SIZE - DRIVE_STRUCT.size)
+    request_id, mode, mask, unconfirmed, fault, ch, *targets = DRIVE_STRUCT.unpack_from(payload, SNAP_SIZE - DRIVE_STRUCT.size)
     if (mode >= len(DRIVE_MODES) or mask not in (0,1,2,4,8,16,31) or
-            unconfirmed & ~31 or fault >= len(FAULTS) or ch not in (0,1,2,3,4,255)):
+            unconfirmed & ~31 or fault >= len(FAULTS) or ch not in (0,1,2,3,4,255) or
+            any(v != NO_POSITION and v > 4095 for v in targets)):
+
         raise ValueError("Invalid right-leg state")
     drive = dict(request_id=request_id, mode=DRIVE_MODES[mode], mask=mask,
-                 unconfirmed=unconfirmed, fault=FAULTS[fault], fault_ch=None if ch == 255 else ch)
+                 unconfirmed=unconfirmed, fault=FAULTS[fault], fault_ch=None if ch == 255 else ch,
+                 targets=[None if v == NO_POSITION else v for v in targets])
     return dict(drive=drive, boot_id=boot, seq=seq, uptime_ms=uptime, period_us=period or None,
                 scan_us=scan, tx_drops=drops, nodes=nodes,
                 found=sum(n["status"] == "ok" for n in nodes))

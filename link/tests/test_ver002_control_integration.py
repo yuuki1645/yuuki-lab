@@ -53,16 +53,16 @@ class Emulator:
                         typ = packet[2]
                         payload = packet[5:-2]
                         if typ == p.CONTROL:
-                            version, req, boot, session, op, mask = p.CONTROL_STRUCT.unpack(payload)
+                            version, req, boot, session, op, mask, target = p.CONTROL_STRUCT.unpack(payload)
                             name = next(key for key,value in p.OPS.items() if value == op)
-                            assert packet == p.control_frame(req,boot,session,name,mask)
+                            assert packet == p.control_frame(req,boot,session,name,mask,target)
                             assert version == p.VERSION and boot == 42 and session == 123
                             self.packets.append(name)
                             if name == "arm":
                                 self.drive = (req,1,mask,0,0,255)
-                            elif name in ("zero","plus","minus"):
+                            elif name in ("zero","plus","minus","target"):
                                 self.drive = (req,1,self.drive[2],0,0,255)
-                                self.raw = 2048 if name == "zero" else self.raw + (22 if name=="plus" else -22)
+                                self.raw = target if name == "target" else 2048 if name == "zero" else self.raw + (22 if name=="plus" else -22)
                             elif name == "stop":
                                 self.drive = (req,0,0,0,0,255)
                         else:
@@ -132,6 +132,11 @@ class ControlIntegration(unittest.TestCase):
                 self.assertTrue(a.call("ver002/control",{"op":"plus"},timeout=2)["ok"])
                 wait(lambda:"plus" in em.packets)
                 self.assertTrue(a.call("ver002/control",{"op":"lease"},timeout=2)["ok"])
+                self.assertTrue(a.call("ver002/control",{"op":"target","ch":0,"deg":8},timeout=2)["ok"])
+                wait(lambda:"target" in em.packets and em.raw==2139)
+                wait(lambda: states[-1]["drive"]["targets"][0]==2139)
+                self.assertTrue(a.call("ver002/control",{"op":"target","ch":0,"deg":-3},timeout=2)["ok"])
+                wait(lambda:em.raw==2014)
                 a.disconnect()
                 wait(lambda:"stop" in em.packets and em.drive[1]==0)
                 self.assertFalse(em.errors)

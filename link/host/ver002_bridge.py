@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""CoreS3 USB v17 bridge -> Robotics Hub, Socket.IO :8794.
+"""CoreS3 USB v18 bridge -> Robotics Hub, Socket.IO :8794.
 
-This is the only process opening the selected COM port. Right-leg commissioning is opt-in and local-only. Recording commands act on PC disk only.
+This is the only process opening the selected COM port. Right-leg commissioning is opt-in, with separately authorized iPad/LAN access. Recording commands act on PC disk only.
 """
 from __future__ import annotations
 
 from collections import deque
 import argparse
+import ipaddress
+import math
+from urllib.parse import urlparse
 import os
 from pathlib import Path
 import secrets
@@ -25,13 +28,63 @@ HEARTBEAT_SECONDS = 1.0
 STALE_SECONDS = 3.0
 REOPEN_SECONDS = 6.0
 
+def private_ipv4(value):
+    try:
+        addr = ipaddress.IPv4Address(value)
+        return any(addr in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
+    except (ValueError, TypeError):
+        return False
+
+def valid_lan_origin(origin):
+    if not origin:
+        return False
+    try:
+        parsed=urlparse(origin)
+        return (parsed.scheme=="http" and parsed.port==5173 and private_ipv4(parsed.hostname)
+                and origin==f"http://{parsed.hostname}:5173")
+    except ValueError:
+        return False
+
+class ControlAccess:
+    """Default local-only. Optional exact private LAN origin + per-launch code."""
+    def __init__(self, lan_origin=None, code=None, clock=time.monotonic):
+        if lan_origin and not valid_lan_origin(lan_origin):
+            raise ValueError("VER002_LAN_CONTROL_ORIGIN must be http://<private IPv4>:5173")
+        self.origin=lan_origin
+        self.code=code or secrets.token_hex(4)
+        self.clock=clock
+        self.authorized=set()
+        self.last_attempt={}
+    def allowed(self, sid, peer, origin, body):
+        if peer in ("127.0.0.1","::1") and origin in ("http://localhost:5173","http://127.0.0.1:5173"):
+            return True
+        if not self.origin or origin != self.origin or not private_ipv4(peer):
+            return False
+        if sid in self.authorized:
+            return True
+        if not isinstance(body,dict) or body.get("op") not in ("arm","stop"):
+            return False
+        code=body.get("pin")
+        now=self.clock()
+        if not isinstance(code,str) or not code.isascii() or len(code)!=len(self.code) or now-self.last_attempt.get(peer,-1e9)<1:
+            return False
+        self.last_attempt[peer]=now
+        if not secrets.compare_digest(code,self.code):
+            return False
+        self.authorized.add(sid)
+        return True
+    def release(self,sid):
+        self.authorized.discard(sid)
+
+
 
 class Session:
     """USB session state machine, independent of pyserial and Socket.IO."""
 
-    def __init__(self, port, clock=time.monotonic, control_enabled=False):
+    def __init__(self, port, clock=time.monotonic, control_enabled=False, lan_origin=None):
         self.port = port
         self.control_enabled = control_enabled
+        self.lan_origin = lan_origin
         self.clock = clock
         self.bridge_id = uuid.uuid4().hex
         self.epoch = 0
@@ -92,7 +145,7 @@ class Session:
     def _stop_drive(self):
         self.owner = self.owner_at = None
         self.control_pending = None
-        self.control_queue = ("stop", 0)
+        self.control_queue = ("stop", 0, 0)
 
     def _drive_fresh(self, now):
         return (self.boot is not None and self.hello_id is not None and
@@ -132,17 +185,37 @@ class Session:
                         not (10 <= n["volt"] <= 13) or n["temp_c"] > 55 or n["current_raw"] > 230):
                     return {"ok": False, "error": f'ID {n["id"]} フィードバック異常'}
             self.owner, self.owner_at = sid, now
-            self.control_queue = (op, mask)
+            self.control_queue = (op, mask, 0)
             return {"ok": True}
         if sid != self.owner:
             return {"ok": False, "error": "操作権限なし"}
         if op == "lease":
             self.owner_at = now
             return {"ok": True}
-        if (op not in ("zero", "plus", "minus") or self.control_queue or self.control_pending or
-                drive["mode"] != "holding" or (op != "zero" and drive["mask"] == 31)):
+        if drive["mode"] not in ("holding", "moving"):
             return {"ok": False, "error": "現在の状態では移動できません"}
-        self.control_queue = (op, 0)
+        if op == "target":
+            ch, deg = body.get("ch"), body.get("deg")
+            if (type(ch) is not int or not 0 <= ch < 5 or not drive["mask"] & (1<<ch)
+                    or type(deg) not in (int,float) or not -180 <= deg <= 180 or not math.isfinite(deg)):
+                return {"ok":False,"error":"指令対象または角度が不正です"}
+            lo,hi=RIGHT_LIMITS[ch]
+            # GUI limits are degrees; round inward for sub-count edge difference.
+            raw=round(2048+deg*4096/360)
+            if raw < lo-1 or raw > hi+1:
+                return {"ok":False,"error":"設計可動範囲外"}
+            target=max(lo,min(hi,raw))
+            mask=1<<ch
+            if self.control_queue and self.control_queue[:2] != ("target",mask):
+                return {"ok":False,"error":"別の指令を処理中"}
+            # At most one pending latest target, not a queue of old drag samples.
+            self.control_queue=(op,mask,target)
+            self.owner_at=now  # a valid live target also renews the browser lease
+            return {"ok":True}
+        if (op not in ("zero", "plus", "minus") or self.control_queue or self.control_pending or
+                (op != "zero" and drive["mask"] == 31)):
+            return {"ok": False, "error": "現在の状態では移動できません"}
+        self.control_queue = (op, 0, 0)
         return {"ok": True}
 
     def release(self, sid):
@@ -156,8 +229,8 @@ class Session:
                            (self.control_pending and now - self.control_pending[1] >= 1.5)):
             self._stop_drive()
         # Stop is highest priority and never waits for a command ACK.
-        if self.control_queue:
-            op, mask = self.control_queue
+        if self.control_queue and (self.control_queue[0] == "stop" or not self.control_pending):
+            op, mask, target = self.control_queue
             self.control_queue = None
             req = self._new_id()
             if op == "stop":
@@ -165,7 +238,7 @@ class Session:
             else:
                 self.control_pending = (req, now)
                 if op == "arm": self.last_lease = now
-            return proto.control_frame(req, self.boot, self.hello_id, op, mask)
+            return proto.control_frame(req, self.boot, self.hello_id, op, mask, target)
         if self.owner and (self.last_lease is None or now - self.last_lease >= 0.2):
             self.last_lease = now
             return proto.control_frame(self._new_id(), self.boot, self.hello_id, "lease")
@@ -287,7 +360,7 @@ class Session:
                     expected=len(proto.NODES),
                     nodes=sample["nodes"] if sample else proto.unknown_nodes(),
                     error=self.error, events={"seq": self.event_seq, "lines": list(self.events)})
-        state.update(control_enabled=self.control_enabled, control_owner=self.owner,
+        state.update(control_enabled=self.control_enabled, control_lan_origin=self.lan_origin, control_owner=self.owner,
                      drive=sample["drive"] if sample else None,
                      control_pending=(self.control_queue is not None or self.control_pending is not None or
                                       self.stop_id is not None))
@@ -315,7 +388,7 @@ def read_usb(session, lock, stop):
                         request = session.tick()
                         reopen = session.should_reopen()
                     if reopen:
-                        raise serial.SerialException("No v17 handshake; reopening COM")
+                        raise serial.SerialException("No v18 handshake; reopening COM")
                     if request is not None and device.write(request) != len(request):
                         raise serial.SerialException("Partial USB request write")
                     data = device.read(min(max(device.in_waiting, 1), 1024))
@@ -351,7 +424,11 @@ def main():
         parser.error("Install dependencies: python -m pip install -r link/host/requirements.txt")
 
     enabled = not args.console and os.environ.get("VER002_ENABLE_RIGHT_TEST") == "1"
-    session = Session(args.port, control_enabled=enabled)
+    try:
+        access = ControlAccess(os.environ.get("VER002_LAN_CONTROL_ORIGIN") if enabled else None)
+    except ValueError as exc:
+        parser.error(str(exc))
+    session = Session(args.port, control_enabled=enabled, lan_origin=access.origin)
     lock = threading.Lock()
     stop = threading.Event()
 
@@ -384,7 +461,7 @@ def main():
                 record_error = None
                 row = store.start(name=body.get("name", ""), notes=body.get("notes", ""),
                                   port=args.port, atom_name="CoreS3", mode=state["mode"],
-                                  hello="USB v17 full feedback")
+                                  hello="USB v18 full feedback")
                 record_session = state["session"]
                 return row
         def stop_record():
@@ -405,17 +482,15 @@ def main():
 
         @sio.on("ver002/control")
         def on_control(body):
-            # Explicit opt-in, local desktop origin only. LAN clients retain
-            # the monitor but cannot arm or refresh a motion lease.
-            if (not enabled or request.remote_addr not in ("127.0.0.1", "::1") or
-                    request.headers.get("Origin") not in ("http://localhost:5173", "http://127.0.0.1:5173")):
-                return {"ok": False, "error": "ローカル操作専用"}
             with lock:
+                if not enabled or not access.allowed(request.sid, request.remote_addr, request.headers.get("Origin"), body):
+                    return {"ok": False, "error": "操作許可なし（LANは起動時の操作コードが必要）"}
                 return session.request_control(request.sid, body)
 
         @sio.on("disconnect")
         def on_disconnect(*_):
             with lock:
+                access.release(request.sid)
                 session.release(request.sid)
 
         # Disk-only whitelist. No motor, calibration or USB passthrough.
@@ -453,7 +528,9 @@ def main():
 
     worker = threading.Thread(target=read_usb, args=(session, lock, stop), daemon=True)
     worker.start()
-    print(f"Ver_002 USB v17, {'right-leg test enabled' if enabled else 'read-only'}, {args.port}", flush=True)
+    print(f"Ver_002 USB v18, {'right-leg test enabled' if enabled else 'read-only'}, {args.port}", flush=True)
+    if access.origin:
+        print(f"LAN control {access.origin} — 操作コード: {access.code}", flush=True)
     try:
         if args.console:
             last = None

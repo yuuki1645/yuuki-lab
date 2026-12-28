@@ -80,7 +80,7 @@ int main(int argc, char**) {
     }
     snap.nodes[0] = {11, static_cast<uint8_t>(u::NodeStatus::Ok), 0, 2111, 2112, 120, 100, 123, 44, 35, 1, 0, 0};
     snap.nodes[10].status = static_cast<uint8_t>(u::NodeStatus::Ok);
-    u::ControlRequest motion{u::kVersion, 0x11223345, boot, request.request_id, uint8_t(u::Op::Arm), 31};
+    u::ControlRequest motion{u::kVersion, 0x11223345, boot, request.request_id, uint8_t(u::Op::Arm), 31, 0};
     auto motionFrame = frame(u::kControl, &motion, sizeof(motion));
     int driveCalls = 0;
     auto driveHandler = [&](const u::ControlRequest& got) {
@@ -91,6 +91,7 @@ int main(int argc, char**) {
     for (auto b : motionFrame) parser.feed(b, 253, handler, driveHandler);
     assert(driveCalls == 1);
     snap.drive.fault_ch = 255;
+    for (unsigned ch=0;ch<5;++ch) snap.drive.targets[ch]=u::kNoPosition;
     if (argc > 1) {
         printHex(ping);
         printHex(helloReply);

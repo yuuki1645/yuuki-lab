@@ -98,3 +98,6 @@ cad/out/
 take-view/web/node_modules/
 take-view/web/dist/
 take-view/.venv/
+
+/robot_description/.usd_centered/
+/isaac-sim/.local/

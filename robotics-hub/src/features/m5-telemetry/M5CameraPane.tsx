@@ -34,7 +34,6 @@ export function M5CameraPane({ camera, replaying, replayCamera, playheadSec, pla
   const replaySrc = resolveReplayVideoSrc(camera.baseUrl, replayCamera);
   const showReplay = replaying && Boolean(replaySrc);
   const showReview = !replaying && peekReview && Boolean(camera.reviewSrc);
-  const showLive = !showReplay && !showReview;
 
   const diskWarn = camera.status?.disk?.warning;
   const fps = camera.status?.fps;

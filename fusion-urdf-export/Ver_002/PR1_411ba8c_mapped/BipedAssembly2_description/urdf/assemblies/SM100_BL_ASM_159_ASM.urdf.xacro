@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="SM100_BL_ASM_159_ASM_macro">
+
+  <xacro:macro name="SM100_BL_ASM_159_ASM" params="prefix">
+
+    <!-- Links -->
+    <link name="${prefix}L_Ankle">
+      <inertial>
+        <origin xyz="0.004951 0.052609 0.026460" rpy="0 0 0"/>
+        <mass value="0.346014"/>
+        <inertia ixx="2.726325e-04" ixy="-1.241188e-05" ixz="-1.944786e-07"
+                 iyy="1.452258e-04" iyz="-3.923971e-08" izz="2.790728e-04"/>
+      </inertial>
+      <visual>
+        <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+        <geometry>
+          <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/L_Ankle.dae" scale="1 1 1"/>
+        </geometry>
+        <material name="material"/>
+      </visual>
+      <collision>
+        <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+        <geometry>
+          <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/L_Ankle_collision.stl" scale="0.01 0.01 0.01"/>
+        </geometry>
+      </collision>
+    </link>
+
+    <link name="${prefix}R_Ankle">
+      <inertial>
+        <origin xyz="0.004951 0.052609 0.026460" rpy="0 0 0"/>
+        <mass value="0.346014"/>
+        <inertia ixx="2.726325e-04" ixy="-1.241188e-05" ixz="-1.944786e-07"
+                 iyy="1.452258e-04" iyz="-3.923971e-08" izz="2.790728e-04"/>
+      </inertial>
+      <visual>
+        <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+        <geometry>
+          <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/R_Ankle.dae" scale="1 1 1"/>
+        </geometry>
+        <material name="material"/>
+      </visual>
+      <collision>
+        <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+        <geometry>
+          <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/R_Ankle_collision.stl" scale="0.01 0.01 0.01"/>
+        </geometry>
+      </collision>
+    </link>
+
+  </xacro:macro>
+
+</robot>

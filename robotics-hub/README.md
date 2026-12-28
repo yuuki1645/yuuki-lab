@@ -1,5 +1,10 @@
 # Robotics Hub
 
+**Ver_002 手動操作** は [起動手順](../robot_description/README.md) の3プロセスを起動し、
+[Isaac Sim 専用接続](http://localhost:5173/m5-telemetry?source=isaac) で「脚」を開きます。
+10軸とも直立 0° です。実機の脚への指令は無効です。
+
+
 複数のロボット用フロントエンドツールを **1 つの Vite + React + TypeScript アプリ** にまとめたポータルです。上部ナビでツールを切り替えます。
 
 **履歴について:** かつてリポジトリ直下にあったスタンドアロンプロジェクト（`leg-servo-tuner` / `leg-servo-tuner-react` / `motion-editor-react` / `motion-editor-react-ts`）は、本ハブへの統合後に**ディレクトリごと削除**しました。旧ソースが必要なときは Git の過去コミットを参照してください（ルート [README.md](../README.md) にも記載）。
@@ -76,7 +81,7 @@ npm run dev:m5
 - あわせて [link/host/lab_debug.py](../link/host/lab_debug.py) を起動（Socket.IO 既定 **:8794**、Tk ウィンドウも開く）。中身は [atom-rt/tools/lab_debug.py](../atom-rt/tools/lab_debug.py) と同じプロセス
 - iPad では Hub の **実機テレメトリ（M5）**（`/m5-telemetry`）を開く。機体は CoreS3（USB ver 15）。机上の `rt-usb`（ver 14）も同じ画面につながる
 - タイトル横の **ATOM 手帳** は机上の `rt-usb` 用（`#manual/usb` など。正本は [atom-rt/docs/field-manual](../atom-rt/docs/field-manual/)）。機体の基本は [docs/robot_control.md](../docs/robot_control.md)
-- パッドで踵を動かすとき、実機は上の `dev:m5`（:8794）のまま [link/host/heel_gamepad.py](../link/host/heel_gamepad.py) を足す。シミュの数値を同じ画面に出す日は `dev:m5` を止めて `npm run dev` と [isaac_hub_bridge.py](../robot_description/isaac_hub_bridge.py)（:8795）にする。手順は [docs/heel_teleop.md](../docs/heel_teleop.md)
+- パッドで踵を動かすとき、実機は上の `dev:m5`（:8794）のまま [link/host/heel_gamepad.py](../link/host/heel_gamepad.py) を足す。シミュの数値を同じ画面に出す日は `dev:m5` を止めて `npm run dev` と [isaac_hub_bridge.py](../isaac-sim/isaac_hub_bridge.py)（:8795）にする。手順は [docs/heel_teleop.md](../docs/heel_teleop.md)
 - 先に `atom-rt` で `pip install -r tools/requirements.txt` が必要。`:8794` は 1 プロセスだけ
 
 ### LAN に公開する（同一ネット内の他端末からアクセス）

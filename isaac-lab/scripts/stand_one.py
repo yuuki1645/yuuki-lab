@@ -10,20 +10,23 @@ conda の env_isaaclab は使わない。Isaac Lab 3 のランチャから起動
 窓を出して見る（見た目の確認はこちら）::
 
     cd /d Z:\\Projects\\IsaacLab-3
-    isaaclab.bat -p Z:\\Projects\\yuuki-lab\\robot_description\\stand_one.py --viz kit
+    isaaclab.bat -p Z:\\Projects\\yuuki-lab\\isaac-lab\\scripts\\stand_one.py --viz kit
 
 高さ・傾き・足裏の高さだけを測って終える::
 
-    isaaclab.bat -p Z:\\Projects\\yuuki-lab\\robot_description\\stand_one.py
+    isaaclab.bat -p Z:\\Projects\\yuuki-lab\\isaac-lab\\scripts\\stand_one.py
 """
 
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from isaaclab.app import AppLauncher
 
+_HERE = Path(__file__).resolve().parents[2] / "robot_description"
+sys.path.insert(0, str(_HERE))
 from model_size import SOLE_BELOW_ORIGIN_M
 
 # 直立時、カゴ底（URDF 原点）から足裏まで。1 cm 上から落として、板が床に乗るかを見る。
@@ -35,7 +38,6 @@ JOINT_DAMPING = 2.0
 # サーボのトルク上限。無限トルクで直立を偽らない。
 EFFORT_LIMIT_NM = 14.7
 
-_HERE = Path(__file__).resolve().parent
 URDF_PATH = _HERE / "yuuki_biped.urdf"
 # カゴ固定の .usd_cache とは別。中身は変換結果なので手で編集しない。
 USD_DIR = _HERE / ".usd_float"

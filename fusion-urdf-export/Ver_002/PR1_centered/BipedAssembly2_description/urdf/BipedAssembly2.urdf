@@ -1,0 +1,422 @@
+<?xml version="1.0"?>
+<robot name="BipedAssembly2">
+
+  <!-- Materials -->
+  <material name="material">
+    <color rgba="0.627 0.627 0.627 1.0"/>
+  </material>
+  <material name="Lipo">
+    <color rgba="0.910 0.678 0.137 1.0"/>
+  </material>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.023090 -0.000027 0.036499" rpy="0 0 0"/>
+      <mass value="1.004694"/>
+      <inertia ixx="1.128172e-02" ixy="-3.465100e-07" ixz="6.682508e-05" iyy="1.239380e-03" iyz="-2.591943e-07" izz="1.088773e-02"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 0.000000 0.000000"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/base_link.dae" scale="1 1 1"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 0.000000 0.000000"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/base_link_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="L_Hip">
+    <inertial>
+      <origin xyz="0.000000 -0.032000 -0.026500" rpy="0 0 0"/>
+      <mass value="0.061457"/>
+      <inertia ixx="3.136065e-05" ixy="0.000000e+00" ixz="0.000000e+00" iyy="3.607598e-05" iyz="0.000000e+00" izz="3.136065e-05"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 -0.032000 -0.026500" rpy="-1.570796 -1.570796 0.000000"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Hip.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="material"/>
+    </visual>
+    <collision>
+      <origin xyz="0.000000 -0.032000 -0.026500" rpy="-1.570796 -1.570796 0.000000"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Hip_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="R_Hip">
+    <inertial>
+      <origin xyz="0.000000 0.032000 0.026500" rpy="0 0 0"/>
+      <mass value="0.061457"/>
+      <inertia ixx="3.136065e-05" ixy="0.000000e+00" ixz="0.000000e+00" iyy="3.607598e-05" iyz="0.000000e+00" izz="3.136065e-05"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.032000 0.026500" rpy="1.570796 1.570796 0.000000"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Hip.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="material"/>
+    </visual>
+    <collision>
+      <origin xyz="0.000000 0.032000 0.026500" rpy="1.570796 1.570796 0.000000"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Hip_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="L_Thigh">
+    <inertial>
+      <origin xyz="0.000000 0.151350 0.023137" rpy="0 0 0"/>
+      <mass value="1.018805"/>
+      <inertia ixx="1.186845e-02" ixy="3.423037e-06" ixz="0.000000e+00" iyy="5.040110e-04" iyz="0.000000e+00" izz="1.155030e-02"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.012000 0.086350 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Thigh.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="Lipo"/>
+    </visual>
+    <collision>
+      <origin xyz="0.012000 0.086350 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Thigh_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="R_Thigh">
+    <inertial>
+      <origin xyz="0.000000 0.151350 0.023137" rpy="0 0 0"/>
+      <mass value="1.018805"/>
+      <inertia ixx="1.186845e-02" ixy="3.423037e-06" ixz="0.000000e+00" iyy="5.040110e-04" iyz="0.000000e+00" izz="1.155030e-02"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.012000 0.086350 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Thigh.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="Lipo"/>
+    </visual>
+    <collision>
+      <origin xyz="0.012000 0.086350 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Thigh_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="L_Shin">
+    <inertial>
+      <origin xyz="-0.000017 0.178598 0.024339" rpy="0 0 0"/>
+      <mass value="0.792860"/>
+      <inertia ixx="6.008603e-03" ixy="1.159227e-06" ixz="1.560430e-07" iyy="4.286354e-04" iyz="1.614824e-04" izz="5.719064e-03"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.012000 0.073500 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Shin.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="Lipo"/>
+    </visual>
+    <collision>
+      <origin xyz="0.012000 0.073500 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Shin_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="R_Shin">
+    <inertial>
+      <origin xyz="-0.000017 0.178598 0.024339" rpy="0 0 0"/>
+      <mass value="0.792860"/>
+      <inertia ixx="6.008603e-03" ixy="1.159227e-06" ixz="1.560430e-07" iyy="4.286354e-04" iyz="1.614824e-04" izz="5.719064e-03"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.012000 0.073500 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Shin.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="Lipo"/>
+    </visual>
+    <collision>
+      <origin xyz="0.012000 0.073500 0.046500" rpy="-1.570796 0.000000 1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Shin_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="L_Ankle">
+    <inertial>
+      <origin xyz="0.005961 0.058891 0.026452" rpy="0 0 0"/>
+      <mass value="0.287402"/>
+      <inertia ixx="1.710842e-04" ixy="-1.648913e-06" ixz="-2.083867e-07" iyy="1.090753e-04" iyz="-1.257697e-07" izz="1.973208e-04"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/L_Ankle.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="material"/>
+    </visual>
+    <collision>
+      <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/L_Ankle_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="R_Ankle">
+    <inertial>
+      <origin xyz="0.005961 0.058891 0.026452" rpy="0 0 0"/>
+      <mass value="0.287402"/>
+      <inertia ixx="1.710842e-04" ixy="-1.648913e-06" ixz="-2.083867e-07" iyy="1.090753e-04" iyz="-1.257697e-07" izz="1.973208e-04"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/R_Ankle.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="material"/>
+    </visual>
+    <collision>
+      <origin xyz="0.022000 0.061350 0.026500" rpy="3.141593 0.000000 -1.570796"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/SM100_BL_ASM_159_ASM/R_Ankle_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="L_Foot">
+    <inertial>
+      <origin xyz="0.000000 -0.032691 0.071410" rpy="0 0 0"/>
+      <mass value="0.443012"/>
+      <inertia ixx="3.427723e-03" ixy="0.000000e+00" ixz="0.000000e+00" iyy="4.418198e-03" iyz="3.510095e-05" izz="1.005848e-03"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 -0.032000 -0.071500" rpy="1.570796 0.000000 3.141593"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Foot.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="material"/>
+    </visual>
+    <collision>
+      <origin xyz="0.000000 -0.032000 -0.071500" rpy="1.570796 0.000000 3.141593"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/L_Foot_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <link name="R_Foot">
+    <inertial>
+      <origin xyz="0.000000 0.032691 -0.071410" rpy="0 0 0"/>
+      <mass value="0.443012"/>
+      <inertia ixx="3.427723e-03" ixy="0.000000e+00" ixz="0.000000e+00" iyy="4.418198e-03" iyz="3.510095e-05" izz="1.005848e-03"/>
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.032000 0.071500" rpy="-1.570796 0.000000 3.141593"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Foot.dae" scale="1 1 1"/>
+      </geometry>
+      <material name="material"/>
+    </visual>
+    <collision>
+      <origin xyz="0.000000 0.032000 0.071500" rpy="-1.570796 0.000000 3.141593"/>
+      <geometry>
+        <mesh filename="package://BipedAssembly2_description/meshes/BipedAssembly2/R_Foot_collision.stl" scale="0.01 0.01 0.01"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="left_hip_roll" type="revolute">
+    <parent link="base_link"/>
+    <child link="L_Hip"/>
+    <origin xyz="0.000000 0.105000 0.000000" rpy="1.570796 0.000000 1.570796"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.349066" upper="0.785398" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="right_hip_roll" type="revolute">
+    <parent link="base_link"/>
+    <child link="R_Hip"/>
+    <origin xyz="0.000000 -0.105000 0.000000" rpy="-1.570796 0.000000 1.570796"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.349066" upper="0.785398" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="left_hip_pitch" type="revolute">
+    <parent link="L_Hip"/>
+    <child link="L_Thigh"/>
+    <origin xyz="-0.026500 -0.064000 -0.026500" rpy="3.141593 -1.570796 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-1.919862" upper="0.523599" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="right_hip_pitch" type="revolute">
+    <parent link="R_Hip"/>
+    <child link="R_Thigh"/>
+    <origin xyz="-0.026500 0.064000 0.026500" rpy="0.000000 1.570796 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-1.919862" upper="0.523599" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="left_knee_pitch" type="revolute">
+    <parent link="L_Thigh"/>
+    <child link="L_Shin"/>
+    <origin xyz="0.000000 0.302700 0.000000" rpy="0.000000 0.000000 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="0.000000" upper="2.268928" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="right_knee_pitch" type="revolute">
+    <parent link="R_Thigh"/>
+    <child link="R_Shin"/>
+    <origin xyz="0.000000 0.302700 0.000000" rpy="0.000000 0.000000 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="0.000000" upper="2.268928" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="left_ankle_pitch" type="revolute">
+    <parent link="L_Shin"/>
+    <child link="L_Ankle"/>
+    <origin xyz="0.000000 0.289850 0.000000" rpy="0.000000 0.000000 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.349066" upper="1.570796" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="right_ankle_pitch" type="revolute">
+    <parent link="R_Shin"/>
+    <child link="R_Ankle"/>
+    <origin xyz="0.000000 0.289850 0.000000" rpy="0.000000 0.000000 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.349066" upper="1.570796" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="left_ankle_roll" type="revolute">
+    <parent link="L_Ankle"/>
+    <child link="L_Foot"/>
+    <origin xyz="0.026500 0.076850 0.026500" rpy="3.141593 -1.570796 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.523599" upper="0.349066" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <joint name="right_ankle_roll" type="revolute">
+    <parent link="R_Ankle"/>
+    <child link="R_Foot"/>
+    <origin xyz="0.026500 0.076850 0.026500" rpy="0.000000 -1.570796 0.000000"/>
+    <axis xyz="0.000000 0.000000 1.000000"/>
+    <limit lower="-0.523599" upper="0.349066" effort="4.9" velocity="6.30"/>
+  </joint>
+
+  <!-- ROS 2 control: generated generic system -->
+  <ros2_control name="BipedAssembly2_system" type="system">
+    <hardware>
+      <plugin>mock_components/GenericSystem</plugin>
+      <param name="cmd_topic">sim/BipedAssembly2_system/cmd</param>
+      <param name="state_topic">sim/BipedAssembly2_system/state</param>
+    </hardware>
+
+    <joint name="left_ankle_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="left_ankle_roll">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="left_hip_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="left_hip_roll">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="left_knee_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="right_ankle_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="right_ankle_roll">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="right_hip_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="right_hip_roll">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+    <joint name="right_knee_pitch">
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+  </ros2_control>
+
+</robot>

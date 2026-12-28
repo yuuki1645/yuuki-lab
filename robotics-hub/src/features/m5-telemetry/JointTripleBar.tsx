@@ -13,13 +13,11 @@ import {
 
 type Props = {
   joint: RightLegJoint;
-  /** PWM の物理経路。論理関節の ch とは別 */
   routeLabel: string;
+  torqueSource?: "projected" | "estimated";
+  torqueNm?: number | null;
   cmd: number | null | undefined;
-  /** AS5600 の生角。0〜360°。未読は null */
-  raw: number | null | undefined;
   corr: number | null | undefined;
-  pwmOn: boolean;
   historyCmd: Array<number | null | undefined>;
   historyCorr: Array<number | null | undefined>;
   historyVolt: Array<number | null | undefined>;
@@ -36,11 +34,6 @@ type Props = {
   policyOwned?: boolean;
   /** 補正バーの名前。Isaac では「補正（シミュ）」 */
   corrLabel?: string;
-  /**
-   * SM105BL。生角とズレは出さない。指令バーはドラッグしない。
-   * min/max はバーと右グラフの角度窓。真下 0° が窓の中に入る。
-   */
-  serial?: { min: number; max: number; servoId: number } | null;
   /** この関節のセンサが無い。枠は残し、操作と色だけ落とす */
   inactive?: boolean;
   onSelect: () => void;
@@ -52,7 +45,7 @@ const THUMB_HIT_PX = 28;
 
 /** 指令は人間の可動範囲で止め、0.5° に揃える。表示用の余白までは出さない。 */
 function clampMotion(v: number, min: number, max: number): number {
-  return Math.round(Math.min(max, Math.max(min, v)) * 2) / 2;
+  return Math.min(max, Math.max(min, Math.round(v * 2) / 2));
 }
 
 function pct(v: number, min: number, max: number): number {
@@ -69,20 +62,6 @@ function decadeTicks(min: number, max: number): number[] {
   return ticks;
 }
 
-/** 生角バー。エンコーダは 0〜360° なので、指令バーの 100〜170° とは別スケール */
-const RAW_MIN_DEG = 0;
-const RAW_MAX_DEG = 360;
-
-function pctRaw(v: number): number {
-  const t = (v - RAW_MIN_DEG) / (RAW_MAX_DEG - RAW_MIN_DEG);
-  return Math.min(100, Math.max(0, t * 100));
-}
-
-function fmtDeg(v: number | null | undefined): string {
-  if (typeof v !== "number" || !Number.isFinite(v)) return "—";
-  return `${v.toFixed(1)}°`;
-}
-
 function fmtSigned(v: number | null | undefined): string {
   if (typeof v !== "number" || !Number.isFinite(v)) return "—";
   const sign = v > 0 ? "+" : "";
@@ -91,7 +70,6 @@ function fmtSigned(v: number | null | undefined): string {
 
 /**
  * グラフ上の現在値。整数部を左スペース埋めして小数点位置を固定する。
- * 例: "  40.0 °" / " 135.0 °" / " 230.0 °"
  */
 function fmtLive(
   v: number | null | undefined,
@@ -112,15 +90,14 @@ function fmtLive(
 
 /**
  * 1 関節の指令・生角・ズレ・補正バーとスパークライン。
- * 指令バーはつまみ付近のドラッグのみ。PWM OFF / ロック中は disabled。
  */
 export function JointTripleBar({
   joint,
   routeLabel,
+  torqueSource,
+  torqueNm,
   cmd,
-  raw,
   corr,
-  pwmOn,
   historyCmd,
   historyCorr,
   historyVolt,
@@ -133,25 +110,21 @@ export function JointTripleBar({
   disabled,
   policyOwned = false,
   corrLabel = "補正",
-  serial = null,
   inactive = false,
   onSelect,
   onCommand,
 }: Props) {
-  const serialView = serial != null;
   // ドラッグの端は人間の可動。バーの左右は、その外側 20° まで描く。
   const motion = jointAngleWindow(joint.ch);
   const angleMin = motion.min;
   const angleMax = motion.max;
   const viewMin = motion.min - BAR_PAD_DEG;
   const viewMax = motion.max + BAR_PAD_DEG;
-  // RDS は指令が欠けると中立を仮に出す。SM105BL はフィードバックが無いとき仮の角度を出さない。
   const hasCmd = typeof cmd === "number" && Number.isFinite(cmd);
-  const cmdVal = hasCmd ? cmd : serialView ? null : motion.neutral;
+  const cmdVal = hasCmd ? cmd : null;
   const corrVal = typeof corr === "number" && Number.isFinite(corr) ? corr : null;
-  const rawVal = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
   const err = corrVal != null && cmdVal != null ? corrVal - cmdVal : null;
-  const fmtCmd = serialView ? fmtSigned : fmtDeg;
+  const fmtCmd = fmtSigned;
 
   const [drag, setDrag] = useState<number | null>(null);
   const shownCmd = drag ?? cmdVal;
@@ -205,7 +178,7 @@ export function JointTripleBar({
     <article
       className={
         "m5-jrow" +
-        (serialView ? " m5-jrow--sm105" : "") +
+        " m5-jrow--sm105" +
         (selected && !inactive ? " m5-jrow--on" : "") +
         (inactive ? " m5-jrow--idle" : "")
       }
@@ -218,22 +191,26 @@ export function JointTripleBar({
             <header className="m5-jrow__head">
               <h2>{joint.label}</h2>
               <span>ch{joint.ch}</span>
-              {serialView ? <span className="m5-jrow__kind">SM105BL</span> : null}
+              <span className="m5-jrow__kind">SM105BL</span>
               <span
                 className={
                   "m5-jrow__pwm" +
-                  ((serialView || pwmOn || policyOwned) && !inactive ? " m5-jrow__pwm--on" : "")
+                  (!inactive ? " m5-jrow__pwm--on" : "")
                 }
               >
-                {inactive ? "未接続" : serialView ? "受信中" : policyOwned ? "方策" : pwmOn ? "PWM ON" : "PWM OFF"}
+                {inactive ? "未接続" : policyOwned ? "外部操作" : "受信中"}
               </span>
             </header>
-            {/* 見出しの ch は論理関節。RDS は PWM の出力先、SM105BL は RS485 の ID */}
             <p
               className="m5-jrow__route"
-              title={serialView ? "RS485 のサーボ ID。ドラッグすると目標角を書きます。基準は真下 0° です。" : "PWM の出力先。上の ch は論理関節番号です。"}
+              title="論理関節番号とURDFの指令範囲。全軸0°が中立です。"
             >
               {routeLabel}
+              {torqueSource && (
+                <strong style={{ marginLeft: 12, color: "#c4a7ff", fontVariantNumeric: "tabular-nums" }}>
+                  {torqueSource === "estimated" ? "推定トルク" : "トルク"} 目盛 ±{TORQUE_SCALE_NM} N·m
+                </strong>
+              )}
             </p>
           </div>
           <div className="m5-jrow__bars">
@@ -299,18 +276,7 @@ export function JointTripleBar({
           </BarRow>
             ) : null}
 
-            {!serialView && barOn.raw ? (
-          <BarRow label="生角" value={fmtDeg(rawVal)} color={LEG_BAR.raw}>
-            <div className="m5-bar">
-              <i
-                className="m5-bar__fill m5-bar__fill--hatch-raw"
-                style={{ width: rawVal != null ? `${pctRaw(rawVal)}%` : "0%" }}
-              />
-            </div>
-          </BarRow>
-            ) : null}
-
-            {!serialView && barOn.err ? (
+            {barOn.err ? (
           <BarRow label="ズレ" value={fmtSigned(err)} color={LEG_BAR.err}>
             <div className="m5-barhost">
             <div className="m5-bar m5-bar--err">
@@ -343,7 +309,7 @@ export function JointTripleBar({
             ) : null}
 
             {barOn.corr ? (
-          <BarRow label={corrLabel} value={serialView ? fmtSigned(corrVal) : fmtDeg(corrVal)} color={LEG_BAR.corr}>
+          <BarRow label={corrLabel} value={fmtSigned(corrVal)} color={LEG_BAR.corr}>
             <div className="m5-barhost">
             <div className="m5-bar">
               <i
@@ -368,6 +334,7 @@ export function JointTripleBar({
             </div>
           </BarRow>
             ) : null}
+            {torqueSource && <TorqueBar value={inactive ? null : torqueNm} />}
           </div>
         </div>
 
@@ -509,7 +476,6 @@ function PlotLiveReadout({
 /**
  * 可動範囲の外側 20° を、バーの直下にある細い赤線で示す。
  * 左端から下限までと、上限から右端まで。正常に動かせる区間には線を引かない。
- * 同じ高さの中立位置に緑丸を置く。RDS は 135°、SM105BL は 0°。
  * バー本体は角丸のまま残すため、線と丸はトラックの外（m5-barhost）に置く。
  */
 function DangerRails({
@@ -585,6 +551,32 @@ function AngleScale({
         title="中立"
       />
     </>
+  );
+}
+
+// PR1_centered URDF effort, shared across all ten joints. Display scale only.
+const TORQUE_SCALE_NM = 4.9;
+
+function TorqueBar({ value }: { value: number | null | undefined }) {
+  const nm = value != null && Number.isFinite(value) ? value : null;
+  const offset = Math.max(-1, Math.min(1, (nm ?? 0) / TORQUE_SCALE_NM)) * 50;
+  const over = nm != null && Math.abs(nm) > TORQUE_SCALE_NM;
+  const formatted = nm == null ? "—" : (nm > 0 ? "+" : "") + nm.toFixed(2);
+  const description = nm == null ? "トルク未取得" : `${formatted} N·m${over ? "（表示範囲外）" : ""}`;
+  return (
+    <BarRow label="トルク" value={formatted} color="#c4a7ff">
+      <div className="m5-bar" role="img" aria-label={description} title={description}>
+        {nm != null && (
+          <i className="m5-bar__fill" style={{
+            left: `${50 + Math.min(0, offset)}%`,
+            width: `${Math.abs(offset)}%`,
+            background: "repeating-linear-gradient(120deg, #9562df 0 5px, #bb94fa 5px 9px)",
+          }} />
+        )}
+        <i style={{ position: "absolute", inset: "0 auto 0 50%", width: 2, background: "#e1d5ff" }} />
+        {over && <i style={{ position: "absolute", inset: offset < 0 ? "0 auto 0 0" : "0 0 0 auto", width: 4, background: "#ffc857" }} />}
+      </div>
+    </BarRow>
   );
 }
 

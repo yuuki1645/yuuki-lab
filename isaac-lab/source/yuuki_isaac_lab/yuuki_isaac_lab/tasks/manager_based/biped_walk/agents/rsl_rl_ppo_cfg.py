@@ -44,3 +44,12 @@ class BipedWalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         desired_kl=0.01,
         max_grad_norm=1.0,
     )
+
+
+@configclass
+class BipedWalkVer002PPORunnerCfg(BipedWalkPPORunnerCfg):
+    """旧機体の checkpoint / W&B run を、新機体の既定値として探さない。"""
+
+    # The previous Ver_002 policy used the opposite sign on four joints.
+    experiment_name = "yuuki_biped_walk_ver002_centered"
+    wandb_project = "yuuki_biped_walk_ver002"

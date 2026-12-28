@@ -1,5 +1,5 @@
 import type { M5Frame, M5PolicyObs } from "./types";
-import { LEG_ROWS, isSm105Channel, jointAngleWindow, legJoint } from "./rightLeg";
+import { LEG_ROWS, jointAngleWindow, legJoint } from "./rightLeg";
 
 type Props = {
   frame: M5Frame;
@@ -38,7 +38,7 @@ function at(values: Array<number | null> | undefined, index: number): number | n
 
 /**
  * 方策の 0 rad は、橋がすでに画面の度へ直して cmd / corr に入れている。
- * RDS51150 の直立は 135°、SM105BL の直立は 0°。ここでは足し引きしない。
+ * 全軸の直立は 0°。ここでは足し引きしない。
  */
 function fromNeutral(ch: number, deg: number | null): string {
   if (deg == null) return "—";
@@ -67,7 +67,7 @@ export function PolicyObservePanel({ frame }: Props) {
         <h2>方策が見ている量</h2>
         <p>
           体の前が +x、左が +y、上が +z です。関節は方策の中では直立が 0 rad
-          で、画面では RDS51150 を 135°、ひざとかかとピッチを 0° にしています。プラスの向きは関節バーと同じです。
+          で、画面では 全軸を 0° にしています。プラスの向きは関節バーと同じです。
         </p>
       </header>
       <div className="m5-pol__grid">
@@ -320,7 +320,7 @@ function TargetCell({
   corr: number | null;
   raw: number | null;
 }) {
-  const neutralName = isSm105Channel(ch) ? "0°" : "135°";
+  const neutralName = "0°";
   return (
     <div className={"m5-pol__cell" + (upright(ch, cmd) ? " m5-pol__cell--upright" : "")}>
       <strong>{fmtDeg(cmd)}</strong>

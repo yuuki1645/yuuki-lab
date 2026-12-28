@@ -14,7 +14,9 @@ export default defineConfig({
   // 現場手帳の Markdown は robotics-hub の外（atom-rt）にある。
   server: {
     fs: {
-      allow: [searchForWorkspaceRoot(process.cwd()), atomManualDir],
+      allow: [searchForWorkspaceRoot(process.cwd()), atomManualDir,
+        path.resolve(__dirname, "../fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf"),
+      ],
     },
   },
 });

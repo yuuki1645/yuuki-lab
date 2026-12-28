@@ -84,41 +84,17 @@ python robot_description/generate_urdf.py
 
 ## Hub から関節を動かす
 
-実機の日とシミュの日は分けます。両方は同時に起動しません。
-
-実機の日は、今までどおり Hub だけです。Isaac は起動しません。
-
-```powershell
-cd Z:\Projects\yuuki-lab\robotics-hub
-npm run dev:m5
-```
-
-ブラウザは **実機テレメトリ（M5）** の「脚」タブです。左列は実機に脚が無いので暗いまま、右列が今までどおり動きます。
-
-シミュの日は、`isaac-sim.bat` と `npm run dev:m5` は使いません。プロセスは3つです。
-
-```powershell
-cd Z:\Projects\yuuki-lab\robotics-hub
-npm run dev
-
-python Z:\Projects\yuuki-lab\robot_description\isaac_hub_bridge.py
-
-C:\isaacsim\python.bat Z:\Projects\yuuki-lab\robot_description\isaac_hub_play.py
-```
-
-橋は Hub 用の Python（`flask-socketio` が入っているもの）で起動します。`C:\isaacsim` にはパッケージを入れません。再生スクリプトが Isaac Sim の窓を開きます。画面は同じ「脚」タブで、`:8794` が無いので `:8795` の橋へつながります。135° が直立です。電圧・電流は暗いまま残ります。PWM ON のあと、バーのつまみを掴むと関節が追います。
-
-足裏は、アルミ板と床の接触を四隅の kg（各 2 kg で頭打ち）に分配して、左右とも同じ欄に出します。実機は右足だけなので、実機の日は左足裏が「未検出」のままです。カゴは地面に固定したままなので、画面に出る荷重はロボット全体の体重ではなく、脚が床を押した力です。足首を傾けると、下げた隅が大きくなります。
+[Isaac Sim の起動・操作](../isaac-sim/README.md)
 
 ## Isaac Lab や sim-to-real で使うとき
 
-歩行の学習タスクは `YuukiLab-BipedWalk-v0` です。読む URDF は Fusion の `BipedAssembly.urdf` です。この箱モデルは、手動の踵操作がまだ使います。学習用の USD は `fusion-urdf-export/.usd_walk` で、カゴは固定しません。Hub 再生のキャッシュはカゴ固定なので、学習には使いません。
+歩行の学習タスクは `YuukiLab-BipedWalk-v0` です。読む URDF は Fusion の `BipedAssembly.urdf` です。この箱モデルは、手動の踵操作がまだ使います。学習用の USD は `fusion-urdf-export/.usd_walk` で、カゴは固定しません。Hub 再生のキャッシュは手動検証用で、学習には使いません。
 
 conda の `env_isaaclab` は使いません。Isaac Lab 3 から起動します。
 
 ```powershell
 cd Z:\Projects\IsaacLab-3
-isaaclab.bat -p Z:\Projects\yuuki-lab\robot_description\stand_one.py --viz kit
+isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\stand_one.py --viz kit
 ```
 
 窓が開き、脚を伸ばした姿勢（全関節 0）を数秒保ちます。閉じるまでシミュレーションは続きます。コンソールに、カゴ底の高さ・カゴの上方向・左右の足裏の高さが 1 秒ごとに出ます。足裏が床に乗った直立なら、カゴ底は約 0.640 m、足裏は 0 m 付近です。
@@ -131,4 +107,4 @@ isaaclab.bat -p Z:\Projects\yuuki-lab\robot_description\stand_one.py --viz kit
 
 ## ゲームパッドで踵を動かす
 
-この README の `isaac_hub_play.py` は、画面のバーで関節を追わせる起動です。スティックで左右の踵を動かす起動（`env_isaaclab` と `manual_heel_teleop.py`、実機は `link/host/heel_gamepad.py`）は [docs/heel_teleop.md](../docs/heel_teleop.md) です。実機の `:8794` と、この橋の `:8795` は同時に画面へ出しません。
+[Isaac Sim](../isaac-sim/README.md) の `isaac_hub_play.py` は、画面のバーで関節を追わせる起動です。スティックで左右の踵を動かす起動（`env_isaaclab` と `manual_heel_teleop.py`、実機は `link/host/heel_gamepad.py`）は [docs/heel_teleop.md](../docs/heel_teleop.md) です。実機の `:8794` と、この橋の `:8795` は同時に画面へ出しません。

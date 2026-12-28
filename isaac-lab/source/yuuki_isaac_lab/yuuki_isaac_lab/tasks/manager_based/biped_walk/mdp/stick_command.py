@@ -22,12 +22,14 @@ _STICK_DEAD_ZONE = 0.15
 class StickWalkCommand(SlowWalkVelocityCommand):
     """左スティックの奥を、0〜0.2 m/s の前進指令にする。"""
 
+    enable_legacy_hub = True
+
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
         self._gamepad = None
         self._last_print_vx = -1.0
         # 画面のスティック図へ、指の位置と方策への速度を渡す。橋が無くても再生は続ける。
-        self._hub = HubPlayLink()
+        self._hub = HubPlayLink() if self.enable_legacy_hub else None
         self._stick = _idle_stick()
         # ウィンドウのゲームパッド 0 を読む。無いときは 0 m/s のまま再生する。
         try:
@@ -61,7 +63,8 @@ class StickWalkCommand(SlowWalkVelocityCommand):
         if self._gamepad is None:
             self.vel_command_b[:] = 0.0
             self._stick = _idle_stick()
-            self._hub.publish(self._env, self._stick)
+            if self._hub is not None:
+                self._hub.publish(self._env, self._stick)
             return
         # advance は (前後, 左右, ヨー)。奥が正、手前が負。左右は ±1。
         raw = self._gamepad.advance().to(device=self.device)
@@ -85,7 +88,14 @@ class StickWalkCommand(SlowWalkVelocityCommand):
         if abs(vx - self._last_print_vx) >= 0.01:
             self._last_print_vx = vx
             print(f"stick_vx {vx:.2f}", flush=True)
-        self._hub.publish(self._env, self._stick)
+        if self._hub is not None:
+            self._hub.publish(self._env, self._stick)
+
+
+class Ver002StickWalkCommand(StickWalkCommand):
+    """新機体のテレメトリを旧 RDS 混在機の Hub / ログへ流さない。"""
+
+    enable_legacy_hub = False
 
 
 def _idle_stick() -> dict:

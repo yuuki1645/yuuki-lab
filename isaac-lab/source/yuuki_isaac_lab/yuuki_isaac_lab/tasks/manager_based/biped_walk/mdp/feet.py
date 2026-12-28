@@ -37,6 +37,7 @@ def foot_corner_kg(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg,
     sole_cfg: SceneEntityCfg,
+    foot_frames=None,
 ) -> torch.Tensor:
     """左右4隅の kg。形は (環境数, 8)。
 
@@ -56,7 +57,7 @@ def foot_corner_kg(
     sole_pos = robot.data.body_link_pos_w.torch[:, sole_ids, :]
     sole_quat = robot.data.body_link_quat_w.torch[:, sole_ids, :]
 
-    total, x_cop, y_cop = _sole_load(force_w, point_w, sole_pos, sole_quat)
+    total, x_cop, y_cop = _sole_load(force_w, point_w, sole_pos, sole_quat, foot_frames)
     left = corner_newtons(total[:, 0], x_cop[:, 0], y_cop[:, 0], PLATE_HALF_X_M, PLATE_HALF_Y_M)
     right = corner_newtons(total[:, 1], x_cop[:, 1], y_cop[:, 1], PLATE_HALF_X_M, PLATE_HALF_Y_M)
     return torch.cat((_to_kg(left), _to_kg(right)), dim=-1)
@@ -66,9 +67,10 @@ def stance_load_kg(
     env: ManagerBasedRLEnv,
     sensor_cfg: SceneEntityCfg,
     sole_cfg: SceneEntityCfg,
+    foot_frames=None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """報酬用。左右の合計 kg と、足裏座標の圧力中心 x [m] を返す。"""
-    corners = foot_corner_kg(env, sensor_cfg, sole_cfg)
+    corners = foot_corner_kg(env, sensor_cfg, sole_cfg, foot_frames)
     left = corners[:, 0:4]
     right = corners[:, 4:8]
     left_sum = left.sum(dim=-1)
@@ -85,6 +87,7 @@ def _sole_load(
     point_w: torch.Tensor,
     sole_pos: torch.Tensor,
     sole_quat: torch.Tensor,
+    foot_frames=None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """ワールドの接触を足裏座標へ移し、上向き成分の合計と圧力中心を返す。
 
@@ -97,13 +100,32 @@ def _sole_load(
     origin = sole_pos.reshape(flat, 3).unsqueeze(1).expand(flat, count_filter, 3).reshape(-1, 3)
     force_local = math_utils.quat_apply_inverse(quat, force_w.reshape(-1, 3))
     point_local = math_utils.quat_apply_inverse(quat, point_w.reshape(-1, 3) - origin)
-    # リンクの +Y は下なので、床が板を押す上向きは -Y。
-    # 板の座標は、前が x（リンクの -Z）、左が y（リンクの +X）。
-    center_x = _PLATE_CENTER_LINK_M[0]
-    center_z = _PLATE_CENTER_LINK_M[2]
-    normal = (-force_local[:, 1]).clamp(min=0.0).reshape(count_env, count_foot, count_filter)
-    forward = (center_z - point_local[:, 2]).reshape(count_env, count_foot, count_filter)
-    left = (point_local[:, 0] - center_x).reshape(count_env, count_foot, count_filter)
+    if foot_frames is not None:
+        # Ver_002 は足リンクの向きが左右で違う。ゼロ姿勢で計測した各足の
+        # 中心・前・左・上をリンク座標系で使い、任意姿勢でも同じ四隅を返す。
+        frames = force_local.new_tensor(foot_frames)
+        force_local = force_local.reshape(count_env, count_foot, count_filter, 3)
+        point_local = point_local.reshape(count_env, count_foot, count_filter, 3)
+        center, front_axis, left_axis, up_axis = (
+            frames[None, :, i, None, :] for i in range(4)
+        )
+        valid = torch.isfinite(force_local).all(dim=-1) & torch.isfinite(point_local).all(dim=-1)
+        normal = (force_local * up_axis).sum(dim=-1).clamp(min=0.0)
+        relative = point_local - center
+        forward = (relative * front_axis).sum(dim=-1)
+        left = (relative * left_axis).sum(dim=-1)
+        # 無接触時の NaN 座標が 0 N * NaN で観測に混ざらないようにする。
+        normal = torch.where(valid, normal, torch.zeros_like(normal))
+        forward = torch.where(valid, forward, torch.zeros_like(forward))
+        left = torch.where(valid, left, torch.zeros_like(left))
+    else:
+        # リンクの +Y は下なので、床が板を押す上向きは -Y。
+        # 板の座標は、前が x（リンクの -Z）、左が y（リンクの +X）。
+        center_x = _PLATE_CENTER_LINK_M[0]
+        center_z = _PLATE_CENTER_LINK_M[2]
+        normal = (-force_local[:, 1]).clamp(min=0.0).reshape(count_env, count_foot, count_filter)
+        forward = (center_z - point_local[:, 2]).reshape(count_env, count_foot, count_filter)
+        left = (point_local[:, 0] - center_x).reshape(count_env, count_foot, count_filter)
     xy = torch.stack((forward, left), dim=-1)
     total = normal.sum(dim=-1)
     weight = normal.unsqueeze(-1)

@@ -133,9 +133,10 @@ def stance_contact(
     sensor_cfg: SceneEntityCfg,
     sole_cfg: SceneEntityCfg,
     command_name: str,
+    foot_frames=None,
 ) -> torch.Tensor:
     """接地すべき足に荷重があり、遊脚が床を押していないほど正。止まれのあいだは 0。"""
-    left_kg, right_kg, _, _ = stance_load_kg(env, sensor_cfg, sole_cfg)
+    left_kg, right_kg, _, _ = stance_load_kg(env, sensor_cfg, sole_cfg, foot_frames)
     # tanh(2 kg) はほぼ 1。満量で頭打ちしたセンサでも、接地の有無は残る。
     left = torch.tanh(left_kg)
     right = torch.tanh(right_kg)
@@ -150,9 +151,10 @@ def heel_to_toe(
     sensor_cfg: SceneEntityCfg,
     sole_cfg: SceneEntityCfg,
     command_name: str,
+    foot_frames=None,
 ) -> torch.Tensor:
     """接地中の圧力中心が、かかとからつま先へ半周期で進むほど 1。止まれのあいだは 0。"""
-    left_kg, right_kg, left_x, right_x = stance_load_kg(env, sensor_cfg, sole_cfg)
+    left_kg, right_kg, left_x, right_x = stance_load_kg(env, sensor_cfg, sole_cfg, foot_frames)
     angle = phase_angle(env)
     # 右接地は 0〜π、左接地は π〜2π。半周期の進みを 0〜1 にする。
     right_stance = torch.sin(angle) >= 0.0
@@ -167,7 +169,7 @@ def heel_to_toe(
     return score * _gait_enabled(env, command_name)
 
 
-def feet_lateral_gap_m(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+def feet_lateral_gap_m(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, centers_link=None) -> torch.Tensor:
     """カゴから見た、左足の左右位置から右足の左右位置を引いた差（m）。
 
     asset_cfg.body_ids は左足、右足の順。開いて並んでいれば正、重なれば 0 付近、交差すれば負。
@@ -175,7 +177,14 @@ def feet_lateral_gap_m(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) -> tor
     """
     robot: Articulation = env.scene[asset_cfg.name]
     # 足リンク原点。板の中心は足から前と下にずれているが、左右のずれは 0 なので、間隔は原点で足りる。
-    foot_pos_w = robot.data.body_pos_w.torch[:, asset_cfg.body_ids, :]
+    if centers_link is None:
+        foot_pos_w = robot.data.body_pos_w.torch[:, asset_cfg.body_ids, :]
+    else:
+        # Ver_002 は左右の足リンク座標が違う。板の下面中心の世界位置を計算する。
+        foot_pos_w = robot.data.body_link_pos_w.torch[:, asset_cfg.body_ids, :]
+        foot_quat_w = robot.data.body_link_quat_w.torch[:, asset_cfg.body_ids, :]
+        offset = foot_pos_w.new_tensor(centers_link).unsqueeze(0).expand_as(foot_pos_w)
+        foot_pos_w = foot_pos_w + quat_apply(foot_quat_w, offset)
     root_pos_w = robot.data.root_pos_w.torch
     root_quat_w = robot.data.root_quat_w.torch
     delta_w = foot_pos_w - root_pos_w[:, None, :]
@@ -192,6 +201,7 @@ def feet_apart(
     asset_cfg: SceneEntityCfg,
     target_y_m: float = TARGET_FEET_GAP_M,
     plate_width_m: float = PLATE_WIDTH_Y_M,
+    centers_link=None,
 ) -> torch.Tensor:
     """板の内側が約 4 cm 空くと 1。接すると 0。重なった深さに比例してマイナス。
 
@@ -200,7 +210,7 @@ def feet_apart(
     重みが 1 なら、板が深く重なったまま進むより、開いて立つ方が点になる。
     広い側は加点のまま下げる。目標より内側すき間がさらに 8 cm 広いところで約 0.5。
     """
-    gap_m = feet_lateral_gap_m(env, asset_cfg)
+    gap_m = feet_lateral_gap_m(env, asset_cfg, centers_link)
     delta = gap_m - target_y_m
     # 内側 4 cm。この幅を 1 点の単位にする。
     inner_target_m = target_y_m - plate_width_m

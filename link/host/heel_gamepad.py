@@ -42,7 +42,14 @@ _HUB = _REPO / "robot_description"
 if str(_HUB) not in sys.path:
     sys.path.insert(0, str(_HUB))
 
-from hub_link import deg_to_rad, rad_to_deg  # noqa: E402
+# Hardware gamepad calibration stays local to the firmware path until its migration.
+def deg_to_rad(deg):
+    return float(np.deg2rad(deg - 135.0))
+
+
+def rad_to_deg(rad):
+    return float(np.rad2deg(rad) + 135.0)
+
 
 # ファームが受ける指令。これより外はボードへ届かない。
 _SERVO_MIN_DEG = 40.0

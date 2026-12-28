@@ -23,6 +23,8 @@ from pathlib import Path
 
 import torch
 
+from yuuki_isaac_lab.hub_torque import estimated_torque_nm
+
 import isaaclab.utils.math as math_utils
 from isaaclab.assets import Articulation
 from isaaclab.sensors import ContactSensor
@@ -111,6 +113,8 @@ class HubTelemetry:
             payload = {
                 "op": "joints",
                 "rad": measured,
+                "torque_source": "estimated",
+                "torque_nm": estimated_torque_nm(robot, _HUB_JOINTS),
                 "cmd_rad": commanded,
                 "sim_time": float(sim_time),
                 # 歩行の左スティックとは別。画面が「方策への前進」と読まないための印。

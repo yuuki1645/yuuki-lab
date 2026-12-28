@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from yuuki_isaac_lab.hub_torque import estimated_torque_nm
+
 import isaaclab.envs.mdp as isaac_mdp
 from isaaclab.managers import SceneEntityCfg
 
@@ -233,6 +235,8 @@ class HubPlayLink:
         payload = {
             "op": "joints",
             "rad": measured,
+            "torque_source": "estimated",
+            "torque_nm": estimated_torque_nm(env.scene["robot"], _HUB_JOINTS),
             "cmd_rad": commanded,
             "sim_time": elapsed,
             "foot": _foot_sample(self._corners(env, side="right"), self._seq),

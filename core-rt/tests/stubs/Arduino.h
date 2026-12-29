@@ -10,6 +10,7 @@ public:
     void setTxBufferSize(size_t) {}
     void setTxTimeoutMs(unsigned) {}
     int availableForWrite() { return 4096; }
+    explicit operator bool() const { return false; } // no USB host
     void begin(uint32_t, int, int, int) {}
     void begin(uint32_t) {}
     int available() { return 0; }
@@ -20,6 +21,7 @@ public:
     void println(const char* = "") {}
 };
 extern HardwareSerial Serial;
+void neopixelWrite(uint8_t pin, uint8_t red, uint8_t green, uint8_t blue);
 inline uint32_t millis() { static uint32_t now = 0; return ++now; }
 inline void delayMicroseconds(unsigned) {}
 inline void delay(unsigned) {}

@@ -15,6 +15,20 @@ static HardwareSerial gBus(1);
 static FtBus gFt;
 static bool gReady = false;
 
+// Built-in front RGB LED, independent of ADS1115 and the RS485 master.
+// Use the ESP32 Arduino RMT-backed LED driver (no extra library).
+static constexpr uint8_t kStatusLed = 35;
+static constexpr uint32_t kBlinkIntervalMs = 500;
+static bool gLedOn = false;
+static uint32_t gLedAt = 0;
+
+static void updateHeartbeat(uint32_t now) {
+    if (uint32_t(now - gLedAt) < kBlinkIntervalMs) return;
+    gLedAt = now;
+    gLedOn = !gLedOn;
+    neopixelWrite(kStatusLed, 0, gLedOn ? 32 : 0, 0);
+}
+
 struct AdcIo {
     bool probe(uint8_t addr) {
         Wire.beginTransmission(addr);
@@ -42,8 +56,11 @@ static AdcIo gIo;
 static foot_adc::Sampler<AdcIo> gAdc(gIo);
 
 void setup() {
+    Serial.setTxTimeoutMs(20);
     Serial.begin(115200);
+    neopixelWrite(kStatusLed, 0, 0, 0);
     if (!ftBuilderOk()) {
+        neopixelWrite(kStatusLed, 32, 0, 0);
         Serial.println("@err ft_checksum; RS485 not started");
         return;
     }
@@ -51,6 +68,9 @@ void setup() {
     Wire.begin(kSda, kScl, 100000);
     Wire.setTimeOut(5);
     gReady = true;
+    gLedOn = true;
+    gLedAt = millis();
+    neopixelWrite(kStatusLed, 0, 32, 0);
     Serial.printf("@hello name=ver002-foot-voltage id=%u sda=%d scl=%d vdd_mv=5000\n",
                   kMyId, kSda, kScl);
 }
@@ -64,9 +84,10 @@ void loop() {
     // cannot accept them so the foot can operate with no USB host.
     static uint32_t logAt = 0;
     const uint32_t now = millis();
+    updateHeartbeat(now);
     if (uint32_t(now-logAt) >= 1000) {
         logAt = now;
-        if (Serial.availableForWrite() >= 140) {
+        if (Serial && Serial.availableForWrite() >= 140) {
             if (gAdc.sample.fresh(now)) Serial.printf("@adc id=%u addr=0x%02X status=ok A0_mV=%u A1_mV=%u A2_mV=%u A3_mV=%u\n", kMyId, gAdc.address(),
                 gAdc.sample.mv[0], gAdc.sample.mv[1], gAdc.sample.mv[2], gAdc.sample.mv[3]);
             else Serial.printf("@adc id=%u status=%s\n", kMyId, gAdc.error());

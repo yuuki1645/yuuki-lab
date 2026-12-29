@@ -11,3 +11,4 @@ public:
     int read() { return 0; }
 };
 extern TwoWire Wire1;
+extern TwoWire Wire;

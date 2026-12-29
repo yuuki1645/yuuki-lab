@@ -1,13 +1,13 @@
 # 足裏 ATOMS3 Lite — Ver_002
 
-A131 と一緒に CoreS3 の単一 RS485 バスに接続する。
-右 ID 19 / 左 ID 29。現段階は FT-SCS PING と識別用 READ 応答のみ。
-ADS1115 / DF9-40 の実圧読み取りは今後実装する。旧 I2C マスター／スレーブは廃止。
+A131 と一緒に CoreS3 の単一 RS485 バスに接続する。右 ID 19 / 左 ID 29。
+Grove の ADS1115 で片足4点の DF9-40 の分圧電圧を測定し、FT-SCS の PING / READ に応答する。
+旧 I2C マスター／スレーブおよび識別のみのファームは廃止。歩行用荷重換算はまだ行わない。
 
 ```powershell
-pio run -e rs485-id-right
-pio run -e rs485-id-left
+pio run -e rs485-foot-right
+pio run -e rs485-foot-left
 ```
 
-書き込みは正しいボードと ID を確認して各コマンドに `-t upload` を付ける。
-[配線と ID](../docs/ver002_wiring.md)。
+対象ボードと左右を確認して `-t upload` を付ける。今回の右足試験では右だけを書き込む。
+[足圧試験の手順・レジスタ・配線](../docs/ver002_foot_voltage.md)。

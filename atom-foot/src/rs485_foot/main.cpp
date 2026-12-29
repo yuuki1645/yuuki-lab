@@ -1,0 +1,76 @@
+/** ATOMS3 Lite / A131: 5 V ADS1115 and DF9-40, FT-SCS foot endpoint. */
+#include <Arduino.h>
+#include <Wire.h>
+#include "ads1115_foot.hpp"
+
+#ifndef VER002_FOOT_INDEX
+#error "Select rs485-foot-right or rs485-foot-left"
+#endif
+static_assert(VER002_FOOT_INDEX == 0 || VER002_FOOT_INDEX == 1, "invalid foot side");
+static constexpr uint8_t kMyId = ver002::footId(VER002_FOOT_INDEX);
+static_assert(ver002::kBaud == kFtBaud, "bus baud must agree");
+// Grove yellow GPIO2 = SCL, white GPIO1 = SDA (standard I2C cable).
+static constexpr int kSda = 1, kScl = 2;
+static HardwareSerial gBus(1);
+static FtBus gFt;
+static bool gReady = false;
+
+struct AdcIo {
+    bool probe(uint8_t addr) {
+        Wire.beginTransmission(addr);
+        return Wire.endTransmission(true) == 0;
+    }
+    bool writeReg(uint8_t addr, uint8_t reg, uint16_t value) {
+        Wire.beginTransmission(addr);
+        Wire.write(reg);
+        Wire.write(uint8_t(value >> 8));
+        Wire.write(uint8_t(value));
+        return Wire.endTransmission(true) == 0;
+    }
+    bool readReg(uint8_t addr, uint8_t reg, uint16_t& value) {
+        Wire.beginTransmission(addr);
+        Wire.write(reg);
+        if (Wire.endTransmission(false) != 0) return false;
+        if (Wire.requestFrom(static_cast<int>(addr), 2) != 2) return false;
+        const int high = Wire.read(), low = Wire.read();
+        if (high < 0 || low < 0) return false;
+        value = (uint16_t(high) << 8) | uint16_t(low);
+        return true;
+    }
+};
+static AdcIo gIo;
+static foot_adc::Sampler<AdcIo> gAdc(gIo);
+
+void setup() {
+    Serial.begin(115200);
+    if (!ftBuilderOk()) {
+        Serial.println("@err ft_checksum; RS485 not started");
+        return;
+    }
+    gFt.begin(&gBus, 5, 6);  // A131 RX/TX; Grove remains available for I2C
+    Wire.begin(kSda, kScl, 100000);
+    Wire.setTimeOut(5);
+    gReady = true;
+    Serial.printf("@hello name=ver002-foot-voltage id=%u sda=%d scl=%d vdd_mv=5000\n",
+                  kMyId, kSda, kScl);
+}
+void loop() {
+    if (!gReady) { delay(1000); return; }
+    FtPacket packet;
+    while (gFt.pollForMe(kMyId, &packet))
+        ver002::handleFootVoltage(gFt, kMyId, packet, gAdc.sample, millis());
+    gAdc.tick(millis());
+    // Local diagnostics only. No unsolicited bytes on RS485. Skip logs if USB
+    // cannot accept them so the foot can operate with no USB host.
+    static uint32_t logAt = 0;
+    const uint32_t now = millis();
+    if (uint32_t(now-logAt) >= 1000) {
+        logAt = now;
+        if (Serial.availableForWrite() >= 140) {
+            if (gAdc.sample.fresh(now)) Serial.printf("@adc id=%u addr=0x%02X status=ok A0_mV=%u A1_mV=%u A2_mV=%u A3_mV=%u\n", kMyId, gAdc.address(),
+                gAdc.sample.mv[0], gAdc.sample.mv[1], gAdc.sample.mv[2], gAdc.sample.mv[3]);
+            else Serial.printf("@adc id=%u status=%s\n", kMyId, gAdc.error());
+        }
+    }
+    delay(1);
+}

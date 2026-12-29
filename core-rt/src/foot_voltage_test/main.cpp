@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "diagnostic.hpp"
+#include "df9_force.hpp"
 
 static HardwareSerial gBus(1);
 static FtBus gFt;
@@ -14,6 +15,14 @@ static bool gReady = false;
 static const char* gSetupError = "not_initialized";
 static uint32_t gCycle = 0;
 static uint32_t gServoRx[5]{}, gPingRx = 0, gIdentityRx = 0, gVoltageRx = 0;
+// The DF9-40 divider is powered by Port A's nominal 5V, not the old 3.3V.
+static constexpr float kFootExcitationV = 5.0f;
+static float forceKg(uint16_t mv) {
+    return df9VoltageToForceKg(mv / 1000.0f, kFootExcitationV);
+}
+static const char* limitMark(float kg) {
+    return kg >= kDf9ForceMaxKg ? "+" : "";
+}
 static constexpr uint16_t kBg = 0x0841, kPanel = 0x10a3, kWhite = 0xffff;
 static constexpr uint16_t kGreen = 0x07ef, kAmber = 0xfd20, kRed = 0xf986, kDim = 0x94b2;
 
@@ -44,13 +53,22 @@ static void draw(const foot_diag::Sweep& s) {
     }
     snprintf(line, sizeof(line), "PING:%s(%lu) ID:%s(%lu)", foot_diag::name(s.ping.status), (unsigned long)gPingRx, foot_diag::name(s.identity.status), (unsigned long)gIdentityRx);
     row(125, line, color(s.identity.status));
-    snprintf(line, sizeof(line), "ADC:%s  rx:%lu", foot_diag::name(s.voltage.status), (unsigned long)gVoltageRx);
-    row(139, line, color(s.voltage.status));
     if (s.sample.valid) {
-        snprintf(line, sizeof(line), "A0 %4u  A1 %4u mV", s.sample.mv[0], s.sample.mv[1]); row(153, line, kGreen, 2);
-        snprintf(line, sizeof(line), "A3 %4u  A2 %4u mV", s.sample.mv[3], s.sample.mv[2]); row(173, line, kGreen, 2);
+        const float a0 = forceKg(s.sample.mv[0]), a1 = forceKg(s.sample.mv[1]);
+        const float a2 = forceKg(s.sample.mv[2]), a3 = forceKg(s.sample.mv[3]);
+        const bool limited = a0 >= kDf9ForceMaxKg || a1 >= kDf9ForceMaxKg ||
+                             a2 >= kDf9ForceMaxKg || a3 >= kDf9ForceMaxKg;
+        snprintf(line, sizeof(line), "ADC:ok rx:%lu  EST sum:%s%.2f kg",
+                 (unsigned long)gVoltageRx, limited ? ">=" : "", a0+a1+a2+a3);
+        row(139, line, limited ? kAmber : kGreen);
+        snprintf(line, sizeof(line), "A0 %.2f%s  A1 %.2f%s kg", a0, limitMark(a0), a1, limitMark(a1));
+        row(153, line, limited ? kAmber : kGreen, 2);
+        snprintf(line, sizeof(line), "A3 %.2f%s  A2 %.2f%s kg", a3, limitMark(a3), a2, limitMark(a2));
+        row(173, line, limited ? kAmber : kGreen, 2);
     } else {
-        row(153, "A0 ----  A1 ---- mV", kDim, 2); row(173, "A3 ----  A2 ---- mV", kDim, 2);
+        snprintf(line, sizeof(line), "ADC:%s  rx:%lu", foot_diag::name(s.voltage.status), (unsigned long)gVoltageRx);
+        row(139, line, color(s.voltage.status));
+        row(153, "A0 ----  A1 ---- kg", kDim, 2); row(173, "A3 ----  A2 ---- kg", kDim, 2);
     }
     snprintf(line, sizeof(line), "UART TX %lu  RX %lu  good %lu", (unsigned long)gDiag.txBytes,
              (unsigned long)gDiag.rxBytes, (unsigned long)gDiag.matched); row(195, line);
@@ -86,7 +104,8 @@ void setup() {
     cfg.internal_mic = false;
     cfg.internal_spk = false;
     M5.begin(cfg);
-    M5.Display.setRotation(1);
+    M5.Display.setRotation(0);
+    if (M5.Display.width() < M5.Display.height()) M5.Display.setRotation(1);
     M5.Display.setBrightness(128);
     M5.Display.fillScreen(kBg);
     M5.Display.fillRect(0, 0, 320, 34, kPanel);

@@ -30,6 +30,10 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(flags + [str(root / "core-rt/tests/test_foot_voltage.cpp"),
                             "-o", str(foot_exe)], check=True)
     subprocess.run([str(foot_exe)], check=True)
+    diag_exe = Path(tmp) / "test_ft_diagnostics"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_ft_diagnostics.cpp"),
+                            "-o", str(diag_exe)], check=True)
+    subprocess.run([str(diag_exe)], check=True)
     usb_exe = Path(tmp) / "test_ver002_usb"
     subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_usb.cpp"),
                             "-o", str(usb_exe)], check=True)
@@ -39,7 +43,11 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([sys.executable, str(root / "link/tests/test_ver002_usb.py")],
                    env={**os.environ, "VER002_GOLDEN": str(golden)}, check=True)
     subprocess.run(flags + ["-fsyntax-only", str(root / "core-rt/src/ver002/main.cpp")], check=True)
-    subprocess.run(flags + ["-fsyntax-only", str(root / "core-rt/src/foot_voltage_test/main.cpp")], check=True)
+    display_exe = Path(tmp) / "test_foot_display"
+    subprocess.run(flags + [str(root / "core-rt/src/foot_voltage_test/main.cpp"),
+                            str(root / "core-rt/tests/test_foot_display.cpp"),
+                            "-o", str(display_exe)], check=True)
+    subprocess.run([str(display_exe)], check=True)
     for side in (0, 1):
         pins_exe = Path(tmp) / f"test_foot_pins_{side}"
         subprocess.run(flags + [f"-DVER002_FOOT_INDEX={side}",
@@ -47,4 +55,4 @@ with tempfile.TemporaryDirectory() as tmp:
                                 str(root / "core-rt/tests/test_foot_pins.cpp"),
                                 "-o", str(pins_exe)], check=True)
         subprocess.run([str(pins_exe)], check=True)
-print("PASS: right-leg controller, lease and fault tests, 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs and actual I2C setup pins, ADS1115 conversion and FT-SCS voltage tests, host syntax checks")
+print("PASS: right-leg controller, lease and fault tests, 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs and actual I2C setup pins, ADS1115 conversion, FT-SCS diagnostics, LCD text bounds and voltage tests, host syntax checks")

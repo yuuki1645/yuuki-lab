@@ -14,6 +14,9 @@ static constexpr int kSda = 2, kScl = 1;
 static HardwareSerial gBus(1);
 static FtBus gFt;
 static bool gReady = false;
+static FtDiagnostics gDiag;
+static uint32_t gRxAt = 0, gReplyAt = 0;
+static bool gSawRx = false, gSawReply = false;
 
 // Built-in front RGB LED, independent of ADS1115 and the RS485 master.
 // Use the ESP32 Arduino RMT-backed LED driver (no extra library).
@@ -26,7 +29,13 @@ static void updateHeartbeat(uint32_t now) {
     if (uint32_t(now - gLedAt) < kBlinkIntervalMs) return;
     gLedAt = now;
     gLedOn = !gLedOn;
-    neopixelWrite(kStatusLed, 0, gLedOn ? 32 : 0, 0);
+    // Blue = a reply was submitted to UART recently; amber = raw UART
+    // activity but no recent reply. Green remains the independent heartbeat.
+    const bool replied = gSawReply && uint32_t(now-gReplyAt) < 1200;
+    const bool received = gSawRx && uint32_t(now-gRxAt) < 1200;
+    neopixelWrite(kStatusLed, gLedOn && received && !replied ? 32 : 0,
+                  gLedOn && !replied ? (received ? 16 : 32) : 0,
+                  gLedOn && replied ? 32 : 0);
 }
 
 struct AdcIo {
@@ -56,6 +65,7 @@ static AdcIo gIo;
 static foot_adc::Sampler<AdcIo> gAdc(gIo);
 
 void setup() {
+    Serial.setTxBufferSize(768);
     Serial.setTxTimeoutMs(20);
     Serial.begin(115200);
     neopixelWrite(kStatusLed, 0, 0, 0);
@@ -64,6 +74,7 @@ void setup() {
         Serial.println("@err ft_checksum; RS485 not started");
         return;
     }
+    gFt.observe(&gDiag);
     gFt.begin(&gBus, 5, 6);  // A131 RX/TX; Grove remains available for I2C
     Wire.begin(kSda, kScl, 100000);
     Wire.setTimeOut(5);
@@ -77,8 +88,15 @@ void setup() {
 void loop() {
     if (!gReady) { delay(1000); return; }
     FtPacket packet;
-    while (gFt.pollForMe(kMyId, &packet))
-        ver002::handleFootVoltage(gFt, kMyId, packet, gAdc.sample, millis());
+    const uint32_t beforeRx = gDiag.rxBytes;
+    while (gFt.pollForMe(kMyId, &packet)) {
+        const uint32_t beforeTx = gDiag.txBytes;
+        if (ver002::handleFootVoltage(gFt, kMyId, packet, gAdc.sample, millis()) &&
+            gDiag.txBytes != beforeTx) {
+            gSawReply = true; gReplyAt = millis();
+        }
+    }
+    if (gDiag.rxBytes != beforeRx) { gSawRx = true; gRxAt = millis(); }
     gAdc.tick(millis());
     // Local diagnostics only. No unsolicited bytes on RS485. Skip logs if USB
     // cannot accept them so the foot can operate with no USB host.
@@ -92,6 +110,15 @@ void loop() {
                 gAdc.sample.mv[0], gAdc.sample.mv[1], gAdc.sample.mv[2], gAdc.sample.mv[3]);
             else Serial.printf("@adc id=%u status=%s\n", kMyId, gAdc.error());
         }
+        if (Serial && Serial.availableForWrite() >= 350) {
+            char raw[97]; gDiag.rawHex(raw);
+            Serial.printf("@rs485 id=%u rx=%lu tx=%lu frames=%lu addressed=%lu other=%lu echo=%lu crc=%lu lenerr=%lu drop=%lu overflow=%lu raw=%s\n",
+                kMyId, (unsigned long)gDiag.rxBytes, (unsigned long)gDiag.txBytes,
+                (unsigned long)gDiag.frames, (unsigned long)gDiag.matched, (unsigned long)gDiag.otherIds,
+                (unsigned long)gDiag.echoes, (unsigned long)gDiag.checksumErrors, (unsigned long)gDiag.lengthErrors,
+                (unsigned long)gDiag.discarded, (unsigned long)gDiag.overflow, raw[0] ? raw : "-");
+        }
+        gDiag.clearCapture();
     }
     delay(1);
 }

@@ -85,8 +85,31 @@ inline size_t ftBuild(uint8_t* out, uint8_t id, uint8_t inst, const uint8_t* par
     return (size_t)(6 + nparam);
 }
 
+// Optional passive diagnostics. Counters describe bytes accepted by the UART
+// driver, not electrical delivery. Normal control leaves the pointer null.
+struct FtDiagnostics {
+    uint32_t txBytes = 0, rxBytes = 0, frames = 0, echoes = 0;
+    uint32_t otherIds = 0, matched = 0, checksumErrors = 0, lengthErrors = 0;
+    uint32_t discarded = 0, overflow = 0;
+    uint8_t raw[48]{};
+    uint8_t rawLen = 0;
+    void capture(uint8_t value) {
+        ++rxBytes;
+        if (rawLen < sizeof(raw)) raw[rawLen++] = value;
+    }
+    void clearCapture() { rawLen = 0; }
+    void rawHex(char (&out)[97]) const {
+        static const char digits[] = "0123456789ABCDEF";
+        for (unsigned i = 0; i < rawLen; ++i) {
+            out[2*i] = digits[raw[i] >> 4];
+            out[2*i+1] = digits[raw[i] & 15];
+        }
+        out[2*rawLen] = 0;
+    }
+};
+
 // 受信バッファからパケットを 1 つ取り出す。足りなければ false で、続きはバッファに残す。
-inline bool ftTakePacket(uint8_t* buf, size_t* n, FtPacket* out) {
+inline bool ftTakePacket(uint8_t* buf, size_t* n, FtPacket* out, FtDiagnostics* diag = nullptr) {
     size_t i = 0;
     while (i + 4 <= *n) {
         if (buf[i] != 0xFF || buf[i + 1] != 0xFF) {
@@ -96,6 +119,7 @@ inline bool ftTakePacket(uint8_t* buf, size_t* n, FtPacket* out) {
         const uint8_t length = buf[i + 3];
         // パラメータは最大 32。Length は命令とチェックサムを含むので 34 まで。
         if (length < 2 || length > 34) {
+            if (diag) ++diag->lengthErrors;
             ++i;
             continue;
         }
@@ -108,9 +132,11 @@ inline bool ftTakePacket(uint8_t* buf, size_t* n, FtPacket* out) {
             sum += buf[i + 4 + k];
         }
         if (buf[i + 3 + length] != (uint8_t)(~sum)) {
+            if (diag) ++diag->checksumErrors;
             ++i;
             continue;
         }
+        if (diag) { ++diag->frames; diag->discarded += i; }
         out->id = buf[i + 2];
         out->inst = buf[i + 4];
         out->len = (uint8_t)(length - 2);
@@ -123,6 +149,7 @@ inline bool ftTakePacket(uint8_t* buf, size_t* n, FtPacket* out) {
         return true;
     }
     if (i > 0) {
+        if (diag) diag->discarded += i;
         const size_t rest = *n - i;
         memmove(buf, buf + i, rest);
         *n = rest;
@@ -137,6 +164,7 @@ inline bool ftTakePacket(uint8_t* buf, size_t* n, FtPacket* out) {
  */
 class FtBus {
 public:
+    void observe(FtDiagnostics* diagnostics) { diag_ = diagnostics; }
     void begin(HardwareSerial* bus, int rxPin, int txPin) {
         bus_ = bus;
         lastTxLen_ = 0;
@@ -154,8 +182,10 @@ public:
 
         // 前の応答の残りが次の判定に混ざらないように捨てる。バスが静まるのも待つ。
         delayMicroseconds(150);
+        if (diag_) { diag_->clearCapture(); diag_->discarded += n_; }
         while (bus_->available() > 0) {
-            bus_->read();
+            const int value = bus_->read();
+            if (diag_ && value >= 0) { ++diag_->rxBytes; ++diag_->discarded; }
         }
         n_ = 0;
         sendRaw(tx, txLen);
@@ -165,15 +195,18 @@ public:
         while ((uint32_t)(millis() - start) < kFtReplyTimeoutMs) {
             pullRx();
             FtPacket pkt;
-            while (ftTakePacket(buf_, &n_, &pkt)) {
+            while (ftTakePacket(buf_, &n_, &pkt, diag_)) {
                 if (!echoSkipped && sameAsLastTx(pkt, tx, txLen)) {
+                    if (diag_) ++diag_->echoes;
                     echoSkipped = true;
                     continue;
                 }
                 // 遅い応答が次の宛先に混ざるのを、ID で落とす。
                 if (pkt.id != id) {
+                    if (diag_) ++diag_->otherIds;
                     continue;
                 }
+                if (diag_) ++diag_->matched;
                 *reply = pkt;
                 return true;
             }
@@ -186,14 +219,17 @@ public:
     bool pollForMe(uint8_t myId, FtPacket* inst) {
         pullRx();
         FtPacket pkt;
-        while (ftTakePacket(buf_, &n_, &pkt)) {
+        while (ftTakePacket(buf_, &n_, &pkt, diag_)) {
             if (sameAsLastTx(pkt, lastTx_, lastTxLen_)) {
+                if (diag_) ++diag_->echoes;
                 lastTxLen_ = 0;
                 continue;
             }
             if (pkt.id != myId) {
+                if (diag_) ++diag_->otherIds;
                 continue;
             }
+            if (diag_) ++diag_->matched;
             *inst = pkt;
             return true;
         }
@@ -218,15 +254,20 @@ private:
         }
         memcpy(lastTx_, tx, txLen);
         lastTxLen_ = txLen;
-        bus_->write(tx, txLen);
+        const size_t sent = bus_->write(tx, txLen);
+        if (diag_) diag_->txBytes += sent;
         bus_->flush();
     }
 
     void pullRx() {
         while (bus_->available() > 0 && n_ < sizeof(buf_)) {
-            buf_[n_++] = (uint8_t)bus_->read();
+            const int value = bus_->read();
+            if (value < 0) break;
+            buf_[n_++] = uint8_t(value);
+            if (diag_) diag_->capture(uint8_t(value));
         }
         if (n_ >= sizeof(buf_)) {
+            if (diag_) { ++diag_->overflow; diag_->discarded += 32; }
             memmove(buf_, buf_ + 32, n_ - 32);
             n_ -= 32;
         }
@@ -247,6 +288,7 @@ private:
     }
 
     HardwareSerial* bus_ = nullptr;
+    FtDiagnostics* diag_ = nullptr;
     uint8_t buf_[160] = {};
     size_t n_ = 0;
     uint8_t lastTx_[48] = {};

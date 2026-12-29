@@ -17,6 +17,7 @@
 #include <math.h>
 #include <stddef.h>
 
+static constexpr float kFootExcitationV = 5.0f; // Port A nominal divider supply
 static constexpr float kDf9R1Ohm = 10000.0f;
 static constexpr float kDf9ForceMaxKg = 2.0f;
 static constexpr float kDf9RsUnloadedOhm = 1000000.0f;
@@ -104,4 +105,9 @@ inline float df9RsToForceKg(float rs) {
 
 inline float df9VoltageToForceKg(float voltage_v, float excitation_v) {
     return df9RsToForceKg(df9VoltageToRs(voltage_v, excitation_v));
+}
+
+// Common conversion for both the bench LCD and production telemetry.
+inline float df9FootForceKg(unsigned mv) {
+    return df9VoltageToForceKg(mv / 1000.0f, kFootExcitationV);
 }

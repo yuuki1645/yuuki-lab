@@ -17,7 +17,7 @@ Isaac Sim/実機での検証や学習結果とは区別し、まず新機体で�
 
 ## Ver_002 実機（2026-12-28）
 
-CoreS3 が U094 1 台を介して 12 機器を直接制御する単一 RS485 バス。確定 ID と配線の正本は [ver002_wiring.md](ver002_wiring.md)。新しい `core-rt` の既定 `ver002` は読み取り専用の SM105BL 一括フィードバックと足裏の ID 疎通、および [USB ver 18 の Hub 表示と記録](ver002_usb.md)。旧 CAN/PWM・校正・中継 ATOM のコードは削除する。全軸2048=0°、増加方向は Fusion と一致する取り付けを前提とする。足裏の左右ファームは `atom-foot` にあり、5V ADS1115 の4点電圧をFT-SCSで読み出せる。右ID19の [電圧・RS485診断](ver002_foot_voltage.md) は `core-rt:foot-voltage-test` で行う（右脚位置READと足PING/識別/電圧・LCD表示、駆動指令なし）。右脚の初期動作確認は明示有効化でのみ許可する。歩行、左脚駆動、足圧の通常USB/Hubへの統合・校正は別途実装・確認する。
+CoreS3 が U094 1 台を介して 12 機器を直接制御する単一 RS485 バス。確定 ID と配線の正本は [ver002_wiring.md](ver002_wiring.md)。新しい `core-rt` の既定 `ver002` は読み取り専用の SM105BL 一括フィードバックと足裏の ID 疎通・4点荷重、および [USB ver 19 の Hub 表示と記録](ver002_usb.md)。旧 CAN/PWM・校正・中継 ATOM のコードは削除する。全軸2048=0°、増加方向は Fusion と一致する取り付けを前提とする。足裏の左右ファームは `atom-foot` にあり、5V ADS1115 の4点電圧をFT-SCSで読み出せる。右ID19の [電圧・RS485診断](ver002_foot_voltage.md) は `core-rt:foot-voltage-test` で行う（右脚位置READと足PING/識別/電圧・LCD表示、駆動指令なし）。右脚の初期動作確認は明示有効化でのみ許可する。歩行、左脚駆動、足圧の実機校正は別途実装・確認する。
 
 ## 既存シミュレーション（既存実験の記録）
 

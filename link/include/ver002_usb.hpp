@@ -1,22 +1,23 @@
 #pragma once
 
-// Ver_002 USB v18. Uses the existing AA55/type/len16/CRC16 envelope.
+// Ver_002 USB v19. Uses the existing AA55/type/len16/CRC16 envelope.
 // Payloads are little endian; distinct message IDs cannot be interpreted as v15.
 #include "usb_frame.hpp"
 #include "ver002_bus.hpp"
 
 namespace ver002_usb {
-constexpr uint8_t kVersion = 18;
+constexpr uint8_t kVersion = 19;
 constexpr uint8_t kHello = 0x20;
 constexpr uint8_t kSnapshot = 0x21;
 constexpr uint8_t kAck = 0x22;
 constexpr uint8_t kHelloRequest = 0xA0;
 constexpr uint8_t kPing = 0xA1;
-// v18 adds a dedicated, session-scoped right-leg control request.
+// Session-scoped right-leg control is unchanged.
 constexpr uint8_t kRightTest = 4;
 constexpr uint8_t kControl = 0xA5;
 constexpr uint8_t kFullFeedback = 2;
-constexpr uint8_t kCapabilities = kRightTest | kFullFeedback;
+constexpr uint8_t kFootFeedback = 8;
+constexpr uint8_t kCapabilities = kRightTest | kFullFeedback | kFootFeedback;
 constexpr uint16_t kNoPosition = 0xFFFF;
 constexpr uint32_t kHeartbeatTimeoutMs = 3000;
 enum class BusState : uint8_t { Ready = 0, GroveError = 1, ChecksumError = 2 };
@@ -52,7 +53,7 @@ struct ControlState {
 };
 struct Hello {
     uint8_t version;
-    uint8_t capabilities; // right-leg test + full servo feedback
+    uint8_t capabilities; // right-leg test + full servo + foot feedback
     uint8_t bus_state;
     uint8_t nodes;
     uint8_t joints;
@@ -83,6 +84,13 @@ struct NodeSample {
     uint8_t servo_status; // extra servo register; distinct from packet error
 
 };
+// Right ID19, left ID29. A0,A1,A2,A3 order. Zero-filled unless the
+// corresponding NodeSample is Ok. Load is estimated, not calibrated.
+struct FootSample {
+    uint16_t mv[4];
+    uint16_t grams[4];
+    uint8_t saturated_mask;
+};
 struct Snapshot {
     uint8_t version;
     uint32_t boot_id;
@@ -93,16 +101,18 @@ struct Snapshot {
     uint32_t tx_drops;  // failed/skipped snapshot USB transmissions since boot
     NodeSample nodes[ver002::kNodeCount];
     ControlState drive;
+    FootSample feet[2];
 };
 #pragma pack(pop)
 static_assert(sizeof(ControlRequest) == 17, "control layout");
 static_assert(sizeof(ControlState) == 19, "drive state layout");
-static_assert(sizeof(Request) == 5, "v18 request layout");
-static_assert(sizeof(Hello) == 17, "v18 hello layout");
-static_assert(sizeof(Ack) == 11, "v18 ack layout");
-static_assert(sizeof(NodeSample) == 18, "v18 node layout");
-static_assert(sizeof(Snapshot) == 260, "v18 snapshot layout");
-static_assert(sizeof(Snapshot) <= kUsbMaxPayload, "v18 snapshot exceeds USB cap");
+static_assert(sizeof(Request) == 5, "v19 request layout");
+static_assert(sizeof(Hello) == 17, "v19 hello layout");
+static_assert(sizeof(Ack) == 11, "v19 ack layout");
+static_assert(sizeof(NodeSample) == 18, "v19 node layout");
+static_assert(sizeof(FootSample) == 17, "foot sample layout");
+static_assert(sizeof(Snapshot) == 294, "v19 snapshot layout");
+static_assert(sizeof(Snapshot) <= kUsbMaxPayload, "v19 snapshot exceeds USB cap");
 
 // Each request type has an exact length. Old commands cannot drive the bus.
 // A partial command expires after 200 ms of inactivity. On bad CRC/length
@@ -164,7 +174,7 @@ private:
 };
 
 // Explicit whitelist. No bus/master reference is available to this dispatcher.
-// HELLO is acknowledged by Hello; ping and unsupported v18 commands by Ack.
+// HELLO is acknowledged by Hello; ping and unsupported v19 commands by Ack.
 template <class Send>
 bool dispatch(uint8_t type, const Request& request, uint32_t boot_id,
               BusState bus_state, Send send, uint32_t session = 0) {

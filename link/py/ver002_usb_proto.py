@@ -1,4 +1,4 @@
-"""Ver_002 USB v18, distinct from the existing ver14/15 message payloads.
+"""Ver_002 USB v19, distinct from the existing ver14/15 message payloads.
 
 The shared wire framing/CRC comes from usb_frame. Fixed-size messages
 allow immediate rejection of invalid lengths; read boundaries are irrelevant.
@@ -8,14 +8,15 @@ from __future__ import annotations
 import struct
 from usb_frame import MAGIC, FRAME_OVERHEAD, crc16, encode_frame
 
-VERSION = 18
+VERSION = 19
 HELLO, SNAPSHOT, ACK = 0x20, 0x21, 0x22
 HELLO_REQUEST, PING = 0xA0, 0xA1
 RIGHT_TEST = 4
 CONTROL = 0xA5
 OPS = dict(arm=1, zero=2, plus=3, minus=4, stop=5, lease=6, target=7)
 FULL_FEEDBACK = 2
-CAPABILITIES = RIGHT_TEST | FULL_FEEDBACK
+FOOT_FEEDBACK = 8
+CAPABILITIES = RIGHT_TEST | FULL_FEEDBACK | FOOT_FEEDBACK
 NO_POSITION = 0xFFFF
 JOINT_NAMES = ("hip_roll", "hip_pitch", "knee_pitch", "ankle_pitch", "ankle_roll")
 NODES = [
@@ -34,7 +35,9 @@ CONTROL_STRUCT = struct.Struct("<BIIIBBH")
 DRIVE_STRUCT = struct.Struct("<I5B5H")
 DRIVE_MODES = ("idle", "holding", "moving", "fault")
 FAULTS = ("none", "lease", "feedback", "range", "not_stationary", "register", "following", "rejected", "timeout")
-SNAP_SIZE = SNAP_HEADER.size + NODE_STRUCT.size * len(NODES) + DRIVE_STRUCT.size
+FOOT_STRUCT = struct.Struct("<4H4HB")
+DRIVE_OFFSET = SNAP_HEADER.size + NODE_STRUCT.size * len(NODES)
+SNAP_SIZE = DRIVE_OFFSET + DRIVE_STRUCT.size + 2 * FOOT_STRUCT.size
 RESPONSE_SIZES = {HELLO: HELLO_STRUCT.size, ACK: ACK_STRUCT.size, SNAPSHOT: SNAP_SIZE}
 
 
@@ -109,14 +112,14 @@ def decode_hello(payload):
     version, caps, state, count, joints, boot, req, session = HELLO_STRUCT.unpack(payload)
     if (version != VERSION or caps != CAPABILITIES or state >= len(BUS_STATES)
             or count != len(NODES) or joints != 10):
-        raise ValueError("Incompatible v18 HELLO")
+        raise ValueError("Incompatible v19 HELLO")
     return {"boot_id": boot, "request_id": req, "session": session, "bus_state": BUS_STATES[state]}
 
 
 def decode_ack(payload):
     version, command, result, boot, req = ACK_STRUCT.unpack(payload)
     if version != VERSION or result > 2:
-        raise ValueError("Invalid v18 ACK")
+        raise ValueError("Invalid v19 ACK")
     return {"command": command, "result": result, "boot_id": boot, "request_id": req}
 
 
@@ -131,7 +134,7 @@ def unknown_nodes():
 def decode_snapshot(payload):
     version, boot, seq, uptime, period, scan, drops = SNAP_HEADER.unpack_from(payload)
     if version != VERSION or len(payload) != SNAP_SIZE:
-        raise ValueError("Incompatible v18 snapshot")
+        raise ValueError("Incompatible v19 snapshot")
     nodes = unknown_nodes()
     for idx, (expected, kind, ch, name) in enumerate(NODES):
         (node_id, status, error, raw, goal, volt, curr, speed, load,
@@ -158,7 +161,7 @@ def decode_snapshot(payload):
                         torque=torque, moving=moving, servo_status=servo_status)
         elif raw != NO_POSITION or any((goal, volt, curr, speed, load, temp, torque, moving, servo_status)):
             raise ValueError("Unexpected feedback for missing/foot node")
-    request_id, mode, mask, unconfirmed, fault, ch, *targets = DRIVE_STRUCT.unpack_from(payload, SNAP_SIZE - DRIVE_STRUCT.size)
+    request_id, mode, mask, unconfirmed, fault, ch, *targets = DRIVE_STRUCT.unpack_from(payload, DRIVE_OFFSET)
     if (mode >= len(DRIVE_MODES) or mask not in (0,1,2,4,8,16,31) or
             unconfirmed & ~31 or fault >= len(FAULTS) or ch not in (0,1,2,3,4,255) or
             any(v != NO_POSITION and v > 4095 for v in targets)):
@@ -167,6 +170,18 @@ def decode_snapshot(payload):
     drive = dict(request_id=request_id, mode=DRIVE_MODES[mode], mask=mask,
                  unconfirmed=unconfirmed, fault=FAULTS[fault], fault_ch=None if ch == 255 else ch,
                  targets=[None if v == NO_POSITION else v for v in targets])
+    for side in range(2):
+        node = nodes[10 + side]
+        *values, saturated = FOOT_STRUCT.unpack_from(payload, DRIVE_OFFSET + DRIVE_STRUCT.size + side * FOOT_STRUCT.size)
+        mv, grams = values[:4], values[4:]
+        if node["status"] != "ok":
+            if any(values) or saturated:
+                raise ValueError("Unexpected foot feedback for missing node")
+            continue
+        if (any(v > 5500 for v in mv) or any(g > 2000 for g in grams)
+                or saturated & ~15 or any(saturated & (1 << i) and grams[i] != 2000 for i in range(4))):
+            raise ValueError("Invalid foot feedback")
+        node.update(foot_mv=mv, foot_grams=grams, foot_saturated_mask=saturated)
     return dict(drive=drive, boot_id=boot, seq=seq, uptime_ms=uptime, period_us=period or None,
                 scan_us=scan, tx_drops=drops, nodes=nodes,
                 found=sum(n["status"] == "ok" for n in nodes))
@@ -183,6 +198,15 @@ def m5_frame(state, timestamp):
     joints = {n["ch"]: n for n in state["nodes"] if n["kind"] == "servo"}
     def joint_values(key):
         return [joints[i].get(key) for i in range(10)]
+    def foot_sample(side):
+        n = state["nodes"][10 + side]
+        if n["status"] != "ok" or "foot_grams" not in n:
+            return None
+        grams, mv, saturated = n["foot_grams"], n["foot_mv"], n["foot_saturated_mask"]
+        return dict(ok=True, seq=state["seq"], mask=15, force_kg=sum(grams) / 1000,
+                    corners={name: dict(force_kg=grams[i] / 1000, voltage_v=mv[i] / 1000,
+                                        saturated=bool(saturated & (1 << i)))
+                             for i, name in enumerate(("top_left", "top_right", "bottom_right", "bottom_left"))})
     drive = state["drive"]
     active = drive and drive["mode"] in ("holding", "moving")
     return dict(t=timestamp, seq=state["seq"],
@@ -194,6 +218,6 @@ def m5_frame(state, timestamp):
                 mag=[], agc=[], volt=joint_values("volt"),
                 amp=joint_values("amp"), watt=joint_values("watt"),
                 ina_ok=[], i2c_err=0, servo_ok=state["found"] == 12,
-                mode="right_test" if active else "read_only", out_mask=drive["mask"] if active else 0, foot=None, foot_left=None,
+                mode="right_test" if active else "read_only", out_mask=drive["mask"] if active else 0, foot=foot_sample(0), foot_left=foot_sample(1),
                 rs485_drive=drive,
                 rs485_nodes=state["nodes"])

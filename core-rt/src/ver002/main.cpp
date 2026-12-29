@@ -1,5 +1,5 @@
 /**
- * Ver_002 CoreS3 direct RS485 commissioning, USB v18 (right-leg test).
+ * Ver_002 CoreS3 direct RS485 commissioning, USB v19 (right-leg test).
  * PORT.B U094: UART1 RX=G8, TX=G9. Loop owns RS485; USB task owns Serial.
  * Only the RS485 loop may control right-leg SRAM; no EEPROM or CAN.
  */
@@ -8,6 +8,7 @@
 #include <soc/rtc_cntl_reg.h>
 #include "../grove_power.hpp"
 #include "probe.hpp"
+#include "foot_sample.hpp"
 #include "ver002_usb.hpp"
 #include "right_test.hpp"
 
@@ -152,7 +153,7 @@ void setup() {
         gBusState = u::BusState::Ready;
     }
     // Like legacy core-s3, USB runs independently on core 0.
-    xTaskCreatePinnedToCore(usbTask, "usb17", 4096, nullptr, 2, nullptr, 0);
+    xTaskCreatePinnedToCore(usbTask, "usb19", 4096, nullptr, 2, nullptr, 0);
 }
 
 void loop() {
@@ -175,15 +176,17 @@ void loop() {
     const uint8_t activeMask = gDrive.pollMask();
     for (size_t i = 0; i < ver002::kNodeCount; ++i) {
         const auto& node = ver002::kNodes[i];
-        if (activeMask && i >= 5) {
+        if (activeMask && node.kind == ver002::Kind::Servo && i >= 5) {
             snap.nodes[i].id = node.id;
             snap.nodes[i].status = uint8_t(u::NodeStatus::NotPolled);
             snap.nodes[i].raw = u::kNoPosition;
             continue;
         }
-        const auto result = ver002::probe(gFt, node);
+        const auto result = node.kind == ver002::Kind::Foot
+            ? ver002::probeFoot(gFt, node, snap.feet[node.channel], [] { gDrive.service(); })
+            : ver002::probe(gFt, node);
         // During an active sweep the controller also checks its own fresh
-        // feedback. Never wait for a disconnected left leg during motion.
+        // feedback. Keep left servos out of the active sweep; feet are read-only.
         if (i < 5 && !(activeMask & (1u << i))) gDrive.observeIdle(i, result);
         const auto status = nodeStatus(result.status);
         auto& sample = snap.nodes[i];

@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <string.h>
 #include "ads1115_foot.hpp"
+#include "ver002/foot_sample.hpp"
 
 using namespace ver002;
 
@@ -113,6 +114,28 @@ int main() {
     assert(readFootVoltage(bus, 29, result) == FootReadStatus::Ok);
     bus.online = false;
     assert(readFootVoltage(bus, 29, result) == FootReadStatus::Timeout && !result.valid);
+    // Production firmware probes identity and ADC in order and publishes kg + mV.
+    bus.online = true;
+    for (uint8_t id : {19,29}) {
+        bus.id = id; bus.now = 39;
+        ver002_usb::FootSample live{};
+        unsigned services = 0;
+        auto service = [&]{ ++services; };
+        const unsigned before = bus.requests;
+        auto r = probeFoot(bus, *findNode(id), live, service);
+        assert(r.status == ProbeStatus::Ok && services == 1 && bus.requests == before+2);
+        assert(live.mv[0] == 0 && live.mv[1] == 1000 && live.grams[0] == 0 && live.grams[1] == 70);
+        assert(live.mv[3] == 5000 && live.grams[3] == 2000 && live.saturated_mask == 8);
+        bus.now = 289;
+        r = probeFoot(bus, *findNode(id), live, service);
+        assert(r.status == ProbeStatus::DeviceError && r.error == kFootUnavailable);
+        for (unsigned i=0;i<4;++i) assert(!live.mv[i] && !live.grams[i]);
+        assert(!live.saturated_mask);
+        bus.online = false;
+        r = probeFoot(bus, *findNode(id), live, service);
+        assert(r.status == ProbeStatus::Timeout && services == 2);
+        bus.online = true;
+    }
     // I2C failure invalidates previous sample immediately; recover after retry.
     io.ok = false; adc.tick(40);
     assert(!adc.sample.valid && !adc.address());

@@ -179,7 +179,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     // connect より前に購読しないと、サーバが接続直後に出す m5/hello を取りこぼす。
     const watch = (live: Socket, physical: boolean) => {
       live.on("ver002/state", (payload: Ver002State) => {
-        if (!physical || cancelled || payload?.protocol !== 18 || (payload.mode !== "read_only" && payload.mode !== "right_test")) return;
+        if (!physical || cancelled || payload?.protocol !== 19 || (payload.mode !== "read_only" && payload.mode !== "right_test")) return;
         ver002Ref.current = true;
         setFrame(payload.streaming ? payload.frame : null);
         setVer002(payload);

@@ -42,7 +42,10 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([str(usb_exe), "--golden"], stdout=out, check=True)
     subprocess.run([sys.executable, str(root / "link/tests/test_ver002_usb.py")],
                    env={**os.environ, "VER002_GOLDEN": str(golden)}, check=True)
-    subprocess.run(flags + ["-fsyntax-only", str(root / "core-rt/src/ver002/main.cpp")], check=True)
+    loop_exe = Path(tmp) / "test_ver002_foot_loop"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
+                            "-o", str(loop_exe)], check=True)
+    subprocess.run([str(loop_exe)], check=True)
     display_exe = Path(tmp) / "test_foot_display"
     subprocess.run(flags + [str(root / "core-rt/src/foot_voltage_test/main.cpp"),
                             str(root / "core-rt/tests/test_foot_display.cpp"),
@@ -55,4 +58,4 @@ with tempfile.TemporaryDirectory() as tmp:
                                 str(root / "core-rt/tests/test_foot_pins.cpp"),
                                 "-o", str(pins_exe)], check=True)
         subprocess.run([str(pins_exe)], check=True)
-print("PASS: right-leg controller, lease and fault tests, 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs and actual I2C setup pins, ADS1115 conversion, FT-SCS diagnostics, LCD text bounds and voltage tests, host syntax checks")
+print("PASS: right-leg controller, lease and fault tests, 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs and actual I2C setup pins, ADS1115 conversion, FT-SCS diagnostics, LCD and load tests, production sweep with both feet, host firmware checks")

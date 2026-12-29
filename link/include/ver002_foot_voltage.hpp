@@ -48,7 +48,8 @@ bool handleFootVoltage(Bus& bus, uint8_t id, const FtPacket& packet,
 
 enum class FootReadStatus { Ok, Timeout, InvalidReply, Unavailable, DeviceError };
 template <typename Bus>
-FootReadStatus readFootVoltage(Bus& bus, uint8_t id, FootVoltage& sample) {
+FootReadStatus readFootVoltage(Bus& bus, uint8_t id, FootVoltage& sample, uint8_t* deviceError = nullptr) {
+    if (deviceError) *deviceError = 0;
     sample = FootVoltage{};  // never carry a previous good sample into an error
     const Node* node = findNode(id);
     if (!node || node->kind != Kind::Foot) return FootReadStatus::InvalidReply;
@@ -57,6 +58,7 @@ FootReadStatus readFootVoltage(Bus& bus, uint8_t id, FootVoltage& sample) {
     if (!bus.transact(id, kFtRead, params, sizeof(params), &reply)) return FootReadStatus::Timeout;
     if (reply.id != id) return FootReadStatus::InvalidReply;
     if (reply.inst != 0) {
+        if (deviceError) *deviceError = reply.inst;
         return reply.inst == kFootUnavailable && reply.len == 0 ?
             FootReadStatus::Unavailable : FootReadStatus::DeviceError;
     }

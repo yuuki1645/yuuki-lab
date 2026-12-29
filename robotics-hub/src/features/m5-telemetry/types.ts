@@ -134,6 +134,7 @@ export type M5FootCorner = {
   force_pct?: number;
   voltage_v?: number;
   rs_ohm?: number;
+  saturated?: boolean;
 };
 
 export type M5FootCorners = {

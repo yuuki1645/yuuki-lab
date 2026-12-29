@@ -16,9 +16,8 @@ static const char* gSetupError = "not_initialized";
 static uint32_t gCycle = 0;
 static uint32_t gServoRx[5]{}, gPingRx = 0, gIdentityRx = 0, gVoltageRx = 0;
 // The DF9-40 divider is powered by Port A's nominal 5V, not the old 3.3V.
-static constexpr float kFootExcitationV = 5.0f;
 static float forceKg(uint16_t mv) {
-    return df9VoltageToForceKg(mv / 1000.0f, kFootExcitationV);
+    return df9FootForceKg(mv);
 }
 static const char* limitMark(float kg) {
     return kg >= kDf9ForceMaxKg ? "+" : "";

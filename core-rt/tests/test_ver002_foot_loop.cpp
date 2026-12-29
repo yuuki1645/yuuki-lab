@@ -1,0 +1,125 @@
+// Actual production setup()/loop() on a simulated single UART bus.
+#include <cassert>
+#include <vector>
+#include "ver002/main.cpp"
+
+HardwareSerial Serial(0);
+TwoWire Wire1, Wire;
+static bool rightOnline = true, leftOnline = false, rightAdc = true;
+static std::vector<unsigned> readIds, readRegs;
+static uint16_t goal = 0, speed = 0, torqueLimit = 0;
+static uint8_t torque = 0, acc = 0;
+static bool allowDrive = false;
+
+static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
+    uint8_t buf[64]; memcpy(buf, tx, n);
+    FtPacket packet{};
+    assert(ftTakePacket(buf, &n, &packet) && n == 0);
+    const auto* node = ver002::findNode(packet.id);
+    assert(node);
+    uint8_t data[32]{}, len = 0, error = 0;
+    if (packet.inst == kFtWrite) {
+        // Only the explicit right-axis arm/stop below can generate writes.
+        assert(allowDrive && packet.id == 11);
+        unsigned v = packet.len == 2 ? packet.data[1] : ftU16Le(packet.data+1);
+        switch (packet.data[0]) {
+            case kFtRegTorqueLimit: torqueLimit = v; break;
+            case kFtRegSpeed: speed = v; break;
+            case kFtRegAcc: acc = v; break;
+            case kFtRegGoal: assert(v == 2048); goal = v; torque = 1; break;
+            case kFtRegTorque: assert(v == 0); torque = 0; break;
+            default: assert(false);
+        }
+        uart.inject(buf, ftBuild(buf, packet.id, 0, nullptr, 0));
+        return;
+    }
+    assert(packet.inst == kFtRead && packet.len == 2);
+    readIds.push_back(packet.id);
+    readRegs.push_back(packet.data[0]);
+    if (node->kind == ver002::Kind::Servo) {
+        auto put = [&](unsigned i, uint16_t v) { data[i] = uint8_t(v); data[i+1] = uint8_t(v >> 8); };
+        len = packet.data[1];
+        if (packet.data[0] == kFtRegFeedbackBlock && len == kFtFeedbackBlockLen) {
+            assert(len == kFtFeedbackBlockLen);
+            put(16,2048);
+            data[22] = 120;
+            if (packet.id == 11) { data[0] = torque; put(2,goal); }
+        } else {
+            assert(allowDrive && packet.id == 11);
+            switch (packet.data[0]) {
+                case right_test::kModeReg: data[0] = 0; break;
+                case kFtRegTorqueLimit: put(0,torqueLimit); break;
+                case kFtRegSpeed: put(0,speed); break;
+                case kFtRegAcc: data[0] = acc; break;
+                case kFtRegTorque: data[0] = torque; break;
+                default: assert(false);
+            }
+        }
+    } else {
+        if (packet.id == 19 ? !rightOnline : !leftOnline) return;
+        if (packet.data[0] == ver002::kFootIdentityReg) {
+            uint8_t identity[ver002::kFootIdentityLen];
+            ver002::footIdentity(packet.id, identity);
+            memcpy(data, identity, sizeof(identity));
+            len = ver002::kFootIdentityLen;
+        } else {
+            assert(packet.data[0] == ver002::kFootVoltageReg && packet.data[1] == 8);
+            if (packet.id == 19 && !rightAdc) error = ver002::kFootUnavailable;
+            else {
+                const uint16_t mv[] = {uint16_t(packet.id == 19 ? 1000 : 500), 0, 2358, 4500};
+                for (unsigned i=0;i<4;++i) {
+                    data[2*i] = uint8_t(mv[i]);
+                    data[2*i+1] = uint8_t(mv[i] >> 8);
+                }
+                len = 8;
+            }
+        }
+    }
+    const size_t count = ftBuild(buf, packet.id, error, data, len);
+    uart.inject(buf, count);
+}
+int main() {
+    setup();
+    assert(gBusState == u::BusState::Ready);
+    HardwareSerial::uart1()->onWrite = respond;
+    loop();
+    assert(gHasSample && gSnapshot.version == u::kVersion);
+    assert(readIds == (std::vector<unsigned>{11,12,13,14,15,21,22,23,24,25,19,19,29}));
+    assert(readRegs[10] == 0 && readRegs[11] == 0x10 && readRegs[12] == 0);
+    assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Ok));
+    assert(gSnapshot.nodes[11].status == uint8_t(u::NodeStatus::Timeout));
+    assert(gSnapshot.feet[0].grams[0] == 70 && gSnapshot.feet[0].saturated_mask == 8);
+    assert(gSnapshot.feet[1].grams[0] == 0);
+    leftOnline = true; rightAdc = false;
+    loop();
+    assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::DeviceError));
+    assert(gSnapshot.nodes[10].error == ver002::kFootUnavailable);
+    assert(gSnapshot.feet[0].grams[0] == 0 && gSnapshot.feet[0].saturated_mask == 0);
+    assert(gSnapshot.nodes[11].status == uint8_t(u::NodeStatus::Ok));
+    assert(gSnapshot.feet[1].mv[0] == 500 && gSnapshot.feet[1].grams[3] == 2000);
+    rightAdc = true;
+    loop();
+    assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Ok));
+    assert(gSnapshot.feet[0].grams[0] == 70);
+    rightOnline = false;
+    loop();
+    assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Timeout));
+    assert(gSnapshot.feet[0].grams[0] == 0 && gSnapshot.feet[1].grams[3] == 2000);
+    // A realistic arm/hold/stop using the actual controller and bus loop.
+    rightOnline = true;
+    allowDrive = true;
+    gInbox.hello(456);
+    loop(); // idle clears cancellation from HELLO
+    assert(gInbox.accept({u::kVersion,1,gBootId,456,uint8_t(u::Op::Arm),1,0},gBootId,millis()));
+    readIds.clear();
+    loop();
+    assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Holding) && torque == 1);
+    for (unsigned i=5;i<10;++i) assert(gSnapshot.nodes[i].status == uint8_t(u::NodeStatus::NotPolled));
+    assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Ok));
+    assert(gSnapshot.nodes[11].status == uint8_t(u::NodeStatus::Ok));
+    assert(gSnapshot.feet[0].grams[0] == 70 && gSnapshot.feet[1].grams[3] == 2000);
+    for (auto id : readIds) assert(id < 21 || id == 29);
+    assert(gInbox.accept({u::kVersion,2,gBootId,456,uint8_t(u::Op::Stop),0,0},gBootId,millis()));
+    loop();
+    assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Idle) && torque == 0);
+}

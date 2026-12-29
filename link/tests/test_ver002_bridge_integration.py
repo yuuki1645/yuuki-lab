@@ -112,6 +112,8 @@ class BridgeIntegration(unittest.TestCase):
                 self.assertEqual(before["found"], 12)
                 self.assertEqual(before["frame"]["volt"], [12.0]*10)
                 self.assertEqual(before["frame"]["amp"], [0.65]*10)
+                self.assertEqual(before["frame"]["foot"]["corners"]["bottom_left"]["force_kg"], 2.0)
+                self.assertEqual(before["frame"]["foot_left"]["corners"]["bottom_right"]["force_kg"], 0.07)
                 base = f"http://127.0.0.1:{port}/api/m5"
                 record = requests.post(base + "/record/start", json={"name":"test"}).json()
                 self.assertTrue(record["ok"], record)
@@ -121,6 +123,8 @@ class BridgeIntegration(unittest.TestCase):
                 detail = requests.get(base + "/recordings/" + record["id"] + "/frames").json()
                 self.assertEqual(detail["frames"][0]["volt"], [12.0]*10)
                 self.assertEqual(len(detail["frames"][0]["rs485_nodes"]), 12)
+                self.assertEqual(detail["frames"][0]["foot"]["force_kg"], 2.27)
+                self.assertEqual(detail["frames"][0]["foot_left"]["force_kg"], 0.306)
                 self.assertEqual(len({f["seq"] for f in detail["frames"]}), detail["total"])
                 # Legacy UI commands must never pass to the serial link.
                 client.emit("m5/cmd", {"op": "joint", "ch": 0, "deg": 90})

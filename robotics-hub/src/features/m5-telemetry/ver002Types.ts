@@ -1,5 +1,5 @@
 import type { M5Frame, M5EventSnapshot } from "./types";
-/** v16 bridge event. Assembly convention: 2048 = 0°, increasing = URDF positive. */
+/** v18 bridge event. Assembly convention: 2048 = 0°, increasing = URDF positive. */
 export type Ver002Node = {
   id: number;
   kind: "servo" | "foot";
@@ -23,9 +23,25 @@ export type Ver002Node = {
   servo_status: number | null;
 };
 
+export type Ver002Drive = {
+  request_id: number;
+  mode: "idle" | "holding" | "moving" | "fault";
+  mask: number;
+  unconfirmed: number;
+  fault: string;
+  fault_ch: number | null;
+  targets: Array<number | null>;
+};
+export type DriveCommand = { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; confirmed?: boolean; ch?: number; deg?: number };
+export type DriveReply = { ok: boolean; error?: string };
+
 export type Ver002State = {
-  protocol: 16;
-  mode: "read_only";
+  protocol: 18;
+  mode: "read_only" | "right_test";
+  control_enabled: boolean;
+  control_owner: string | null;
+  control_pending: boolean;
+  drive: Ver002Drive | null;
   session: string;
   port: string;
   usb_open: boolean;

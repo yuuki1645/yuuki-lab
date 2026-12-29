@@ -1,34 +1,36 @@
-"""Host-only USB v16 tests (no ESP32, Flask or serial devices needed)."""
+"""Host-only USB v18 tests (no ESP32, Flask or serial devices needed)."""
 import os
 from pathlib import Path
 import re
+import math
+import xml.etree.ElementTree as ET
 import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "link/host"), str(ROOT / "link/py")]
 import ver002_usb_proto as p
-from ver002_bridge import Session
+from ver002_bridge import Session, RIGHT_LIMITS, control_origin_allowed
 from usb_frame import encode_frame
 
 
-def hello(req, boot=42, state=0):
-    return encode_frame(p.HELLO, p.HELLO_STRUCT.pack(16, p.CAPABILITIES, state, 12, 10, boot, req))
+def hello(req, boot=42, state=0, session=123):
+    return encode_frame(p.HELLO, p.HELLO_STRUCT.pack(p.VERSION, p.CAPABILITIES, state, 12, 10, boot, req, session))
 
 
 def ack(req, boot=42, result=0, command=p.PING):
-    return encode_frame(p.ACK, p.ACK_STRUCT.pack(16, command, result, boot, req))
+    return encode_frame(p.ACK, p.ACK_STRUCT.pack(p.VERSION, command, result, boot, req))
 
 
-def snapshot(seq, boot=42, raw=2111, corrupt_node=False, node_status=0, connected=1, torque=1):
-    payload = p.SNAP_HEADER.pack(16, boot, seq, 4800, 780000, 280000, 0)
+def snapshot(seq, boot=42, raw=2111, corrupt_node=False, node_status=0, connected=1, torque=1, drive=(0,0,0,0,0,255)):
+    payload = p.SNAP_HEADER.pack(p.VERSION, boot, seq, 4800, 780000, 280000, 0)
     for idx, (node_id, kind, _, _) in enumerate(p.NODES):
         status = node_status if idx < connected and kind == "servo" else (0 if connected == 12 and kind == "foot" else 1)
         value = raw if status == 0 and kind == "servo" else p.NO_POSITION
         payload += p.NODE_STRUCT.pack(99 if idx == 0 and corrupt_node else node_id,
                                       status, 3 if status == 2 else 0, value,
                                       *( (2112,120,100,123,44,35,torque,0,0) if status == 0 and kind == "servo" else (0,)*9))
-    return encode_frame(p.SNAPSHOT, payload)
+    return encode_frame(p.SNAPSHOT, payload + p.DRIVE_STRUCT.pack(*drive, *([raw if drive[1] in (1,2) and drive[2] & (1<<i) else p.NO_POSITION for i in range(5)])))
 
 
 class Clock:
@@ -57,7 +59,8 @@ class USBTests(unittest.TestCase):
                           re.findall(r'\{(\d+), Kind::(Servo|Foot), (\d+), "(\w+)"\}', header)], p.NODES)
         fixture = os.environ.get("VER002_GOLDEN")
         if fixture:
-            ping, h, a, s = map(bytes.fromhex, Path(fixture).read_text().splitlines())
+            ping, h, a, s, control = map(bytes.fromhex, Path(fixture).read_text().splitlines())
+            self.assertEqual(p.control_frame(0x11223345, 0x12345678, 0x11223344, "arm", 31), control)
             self.assertEqual(p.request_frame(p.PING, 0x11223344), ping)
             parsed = p.FrameParser().feed(h + a + s, 0)
             self.assertEqual([m for m, _ in parsed], [p.HELLO, p.ACK, p.SNAPSHOT])
@@ -136,7 +139,7 @@ class USBTests(unittest.TestCase):
         self.assertLess(frame["corr"][0], 0)
         # Old short-probe capability cannot establish the extended handshake.
         with self.assertRaises(ValueError):
-            p.decode_hello(p.HELLO_STRUCT.pack(16, 1, 0, 12, 10, 42, 1))
+            p.decode_hello(p.HELLO_STRUCT.pack(p.VERSION, 1, 0, 12, 10, 42, 1, 123))
 
     def test_heartbeat_duplicate_gap_and_wrap(self):
         self.handshake()
@@ -179,6 +182,109 @@ class USBTests(unittest.TestCase):
         self.session.connection(True)
         self.handshake()
         self.assertTrue(self.session.snapshot()["linked"])
+
+    def test_right_limits_match_centered_urdf(self):
+        robot = ET.parse(ROOT / "fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf")
+        limits = {j.attrib["name"]: j.find("limit").attrib for j in robot.findall("joint")}
+        expected = []
+        for name in p.JOINT_NAMES:
+            limit = limits["right_" + name]
+            low, high = (round(math.degrees(float(limit[k]))) for k in ("lower", "upper"))
+            expected.append((math.ceil(2048 + low*4096/360),math.floor(2048 + high*4096/360)))
+        self.assertEqual(tuple(expected), RIGHT_LIMITS)
+        text = (ROOT/"core-rt/src/ver002/right_test.hpp").read_text()
+        values = [tuple(map(int, re.findall(r"\d+", re.search(rf"{key}\[\] = \{{([^}}]+)\}}",text)[1]))) for key in ("kMin","kMax")]
+        self.assertEqual(tuple(zip(*values)),RIGHT_LIMITS)
+
+    def test_control_session_ownership_and_stop(self):
+        self.session.control_enabled = True
+        self.handshake()
+        self.session.feed(snapshot(1, connected=5, raw=2048, torque=0))
+        arm = {"op":"arm","mask":31,"confirmed":True}
+        self.session.feed(snapshot(2, connected=5, raw=1700, torque=0))
+        self.assertFalse(self.session.request_control("first", arm)["ok"])
+        self.session.feed(snapshot(3, connected=5, raw=2048, torque=0))
+        self.assertFalse(self.session.request_control("first", {**arm,"mask":32})["ok"])
+        self.assertFalse(self.session.request_control("first", {**arm,"confirmed":False})["ok"])
+        self.assertTrue(self.session.request_control("first", arm)["ok"])
+        self.assertFalse(self.session.request_control("second", arm)["ok"])
+        self.assertFalse(self.session.request_control("second", {"op":"lease"})["ok"])
+        self.assertFalse(self.session.request_control("first", {"op":"zero"})["ok"])
+        packet = self.session.tick()
+        self.assertEqual(packet[2],p.CONTROL)
+        version, req, boot, session, op, mask, target = p.CONTROL_STRUCT.unpack(packet[5:-2])
+        self.assertEqual((version,boot,session,op,mask),(p.VERSION,42,123,p.OPS["arm"],31))
+        self.session.feed(snapshot(4, connected=5, raw=2048, drive=(req,1,31,0,0,255)))
+        self.assertEqual(self.session.snapshot()["frame"]["out_mask"],31)
+        self.assertEqual(self.session.snapshot()["frame"]["mode"],"right_test")
+        self.assertFalse(self.session.request_control("first", {"op":"plus"})["ok"])
+        self.assertTrue(self.session.request_control("first", {"op":"zero"})["ok"])
+        # STOP from local operator takes priority over a queued move.
+        self.assertTrue(self.session.request_control("second", {"op":"stop"})["ok"])
+        self.assertEqual(p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[-3:],(p.OPS["stop"],0,0))
+        self.assertFalse(self.session.request_control("first", {"op":"lease"})["ok"])
+        self.assertFalse(self.session.request_control("second", arm)["ok"])
+
+    def test_target_bounds_coalescing_and_retarget(self):
+        self.session.control_enabled=True
+        self.handshake()
+        self.session.feed(snapshot(1, connected=5, raw=2048, torque=0))
+        self.assertTrue(self.session.request_control("a",{"op":"arm","mask":1,"confirmed":True})["ok"])
+        req=p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[1]
+        self.session.feed(snapshot(2, connected=5, raw=2048, drive=(req,1,1,0,0,255)))
+        for bad in ({"ch":5,"deg":0},{"ch":1,"deg":0},{"ch":0,"deg":55},{"ch":0,"deg":float("nan")},{"ch":0,"deg":10**500}):
+            self.assertFalse(self.session.request_control("a",{"op":"target",**bad})["ok"])
+        self.assertFalse(self.session.request_control("b",{"op":"target","ch":0,"deg":5})["ok"])
+        self.clock.now += 0.2
+        for deg in (5,10,15):
+            self.assertTrue(self.session.request_control("a",{"op":"target","ch":0,"deg":deg})["ok"])
+        self.assertEqual(self.session.owner_at,self.clock.now)
+        packet=self.session.tick()
+        _,req,_,_,op,mask,target=p.CONTROL_STRUCT.unpack(packet[5:-2])
+        self.assertEqual((op,mask,target),(p.OPS["target"],1,2219))
+        self.session.feed(snapshot(3, connected=5, raw=2050, drive=(req,2,1,0,0,255)))
+        self.assertTrue(self.session.request_control("a",{"op":"target","ch":0,"deg":-5})["ok"])
+        _,req,_,_,op,mask,target=p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])
+        self.assertEqual((op,mask,target),(p.OPS["target"],1,1991))
+        self.assertTrue(self.session.request_control("a",{"op":"target","ch":0,"deg":10})["ok"])
+        self.assertTrue(self.session.request_control("a",{"op":"stop"})["ok"])
+        self.assertEqual(p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[-3:],(p.OPS["stop"],0,0))
+
+    def test_lan_control_without_login_or_origin_configuration(self):
+        for origin in ("http://192.168.100.126:5173", "http://10.0.0.2:5173", "http://172.16.0.2:5173"):
+            self.assertTrue(control_origin_allowed("192.168.100.42", origin))
+        self.assertTrue(control_origin_allowed("127.0.0.1", "http://localhost:5173"))
+        self.assertFalse(control_origin_allowed("8.8.8.8", "http://192.168.100.126:5173"))
+        for origin in (None, "http://example.com:5173", "http://192.168.0.2:5173/path",
+                       "http://192.168.0.2:9999", "http://192.168.0.2:5173.example.com"):
+            self.assertFalse(control_origin_allowed("192.168.100.42", origin))
+
+    def test_control_lease_expiry_disconnect_reboot_and_default_off(self):
+        self.handshake()
+        self.session.feed(snapshot(1, raw=2048, torque=0))
+        arm = {"op":"arm","mask":1,"confirmed":True}
+        self.assertFalse(self.session.request_control("tab", arm)["ok"])
+        self.session.control_enabled = True
+        self.assertTrue(self.session.request_control("tab", arm)["ok"])
+        req = p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[1]
+        self.session.feed(snapshot(2, raw=2048, drive=(req,1,1,0,0,255)))
+        self.clock.now = 0.3
+        self.assertTrue(self.session.request_control("tab", {"op":"lease"})["ok"])
+        self.assertEqual(p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[-3],p.OPS["lease"])
+        self.clock.now = 1.01
+        self.assertFalse(self.session.request_control("tab", {"op":"lease"})["ok"])
+        self.assertEqual(p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[-3],p.OPS["stop"])
+        self.assertIsNone(self.session.owner)
+        self.session.connection(False)
+        self.session.connection(True)
+        self.handshake(boot=99)
+        self.assertIsNone(self.session.owner)
+        self.assertIsNone(self.session.control_queue)
+        self.assertFalse(self.session.request_control("tab", arm)["ok"])
+        self.session.feed(snapshot(1, boot=99, raw=2048, torque=0))
+        self.assertTrue(self.session.request_control("tab", arm)["ok"])
+        self.session.release("tab")
+        self.assertEqual(p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[-3],p.OPS["stop"])
 
     def test_bus_initialization_failure_and_no_motor_commands(self):
         self.handshake(state=1)

@@ -1,7 +1,7 @@
 /**
- * Ver_002 CoreS3 direct RS485 commissioning, USB v16 (read-only).
+ * Ver_002 CoreS3 direct RS485 commissioning, USB v18 (right-leg test).
  * PORT.B U094: UART1 RX=G8, TX=G9. Loop owns RS485; USB task owns Serial.
- * No torque, EEPROM, movement, CAN, old policy or raw USB text.
+ * Only the RS485 loop may control right-leg SRAM; no EEPROM or CAN.
  */
 #include <Arduino.h>
 #include <esp_system.h>
@@ -9,6 +9,7 @@
 #include "../grove_power.hpp"
 #include "probe.hpp"
 #include "ver002_usb.hpp"
+#include "right_test.hpp"
 
 namespace u = ver002_usb;
 static HardwareSerial gBus(1);
@@ -20,6 +21,32 @@ static constexpr int kTxPin = 9;
 static portMUX_TYPE gSnapshotLock = portMUX_INITIALIZER_UNLOCKED;
 static u::Snapshot gSnapshot{};
 static bool gHasSample = false;
+static portMUX_TYPE gControlLock = portMUX_INITIALIZER_UNLOCKED;
+static right_test::Inbox gInbox;
+static bool leaseValid() {
+    portENTER_CRITICAL(&gControlLock);
+    bool valid = gInbox.valid(millis());
+    portEXIT_CRITICAL(&gControlLock);
+    return valid;
+}
+static uint32_t clockMs() { return millis(); }
+static right_test::Controller<FtBus,decltype(&leaseValid),decltype(&clockMs)> gDrive(gFt,leaseValid,clockMs);
+
+static void driveService() {
+    // Process cancellations before allowing another arm. The inbox expires
+    // even if no control is active; late leases must not revive it.
+    leaseValid();
+    gDrive.service();
+    u::ControlRequest cmd{};
+    bool pending;
+    portENTER_CRITICAL(&gControlLock);
+    pending = gInbox.pending;
+    if (pending) { cmd = gInbox.command; gInbox.pending = false; }
+    if (!gDrive.active() && !pending) gInbox.cancelled = false;
+    portEXIT_CRITICAL(&gControlLock);
+    if (pending) gDrive.execute(cmd);
+    gDrive.step();
+}
 
 static u::NodeStatus nodeStatus(ver002::ProbeStatus s) {
     switch (s) {
@@ -54,7 +81,15 @@ static void usbTask(void*) {
             if (byte < 0) break;
             parser.feed(static_cast<uint8_t>(byte), now,
                 [&](uint8_t type, const u::Request& request) {
-                    const bool ok = u::dispatch(type, request, gBootId, gBusState, sendUsb);
+                    uint32_t session = 0;
+                    if (request.version == u::kVersion && type == u::kHelloRequest) {
+                        active = false;
+                        session = esp_random();
+                        portENTER_CRITICAL(&gControlLock);
+                        gInbox.hello(session);
+                        portEXIT_CRITICAL(&gControlLock);
+                    }
+                    const bool ok = u::dispatch(type, request, gBootId, gBusState, sendUsb, session);
                     if (ok && type == u::kHelloRequest) {
                         active = true;
                         sent = false; // deliver latest complete sweep after HELLO
@@ -62,12 +97,22 @@ static void usbTask(void*) {
                     } else if (ok && active && type == u::kPing) {
                         lastHeartbeat = now;
                     }
+                }, [&](const u::ControlRequest& request) {
+                    if (!active || gBusState != u::BusState::Ready) return;
+                    portENTER_CRITICAL(&gControlLock);
+                    gInbox.accept(request, gBootId, now);
+                    portEXIT_CRITICAL(&gControlLock);
                 });
         }
         const uint32_t now = millis();
         parser.expire(now);
         if (active && uint32_t(now - lastHeartbeat) >= u::kHeartbeatTimeoutMs)
-            active = false;
+            {
+                active = false;
+                portENTER_CRITICAL(&gControlLock);
+                gInbox.live = false; gInbox.pending = false; gInbox.cancelled = true;
+                portEXIT_CRITICAL(&gControlLock);
+            }
         if (active) {
             u::Snapshot snap{};
             bool hasSample;
@@ -107,7 +152,7 @@ void setup() {
         gBusState = u::BusState::Ready;
     }
     // Like legacy core-s3, USB runs independently on core 0.
-    xTaskCreatePinnedToCore(usbTask, "usb16", 4096, nullptr, 2, nullptr, 0);
+    xTaskCreatePinnedToCore(usbTask, "usb17", 4096, nullptr, 2, nullptr, 0);
 }
 
 void loop() {
@@ -115,6 +160,7 @@ void loop() {
         delay(500);
         return;
     }
+    driveService();
     static uint32_t seq = 0;
     static uint32_t previous = 0;
     static bool havePrevious = false;
@@ -126,9 +172,19 @@ void loop() {
     snap.period_us = havePrevious ? uint32_t(start - previous) : 0;
     previous = start;
     havePrevious = true;
+    const uint8_t activeMask = gDrive.pollMask();
     for (size_t i = 0; i < ver002::kNodeCount; ++i) {
         const auto& node = ver002::kNodes[i];
+        if (activeMask && i >= 5) {
+            snap.nodes[i].id = node.id;
+            snap.nodes[i].status = uint8_t(u::NodeStatus::NotPolled);
+            snap.nodes[i].raw = u::kNoPosition;
+            continue;
+        }
         const auto result = ver002::probe(gFt, node);
+        // During an active sweep the controller also checks its own fresh
+        // feedback. Never wait for a disconnected left leg during motion.
+        if (i < 5 && !(activeMask & (1u << i))) gDrive.observeIdle(i, result);
         const auto status = nodeStatus(result.status);
         auto& sample = snap.nodes[i];
         sample.id = node.id;
@@ -147,13 +203,15 @@ void loop() {
             sample.moving = result.moving;
             sample.servo_status = result.servo_status;
         }
+        gDrive.service();
         yield();
     }
+    snap.drive = gDrive.state;
     snap.uptime_ms = millis();
     snap.scan_us = uint32_t(micros() - start);
     portENTER_CRITICAL(&gSnapshotLock);
     gSnapshot = snap;
     gHasSample = true;
     portEXIT_CRITICAL(&gSnapshotLock);
-    delay(500);
+    delay(activeMask ? 5 : 50);
 }

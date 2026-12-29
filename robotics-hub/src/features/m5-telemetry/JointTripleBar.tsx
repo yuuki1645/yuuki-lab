@@ -137,7 +137,8 @@ export function JointTripleBar({
   // SM105BL も、ロックと未接続のとき以外はつまみを動かせる。
   const lockCmd = disabled;
   const trackRef = useRef<HTMLDivElement>(null);
-  const dragging = useRef(false);
+  const dragging = useRef<number | null>(null);
+  const moved = useRef(false);
 
   const thumbX = useCallback(
     (deg: number): number | null => {
@@ -228,25 +229,35 @@ export function JointTripleBar({
               className={"m5-bar m5-bar--cmd" + (lockCmd && !policyOwned ? " m5-bar--off" : "")}
               onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
-                if (lockCmd || shownCmd == null) return;
+                if (lockCmd || shownCmd == null || dragging.current !== null || !e.isPrimary || e.button !== 0) return;
                 const tx = thumbX(shownCmd);
                 if (tx == null || Math.abs(e.clientX - tx) > THUMB_HIT_PX) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 e.preventDefault();
-                dragging.current = true;
+                dragging.current = e.pointerId;
+                moved.current = false;
                 onSelect();
                 setDrag(shownCmd);
               }}
               onPointerMove={(e) => {
-                if (lockCmd || !dragging.current) return;
+                if (lockCmd || dragging.current !== e.pointerId) return;
+                moved.current = true;
                 applyX(e.clientX);
               }}
-              onPointerUp={() => {
-                dragging.current = false;
+              onPointerUp={(e) => {
+                if (dragging.current !== e.pointerId) return;
+                if (!lockCmd && moved.current) applyX(e.clientX);
+                dragging.current = null;
                 setDrag(null);
               }}
-              onPointerCancel={() => {
-                dragging.current = false;
+              onPointerCancel={(e) => {
+                if (dragging.current !== e.pointerId) return;
+                dragging.current = null;
+                setDrag(null);
+              }}
+              onLostPointerCapture={(e) => {
+                if (dragging.current !== e.pointerId) return;
+                dragging.current = null;
                 setDrag(null);
               }}
             >
@@ -286,12 +297,12 @@ export function JointTripleBar({
           <BarRow label="ズレ" value={fmtSigned(err)} color={LEG_BAR.err}>
             <div className="m5-barhost">
             <div className="m5-bar m5-bar--err">
-              {corrVal != null ? (
+              {corrVal != null && shownCmd != null ? (
                 <i
                   className="m5-bar__fill m5-bar__fill--err"
                   style={{
-                    left: `${Math.min(pct(shownCmd ?? motion.neutral, viewMin, viewMax), pct(corrVal, viewMin, viewMax))}%`,
-                    width: `${Math.max(0.8, Math.abs(pct(corrVal, viewMin, viewMax) - pct(shownCmd ?? motion.neutral, viewMin, viewMax)))}%`,
+                    left: `${Math.min(pct(shownCmd, viewMin, viewMax), pct(corrVal, viewMin, viewMax))}%`,
+                    width: `${Math.max(0.8, Math.abs(pct(corrVal, viewMin, viewMax) - pct(shownCmd, viewMin, viewMax)))}%`,
                   }}
                 />
               ) : null}
@@ -349,6 +360,7 @@ export function JointTripleBar({
             plotOn={plotOn}
             cmd={inactive ? null : shownCmd}
             corr={inactive ? null : corrVal}
+            corrLabel={corrLabel}
             volt={volt}
             amp={amp}
           />
@@ -443,9 +455,11 @@ function PlotLiveReadout({
   plotOn,
   cmd,
   corr,
+  corrLabel,
   volt,
   amp,
 }: {
+  corrLabel: string;
   plotOn: LegPlotVisibility;
   cmd: number | null;
   corr: number | null;
@@ -468,7 +482,7 @@ function PlotLiveReadout({
             className={"m5-jrow__live-item" + (idle ? " m5-jrow__live-item--idle" : "")}
           >
             <span className="m5-jrow__live-lab" style={idle ? undefined : { color: item.color }}>
-              {item.label}
+              {item.key === "corr" ? corrLabel : item.label}
             </span>
             <span className="m5-jrow__live-val" style={idle ? undefined : { color: item.color }}>
               {fmtLive(value, spec.intWidth, spec.frac, spec.unit)}

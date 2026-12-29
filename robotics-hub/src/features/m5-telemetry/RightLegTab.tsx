@@ -26,6 +26,7 @@ type Props = {
   history: M5HistoryPoint[];
   send: (cmd: M5Cmd) => void;
   physical?: boolean;
+  physicalControl?: {mask: number; targets: Array<number | null>; onTarget: (ch:number,deg:number)=>void};
   /** 再生中は記録の時刻。ライブは null で、タイムラインが壁時計で進む。 */
   sweepClockSec?: number | null;
   /** ライブなら true。再生は記録時刻に合わせ、壁時計では動かさない。 */
@@ -54,6 +55,7 @@ export function RightLegTab({
   history,
   send,
   physical = false,
+  physicalControl,
   cameraPane,
   sweepClockSec = null,
   sweepLive = true,
@@ -87,7 +89,7 @@ export function RightLegTab({
     >
       <div className="m5-leg__toolbar">
         <p className="m5__meta">
-          {physical ? "SM105BL × 10 · 2048 = 0° · 読み取り専用" : enabled ? "Isaac Sim · PR1_centered · SM105BL × 10 · 直立 0°" :
+          {physical ? physicalControl?.mask ? "SM105BL × 10 · 指令バーで選択軸の目標角を変更" : "SM105BL × 10 · 2048 = 0° · フィードバック表示" : enabled ? "Isaac Sim · PR1_centered · SM105BL × 10 · 直立 0°" :
             "表示専用です。手動操作には PR1_centered のシミュレーションを接続してください。"}
         </p>
         {!physical && <button type="button" className="m5__btn" disabled={!enabled}
@@ -186,6 +188,7 @@ export function RightLegTab({
               {(["left", "right"] as const).map((side) => {
                 const j = legJoint(side, row);
                 const live = Number.isFinite(frame?.corr?.[j.ch]);
+                const physicalEnabled = Boolean(physical && physicalControl && j.ch < 5 && (physicalControl.mask & (1<<j.ch)));
                 const { min, max } = jointAngleWindow(j.ch);
                 return (
                   <JointTripleBar
@@ -194,7 +197,7 @@ export function RightLegTab({
                     physical={physical}
                     feedback={frame?.rs485_nodes?.find(n => n.kind === "servo" && n.ch === j.ch)}
                     routeLabel={`${min}° … ${max}°`}
-                    cmd={frame?.cmd?.[j.ch]}
+                    cmd={physicalEnabled ? physicalControl?.targets[j.ch] ?? frame?.cmd?.[j.ch] : frame?.cmd?.[j.ch]}
                     corr={frame?.corr?.[j.ch]}
                     historyCmd={history.map(h => h.cmd[j.ch])}
                     historyCorr={history.map(h => h.corr[j.ch])}
@@ -210,9 +213,9 @@ export function RightLegTab({
                     inactive={!live}
                     policyOwned={remoteOwned && live}
                     corrLabel={corrLabel}
-                    disabled={!enabled || !live}
+                    disabled={!(physicalEnabled || enabled) || !live}
                     onSelect={() => setSelected(j.id)}
-                    onCommand={(deg) => enabled && send({ op: "joint", model: MANUAL_MODEL, ch: j.ch, deg })}
+                    onCommand={(deg) => { if (physicalEnabled) physicalControl?.onTarget(j.ch,deg); else if (enabled) send({ op: "joint", model: MANUAL_MODEL, ch: j.ch, deg }); }}
                   />
                 );
               })}

@@ -3,7 +3,7 @@
 現行 Ver_002 の CoreS3 USB とサブ PC。[USB 契約と起動](../docs/ver002_usb.md)。
 - `include/usb_frame.hpp` / `py/usb_frame.py`: フレーム、CRC
 - `include/ver002_bus.hpp`: 確定 ID
-- `include/ver002_usb.hpp` / `py/ver002_usb_proto.py`: v16 拡張フィードバック
+- `include/ver002_usb.hpp` / `py/ver002_usb_proto.py`: v18 拡張フィードバック・右脚動作確認
 - `host/ver002_bridge.py`: COM と Socket.IO :8794
 - `py/m5_record_store.py` / `ver002_record_api.py`: Hub の記録／再生。保存先 `link/data/recordings`
 

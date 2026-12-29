@@ -5,7 +5,7 @@
 ## 配線・測定設定
 
 - ATOMS3 Lite を A131 にドッキング。A131 の UART RX GPIO5 / TX GPIO6、バス側 A/B/GND を CoreS3 + U094 の既存単一バスに接続。CoreS3 の PORT.B は RX GPIO8 / TX GPIO9。
-- ATOMS3 Lite の HY2.0-4P (PORT.CUSTOM、ユーザーの Port A) の赤 5V から ADS1115 と DF9-40 の分圧回路を給電、黒 GND 共通。黄 GPIO2 を SCL、白 GPIO1 を SDA としてストレート接続。旧足裏 I2C の GPIO 割当とは逆。
+- ATOMS3 Lite の HY2.0-4P (PORT.CUSTOM、ユーザーの Port A) の赤 5V から ADS1115 と DF9-40 の分圧回路を給電、黒 GND 共通。黄 GPIO2 を SDA、白 GPIO1 を SCL とする（M5Stack Port A の I2C 配列）。左右共通。
 - ADS1115 は VDD=5V、AIN は GND〜実際の VDD の範囲内。I2C 信号は ESP32-S3 の3.3V GPIOと電気的に互換でなければならない。5VプルアップをGPIOに直結しない。5V動作のADC側と3.3V側の間に適合する双方向I2Cレベル変換があるか、モジュールの回路図を確認する。ない場合は適切なレベル変換を追加してから通電する。
 - ADS1115 の ADDR は通常 GND (0x48)。0x48〜0x4B に応答する機器が1つだけの前提で探索し、複数ある場合は測定不可。単端測定、PGA ±6.144V、128SPS、分解能 0.1875mV/count、出力は四捨五入した整数mV。レンジ設定は入力の絶対最大電圧を引き上げない。
 - 旧 `df9_force.hpp` 等は3.3V前提であり、今回の5V回路の荷重換算には使用しない。分圧抵抗値・実際の電源電圧・センサー荷重特性は校正時に確認する。
@@ -17,7 +17,7 @@
 | A2 | かかと右（外側） | かかと右（内側） |
 | A3 | かかと左（内側） | かかと左（外側） |
 
-資料: [ATOMS3 Lite ピンマップ](https://docs.m5stack.com/en/core/AtomS3-Lite)、[ADS1115 データシート](https://www.ti.com/lit/ds/symlink/ads1115.pdf)、[ESP32-S3 データシート](https://documentation.espressif.com/esp32_s3_datasheet_en.pdf)。
+資料: [M5Stack Port A の I2C 配列](https://docs.m5stack.com/en/unit/Unit_Weight-I2C)、[ATOMS3 Lite ピンマップ](https://docs.m5stack.com/en/core/AtomS3-Lite)、[ADS1115 データシート](https://www.ti.com/lit/ds/symlink/ads1115.pdf)、[ESP32-S3 データシート](https://documentation.espressif.com/esp32_s3_datasheet_en.pdf)。
 
 ## FT-SCS READ
 
@@ -76,4 +76,4 @@ COM番号が複数ある場合は `pio device list` で確認し `--upload-port 
 python core-rt/tests/run_ver002_tests.py
 ```
 
-模擬ADCの電圧換算、4点の順序・一括公開、FT-SCSフレームの往復、異常・欠測・復帰、電圧範囲、左右ID、旧USB v18の回帰を検証。実物のセンサー電圧・配線・レベル変換・ノイズは別途実機で確認する。
+左右の実ファーム setup() における Wire.begin(SDA=2, SCL=1, 100kHz) の引数、模擬ADCの電圧換算、4点の順序・一括公開、FT-SCSフレームの往復、異常・欠測・復帰、電圧範囲、左右ID、旧USB v18の回帰を検証。実物のセンサー電圧・配線・レベル変換・ノイズは別途実機で確認する。

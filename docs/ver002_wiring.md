@@ -36,6 +36,18 @@ U094 のバス側 A / B をサーボと A131 の A / B に接続し、バス側 
 
 資料: [M5Stack U094](https://docs.m5stack.com/ja/unit/Unit_RS485-ISO)、[M5Stack A131](https://docs.m5stack.com/ja/atom/Atomic_RS485_Base)、[TI RS485設計ガイド](https://www.ti.com/lit/an/slla272d/slla272d.pdf)、[SM105BL-C001仕様書](https://www.feetechrc.com/Data/feetechrc/upload/file/20251106/6389803589838472876720704.pdf)。
 
+## 足裏 ATOMS3 Lite の Grove I2C 配線（左右共通）
+
+| 色 | ATOMS3 Lite PORT.CUSTOM | ADS1115 側 |
+|---|---|---|
+| 黒 | GND | GND |
+| 赤 | 5V | VDD（DF9-40 分圧回路も 5V） |
+| 黄 | GPIO2 | SDA |
+| 白 | GPIO1 | SCL |
+
+I2C 信号は 3.3V GPIO に適合する双方向レベル変換を確認して接続する。5V プルアップを GPIO に直結しない。
+詳細: [足圧試験の配線](ver002_foot_voltage.md)、[ATOMS3 Lite 公式ピンマップ](https://docs.m5stack.com/en/core/AtomS3-Lite)。
+
 ## 今回のファームの対象
 
 - `core-rt` の `ver002`（新しい既定環境）は、直接 FT-SCS で 10 サーボの位置・目標レジスタ・電圧・電流・速度・負荷・温度・状態と足裏 2 台の識別情報を読む。旧 ID、CAN、PWM、旧方策、EEPROM 書換えは行わない。右脚だけ明示操作で SRAM 目標角とトルク切替を許可する。USB ver 18 の拡張フィードバックを送り、全軸2048=0° の論理角を表示する。

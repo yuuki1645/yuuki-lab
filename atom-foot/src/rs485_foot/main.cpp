@@ -9,8 +9,8 @@
 static_assert(VER002_FOOT_INDEX == 0 || VER002_FOOT_INDEX == 1, "invalid foot side");
 static constexpr uint8_t kMyId = ver002::footId(VER002_FOOT_INDEX);
 static_assert(ver002::kBaud == kFtBaud, "bus baud must agree");
-// Grove yellow GPIO2 = SCL, white GPIO1 = SDA (standard I2C cable).
-static constexpr int kSda = 1, kScl = 2;
+// M5Stack Grove: yellow GPIO2 = SDA, white GPIO1 = SCL.
+static constexpr int kSda = 2, kScl = 1;
 static HardwareSerial gBus(1);
 static FtBus gFt;
 static bool gReady = false;

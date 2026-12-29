@@ -5,21 +5,36 @@
 constexpr int SERIAL_8N1 = 0;
 class HardwareSerial {
 public:
-    explicit HardwareSerial(int) {}
+    explicit HardwareSerial(int index) { if (index == 1) uart1() = this; }
+    static HardwareSerial*& uart1() { static HardwareSerial* port = nullptr; return port; }
     void setRxBufferSize(size_t) {}
     void setTxBufferSize(size_t) {}
     void setTxTimeoutMs(unsigned) {}
     int availableForWrite() { return 4096; }
+    explicit operator bool() const { return false; } // no USB host
     void begin(uint32_t, int, int, int) {}
     void begin(uint32_t) {}
-    int available() { return 0; }
-    int read() { return 0; }
-    size_t write(const uint8_t*, size_t n) { return n; }
+    int available() { return int(rxEnd - rxAt); }
+    int read() { return rxAt < rxEnd ? rx[rxAt++] : -1; }
+    void inject(const uint8_t* p, size_t n) {
+        if (rxAt == rxEnd) rxAt = rxEnd = 0;
+        for (size_t i = 0; i < n && rxEnd < sizeof(rx); ++i) rx[rxEnd++] = p[i];
+    }
+    void (*onWrite)(HardwareSerial&, const uint8_t*, size_t) = nullptr;
+    size_t write(const uint8_t* p, size_t n) {
+        if (onWrite) onWrite(*this, p, n);
+        return n;
+    }
+private:
+    uint8_t rx[512]{};
+    size_t rxAt = 0, rxEnd = 0;
+public:
     void flush() {}
     template<typename... Args> void printf(const char*, Args...) {}
     void println(const char* = "") {}
 };
 extern HardwareSerial Serial;
+void neopixelWrite(uint8_t pin, uint8_t red, uint8_t green, uint8_t blue);
 inline uint32_t millis() { static uint32_t now = 0; return ++now; }
 inline void delayMicroseconds(unsigned) {}
 inline void delay(unsigned) {}

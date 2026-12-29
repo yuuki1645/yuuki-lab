@@ -1,13 +1,13 @@
 #pragma once
 
 /**
- * DF9-40@2kg の抵抗→力換算（スレーブ LED 用の概算）。
+ * DF9-40@2kg の抵抗→力換算（データシートによる概算）。
  *
- * 正確な表示は PC 側 tools/df9_force.py が正本。
+ * 旧 PC 側 tools/df9_force.py と同じ抵抗テーブル・対数補間。
  * データシート Data reference sheet（2kg 列）の log-log 補間。
  *
- * 回路（センサー上側。3V3 は ATOMS3 Lite 表面のピンソケット）:
- *   3V3 -- Rs --+-- ADC
+ * 回路（センサー上側。励起電圧は呼び出し側で指定）:
+ *   Vref -- Rs --+-- ADC
  *               |
  *             R1=10k
  *               |
@@ -17,7 +17,7 @@
 #include <math.h>
 #include <stddef.h>
 
-static constexpr float kDf9Vref = 3.3f;
+static constexpr float kFootExcitationV = 5.0f; // Port A nominal divider supply
 static constexpr float kDf9R1Ohm = 10000.0f;
 static constexpr float kDf9ForceMaxKg = 2.0f;
 static constexpr float kDf9RsUnloadedOhm = 1000000.0f;
@@ -54,11 +54,11 @@ inline float df9Clamp(float x, float lo, float hi) {
 }
 
 /** 分圧電圧 [V] → センサー抵抗 [Ω] */
-inline float df9VoltageToRs(float voltage_v) {
+inline float df9VoltageToRs(float voltage_v, float excitation_v) {
     if (voltage_v < 0.02f) {
         return 10000000.0f;
     }
-    const float rs = kDf9R1Ohm * (kDf9Vref / voltage_v - 1.0f);
+    const float rs = kDf9R1Ohm * (excitation_v / voltage_v - 1.0f);
     return (rs < 1.0f) ? 1.0f : rs;
 }
 
@@ -103,6 +103,11 @@ inline float df9RsToForceKg(float rs) {
     return 0.0f;
 }
 
-inline float df9VoltageToForceKg(float voltage_v) {
-    return df9RsToForceKg(df9VoltageToRs(voltage_v));
+inline float df9VoltageToForceKg(float voltage_v, float excitation_v) {
+    return df9RsToForceKg(df9VoltageToRs(voltage_v, excitation_v));
+}
+
+// Common conversion for both the bench LCD and production telemetry.
+inline float df9FootForceKg(unsigned mv) {
+    return df9VoltageToForceKg(mv / 1000.0f, kFootExcitationV);
 }

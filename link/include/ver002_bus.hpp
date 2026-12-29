@@ -53,7 +53,7 @@ constexpr uint32_t kBaud = 115200;
 constexpr uint16_t kNominalZeroCount = 2048;
 constexpr uint16_t kMaxPositionCount = 4095;
 
-// ID-only foot firmware. This is not a pressure-sample protocol.
+// Foot identity is independent of the voltage-sample protocol.
 // READ at 0x00 returns "YF", version, assigned ID. No fake sensor values.
 constexpr uint8_t kFootIdentityReg = 0;
 constexpr uint8_t kFootIdentityLen = 4;

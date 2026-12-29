@@ -1,4 +1,4 @@
-"""Host-only USB v18 tests (no ESP32, Flask or serial devices needed)."""
+"""Host-only USB v19 tests (no ESP32, Flask or serial devices needed)."""
 import os
 from pathlib import Path
 import re
@@ -22,15 +22,23 @@ def ack(req, boot=42, result=0, command=p.PING):
     return encode_frame(p.ACK, p.ACK_STRUCT.pack(p.VERSION, command, result, boot, req))
 
 
-def snapshot(seq, boot=42, raw=2111, corrupt_node=False, node_status=0, connected=1, torque=1, drive=(0,0,0,0,0,255)):
+def snapshot(seq, boot=42, raw=2111, corrupt_node=False, node_status=0, connected=1, torque=1, drive=(0,0,0,0,0,255), feet=None, foot_errors=None):
+    if feet is None:
+        feet = [(0,1000,2358,4500,0,70,200,2000,8), (500,0,1000,2358,36,0,70,200,0)] if connected == 12 else [None, None]
+    foot_errors = foot_errors or {}
     payload = p.SNAP_HEADER.pack(p.VERSION, boot, seq, 4800, 780000, 280000, 0)
     for idx, (node_id, kind, _, _) in enumerate(p.NODES):
         status = node_status if idx < connected and kind == "servo" else (0 if connected == 12 and kind == "foot" else 1)
+        if kind == "foot":
+            status = 2 if idx-10 in foot_errors else 0 if feet[idx-10] is not None else 1
         value = raw if status == 0 and kind == "servo" else p.NO_POSITION
         payload += p.NODE_STRUCT.pack(99 if idx == 0 and corrupt_node else node_id,
-                                      status, 3 if status == 2 else 0, value,
+                                      status, (foot_errors[idx-10] if kind == "foot" else 3) if status == 2 else 0, value,
                                       *( (2112,120,100,123,44,35,torque,0,0) if status == 0 and kind == "servo" else (0,)*9))
-    return encode_frame(p.SNAPSHOT, payload + p.DRIVE_STRUCT.pack(*drive, *([raw if drive[1] in (1,2) and drive[2] & (1<<i) else p.NO_POSITION for i in range(5)])))
+    payload += p.DRIVE_STRUCT.pack(*drive, *([raw if drive[1] in (1,2) and drive[2] & (1<<i) else p.NO_POSITION for i in range(5)]))
+    for foot in feet:
+        payload += p.FOOT_STRUCT.pack(*(foot or (0,)*9))
+    return encode_frame(p.SNAPSHOT, payload)
 
 
 class Clock:
@@ -74,6 +82,10 @@ class USBTests(unittest.TestCase):
             self.assertEqual(sample["nodes"][0]["temp_c"], 35)
             self.assertIsNone(sample["nodes"][10]["raw"])
             self.assertEqual(sample["tx_drops"], 2)
+            self.assertEqual(sample["nodes"][10]["foot_mv"], [0,1000,2358,4500])
+            self.assertEqual(sample["nodes"][10]["foot_grams"], [0,70,200,2000])
+            self.assertEqual(sample["nodes"][10]["foot_saturated_mask"], 8)
+            self.assertNotIn("foot_grams", sample["nodes"][11])
 
     def test_fragment_and_concatenation(self):
         for split in range(len(snapshot(1)) + 1):
@@ -132,7 +144,8 @@ class USBTests(unittest.TestCase):
         self.assertEqual(state["frame"]["volt"], [12.0]*10)
         self.assertEqual(state["frame"]["amp"], [0.65]*10)
         self.assertTrue(all(n["raw"] is None for n in state["nodes"][10:]))
-        self.assertIsNone(state["frame"]["foot"])
+        self.assertAlmostEqual(state["frame"]["foot"]["force_kg"], 2.27)
+        self.assertAlmostEqual(state["frame"]["foot_left"]["force_kg"], 0.306)
         self.session.feed(snapshot(2, connected=10, raw=2047, torque=0))
         frame = self.session.snapshot()["frame"]
         self.assertEqual(frame["cmd"], [None]*10)
@@ -140,6 +153,40 @@ class USBTests(unittest.TestCase):
         # Old short-probe capability cannot establish the extended handshake.
         with self.assertRaises(ValueError):
             p.decode_hello(p.HELLO_STRUCT.pack(p.VERSION, 1, 0, 12, 10, 42, 1, 123))
+
+    def test_live_feet_mapping_disconnect_recovery_and_limits(self):
+        self.handshake()
+        right = (0,1000,2358,4500,0,70,200,2000,8)
+        left = (500,0,1000,2358,36,0,70,200,0)
+        self.session.feed(snapshot(1, connected=5, feet=[right, left]))
+        f = self.session.snapshot()["frame"]
+        self.assertEqual(f["foot"]["mask"], 15)
+        self.assertEqual(f["foot"]["corners"]["top_left"]["force_kg"], 0)
+        self.assertEqual(f["foot"]["corners"]["top_right"]["force_kg"], .07)
+        self.assertEqual(f["foot"]["corners"]["bottom_right"]["force_kg"], .2)
+        self.assertEqual(f["foot"]["corners"]["bottom_left"]["force_kg"], 2)
+        self.assertTrue(f["foot"]["corners"]["bottom_left"]["saturated"])
+        self.assertEqual(f["foot_left"]["corners"]["bottom_left"]["force_kg"], .2)
+        self.assertEqual(f["foot_left"]["corners"]["top_left"]["voltage_v"], .5)
+        # Unplug right foot / ADC failure: no last-good values, other foot unaffected.
+        self.session.feed(snapshot(2, feet=[None, left], foot_errors={0:64}))
+        s = self.session.snapshot()
+        self.assertIsNone(s["frame"]["foot"])
+        self.assertEqual(s["nodes"][10]["error"], 64)
+        self.assertIsNotNone(s["frame"]["foot_left"])
+        # Invalid range or nonzero data on missing node must reject the whole frame.
+        for bad in ((5501,)+right[1:], right[:4]+(2001,)+right[5:], right[:-1]+(16,), right[:-1]+(1,)):
+            with self.assertRaises(ValueError):
+                p.decode_snapshot(snapshot(3, feet=[bad,None])[5:-2])
+        with self.assertRaises(ValueError):
+            p.decode_snapshot(snapshot(3, feet=[right,None], foot_errors={0:64})[5:-2])
+        self.session.feed(snapshot(3, feet=[(0,)*9,None]))
+        self.assertEqual(self.session.snapshot()["frame"]["foot"]["force_kg"], 0)
+        self.assertIsNone(self.session.snapshot()["frame"]["foot_left"])
+        self.session.feed(snapshot(4, feet=[right,left]))
+        self.assertEqual(self.session.snapshot()["frame"]["foot"]["seq"], 4)
+        self.clock.now = 3.1
+        self.assertIsNone(self.session.snapshot()["frame"])
 
     def test_heartbeat_duplicate_gap_and_wrap(self):
         self.handshake()

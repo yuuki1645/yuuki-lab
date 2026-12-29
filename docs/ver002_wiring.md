@@ -36,10 +36,22 @@ U094 のバス側 A / B をサーボと A131 の A / B に接続し、バス側 
 
 資料: [M5Stack U094](https://docs.m5stack.com/ja/unit/Unit_RS485-ISO)、[M5Stack A131](https://docs.m5stack.com/ja/atom/Atomic_RS485_Base)、[TI RS485設計ガイド](https://www.ti.com/lit/an/slla272d/slla272d.pdf)、[SM105BL-C001仕様書](https://www.feetechrc.com/Data/feetechrc/upload/file/20251106/6389803589838472876720704.pdf)。
 
+## 足裏 ATOMS3 Lite の Grove I2C 配線（左右共通）
+
+| 色 | ATOMS3 Lite PORT.CUSTOM | ADS1115 側 |
+|---|---|---|
+| 黒 | GND | GND |
+| 赤 | 5V | VDD（DF9-40 分圧回路も 5V） |
+| 黄 | GPIO2 | SDA |
+| 白 | GPIO1 | SCL |
+
+I2C 信号は 3.3V GPIO に適合する双方向レベル変換を確認して接続する。5V プルアップを GPIO に直結しない。
+詳細: [足圧試験の配線](ver002_foot_voltage.md)、[ATOMS3 Lite 公式ピンマップ](https://docs.m5stack.com/en/core/AtomS3-Lite)。
+
 ## 今回のファームの対象
 
-- `core-rt` の `ver002`（新しい既定環境）は、直接 FT-SCS で 10 サーボの位置・目標レジスタ・電圧・電流・速度・負荷・温度・状態と足裏 2 台の識別情報を読む。旧 ID、CAN、PWM、旧方策、EEPROM 書換えは行わない。右脚だけ明示操作で SRAM 目標角とトルク切替を許可する。USB ver 18 の拡張フィードバックを送り、全軸2048=0° の論理角を表示する。
-- `atom-foot` の `rs485-id-right` / `rs485-id-left` はそれぞれ ID 19 / 29 のみで、PING と識別用 READ (0x00, 4 bytes: YF/version/ID) に応答する。識別用の暫定プロトコルであり、ADS1115 読み出しや足圧レジスタはまだ実装しない。乱数やダミー値を足圧として返さない。
+- `core-rt` の `ver002`（新しい既定環境）は、直接 FT-SCS で 10 サーボの位置・目標レジスタ・電圧・電流・速度・負荷・温度・状態と足裏 2 台の識別情報と4点の電圧を読み、荷重に換算する。旧 ID、CAN、PWM、旧方策、EEPROM 書換えは行わない。右脚だけ明示操作で SRAM 目標角とトルク切替を許可する。USB ver 19 の拡張フィードバックを送り、全軸2048=0° の論理角を表示する。
+- `atom-foot` の `rs485-foot-right` / `rs485-foot-left` は ID 19 / 29 で、既存の PING・識別 READ に加え ADS1115 の4点電圧を一括READで返す。別環境 `core-rt:foot-voltage-test` は右ID11〜15の現在位置とID19のPING・識別・電圧を診断する読み取り専用試験モード。[足圧試験の手順・レジスタ・配線](ver002_foot_voltage.md)。通常の `ver002` / USB v19 も足裏4点の荷重をHubに送る。
 - 旧 CAN/PWM・I2C 中継ファームは削除。単体の SM105BL 設定ツールと既存シミュレーション実験の資産を維持する。
 
 PlatformIO で環境名を明示する。最初に各機器の電源を切った状態で配線・ID・短絡・終端を確認し、動作中の機体を固定してから、制御を入れない読み取り試験を行う。サーボが別の機器から既にトルク ON になっている場合に、このファームはトルクを停止しない。
@@ -53,8 +65,8 @@ cd ..
 python link/host/ver002_bridge.py --port COM10 --console
 ```
 
-足裏のファームは `atom-foot` で `pio run -e rs485-id-right` と `pio run -e rs485-id-left` を別々にビルドし、対象ボードを確認してから同じ環境名で upload する。
+足裏のファームは `atom-foot` で `pio run -e rs485-foot-right` と `pio run -e rs485-foot-left` を別々にビルドし、対象ボードを確認してから同じ環境名で upload する。
 
-[USB ver 18 の診断・Hub](ver002_usb.md) で 12/12 の応答が継続し、名前と物理的な ID がすべて対応することを確認する。これは疎通と識別の確認であり、歩行や指令の検証ではない。右脚の初期動作確認は専用手順に従う。全軸制御、IMU、ADS1115、歩行制御周期は別途検証・実装する。Hub は疎通スイープの周期のみ表示する。
+[USB ver 19 の診断・Hub](ver002_usb.md) で 12/12 の応答が継続し、名前と物理的な ID がすべて対応することを確認する。これは疎通と識別の確認であり、歩行や指令の検証ではない。右脚の初期動作確認は専用手順に従う。全軸制御、IMU、足圧の実機校正、歩行制御周期は別途検証・実装する。Hub は疎通スイープの周期のみ表示する。
 
 ホスト上の ID / 応答のテスト: `python core-rt/tests/run_ver002_tests.py`（C++11 の g++。ESP32 ビルドや実機試験の代替ではない）。

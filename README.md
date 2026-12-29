@@ -98,7 +98,7 @@ USB フレーム・RS485 ID・サブ PC ブリッジ・記録形式。[README](l
 CoreS3 の現行ファーム。SM105BL フィードバックと足裏 ID を直接読み取る。[README](core-rt/README.md)
 
 ## ■ atom-foot
-足裏 ATOMS3 Lite の RS485 ID 19/29 用ファーム。現段階は識別のみ。[README](atom-foot/README.md)
+足裏 ATOMS3 Lite の RS485 ID 19/29 用ファーム。ADS1115 4点の電圧取得と FT-SCS 応答。[README](atom-foot/README.md)
 
 ## ■ atom-ftscs / atom-rs485
 RS485 / FT-SCS の共通定数とサーボの単体確認・ID 設定用ツール。

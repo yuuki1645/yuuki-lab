@@ -86,7 +86,7 @@ export default function M5TelemetryPage() {
   return <div className="m5">
     <header className="m5__header">
       <div className="m5__header-title"><h1>実機テレメトリ（M5）</h1></div>
-      <p>{physical ? "Ver_002 · CoreS3 USB v18 · SM105BL × 10" : "Isaac Sim · PR1_centered · SM105BL × 10"}</p>
+      <p>{physical ? "Ver_002 · CoreS3 USB v19 · SM105BL × 10" : "Isaac Sim · PR1_centered · SM105BL × 10"}</p>
     </header>
     <div className="m5__status">
       <span className={badge(stream.wsStatus === "connected")}>{stream.wsStatus === "connected" ? "ブリッジ接続" : stream.wsStatus === "connecting" ? "接続中" : "未接続"}</span>

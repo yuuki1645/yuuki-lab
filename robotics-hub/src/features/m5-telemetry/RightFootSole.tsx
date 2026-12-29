@@ -56,6 +56,7 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
   const corners = sample?.corners ?? null;
   const ok = Boolean(sample?.ok);
   const totalKg = sample?.force_kg ?? 0;
+  const limited = ok && CORNERS.some(def => corners?.[def.id]?.saturated);
 
   const [display, setDisplay] = useState<Record<CornerId, number>>({
     top_left: 0,
@@ -63,9 +64,7 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
     bottom_left: 0,
     bottom_right: 0,
   });
-  const [displayTotal, setDisplayTotal] = useState(0);
   const displayRef = useRef(display);
-  const totalRef = useRef(0);
 
   useEffect(() => {
     let raf = 0;
@@ -77,17 +76,14 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
       }
       displayRef.current = next;
       setDisplay(next);
-      const tTarget = ok ? totalKg : 0;
-      totalRef.current += (tTarget - totalRef.current) * 0.22;
-      setDisplayTotal(totalRef.current);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [corners, ok, totalKg]);
+  }, [corners, ok]);
 
   const cop = useMemo(() => {
-    if (!ok || !corners) return null;
+    if (!ok || !corners || limited) return null;
     const pos: Record<CornerId, { x: number; y: number }> = {
       top_left: { x: -1, y: -1 },
       top_right: { x: 1, y: -1 },
@@ -106,21 +102,21 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
     }
     if (w < 0.05) return null;
     return { x: wx / w, y: wy / w };
-  }, [corners, ok]);
+  }, [corners, ok, limited]);
 
   return (
     <div className={"m5-foot" + (ok ? "" : " m5-foot--idle") + (large ? " m5-foot--large" : "")}>
       <div className="m5-foot__head">
         <span className="m5-foot__title">{title}</span>
         <span className={"m5-foot__badge" + (ok ? " m5-foot__badge--ok" : "")}>
-          {ok ? "live" : identity?.status === "ok" ? "ID応答 / 圧力未取得" : identity?.status === "timeout" ? "タイムアウト" : "未検出"}
+          {ok ? (limited ? "測定上限" : "live") : identity?.status === "ok" ? "圧力未取得" : identity?.status === "timeout" ? "タイムアウト" : identity?.error === 0x40 ? "ADC未取得" : identity?.status === "device_error" || identity?.status === "invalid_reply" ? "通信異常" : "未検出"}
         </span>
       </div>
       <div className="m5-foot__orient">つま先</div>
-      <div className="m5-foot__plate" role="img" aria-label="右足裏四隅の圧力">
+      <div className="m5-foot__plate" role="img" aria-label={title + "四隅の圧力"}>
         {CORNERS.map((def) => {
           const kg = display[def.id];
-          const ratio = clamp01(kg / DF9_FORCE_MAX_KG);
+          const ratio = ok ? clamp01(kg / DF9_FORCE_MAX_KG) : 0;
           return (
             <div
               key={def.id}
@@ -134,7 +130,7 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
               }
             >
               <span className="m5-foot__pad-lab">{def.label}</span>
-              <span className="m5-foot__pad-kg">{fmtKg(ok ? kg : null)}</span>
+              <span className="m5-foot__pad-kg">{fmtKg(ok ? corners?.[def.id]?.force_kg : null)}{ok && corners?.[def.id]?.saturated ? "+" : ""}</span>
             </div>
           );
         })}
@@ -153,7 +149,7 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
         <div className="m5-foot__total">
           <span>合計</span>
           <strong>
-            {fmtKg(ok ? displayTotal : null)}
+            {limited ? "≥" : ""}{fmtKg(ok ? totalKg : null)}
             <small>kg</small>
           </strong>
         </div>

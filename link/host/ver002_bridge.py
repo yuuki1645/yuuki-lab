@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CoreS3 USB v18 bridge -> Robotics Hub, Socket.IO :8794.
+"""CoreS3 USB v19 bridge -> Robotics Hub, Socket.IO :8794.
 
 This is the only process opening the selected COM port. Right-leg commissioning is opt-in, with direct access from a private LAN. Recording commands act on PC disk only.
 """
@@ -358,7 +358,7 @@ def read_usb(session, lock, stop):
                         request = session.tick()
                         reopen = session.should_reopen()
                     if reopen:
-                        raise serial.SerialException("No v18 handshake; reopening COM")
+                        raise serial.SerialException("No v19 handshake; reopening COM")
                     if request is not None and device.write(request) != len(request):
                         raise serial.SerialException("Partial USB request write")
                     data = device.read(min(max(device.in_waiting, 1), 1024))
@@ -427,7 +427,7 @@ def main():
                 record_error = None
                 row = store.start(name=body.get("name", ""), notes=body.get("notes", ""),
                                   port=args.port, atom_name="CoreS3", mode=state["mode"],
-                                  hello="USB v18 full feedback")
+                                  hello="USB v19 servo and foot feedback")
                 record_session = state["session"]
                 return row
         def stop_record():
@@ -493,7 +493,7 @@ def main():
 
     worker = threading.Thread(target=read_usb, args=(session, lock, stop), daemon=True)
     worker.start()
-    print(f"Ver_002 USB v18, {'right-leg test enabled' if enabled else 'read-only'}, {args.port}", flush=True)
+    print(f"Ver_002 USB v19, {'right-leg test enabled' if enabled else 'read-only'}, {args.port}", flush=True)
     try:
         if args.console:
             last = None

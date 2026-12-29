@@ -3,6 +3,7 @@
 #include <cstring>
 #include <vector>
 #include "ver002_usb.hpp"
+#include "df9_force.hpp"
 
 namespace u = ver002_usb;
 using Bytes = std::vector<uint8_t>;
@@ -80,6 +81,12 @@ int main(int argc, char**) {
     }
     snap.nodes[0] = {11, static_cast<uint8_t>(u::NodeStatus::Ok), 0, 2111, 2112, 120, 100, 123, 44, 35, 1, 0, 0};
     snap.nodes[10].status = static_cast<uint8_t>(u::NodeStatus::Ok);
+    const uint16_t mv[] = {0, 1000, 2358, 4500};
+    for (unsigned i = 0; i < 4; ++i) {
+        snap.feet[0].mv[i] = mv[i];
+        snap.feet[0].grams[i] = uint16_t(lroundf(df9FootForceKg(mv[i]) * 1000.f));
+    }
+    snap.feet[0].saturated_mask = 8;
     u::ControlRequest motion{u::kVersion, 0x11223345, boot, request.request_id, uint8_t(u::Op::Arm), 31, 0};
     auto motionFrame = frame(u::kControl, &motion, sizeof(motion));
     int driveCalls = 0;

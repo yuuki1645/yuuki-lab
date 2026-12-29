@@ -2,7 +2,11 @@
 #include <stdint.h>
 class TwoWire {
 public:
-    void begin(int, int, uint32_t) {}
+    int sda = -1, scl = -1;
+    uint32_t frequency = 0;
+    void begin(int sdaPin, int sclPin, uint32_t hz) {
+        sda = sdaPin; scl = sclPin; frequency = hz;
+    }
     void setTimeOut(uint32_t) {}
     void beginTransmission(uint8_t) {}
     void write(uint8_t) {}
@@ -11,3 +15,4 @@ public:
     int read() { return 0; }
 };
 extern TwoWire Wire1;
+extern TwoWire Wire;

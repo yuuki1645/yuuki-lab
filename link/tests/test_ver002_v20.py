@@ -57,11 +57,11 @@ class V20(unittest.TestCase):
 
     def test_split_knee_limits(self):
         for ch in (2,7):
-            for raw in (2025,2026,2037,2047,2048,3310,3311):
+            for raw in (1535,1536,1944,1974,2026,2037,2047,2048,3310,3311):
                 self.setup_session()
                 self.s.feed(sample(2, positions={ch:raw}))
                 result = self.s.request_control("a",dict(op="arm",mask=v.ALL))
-                self.assertEqual(result["ok"], 2026 <= raw <= 3310)
+                self.assertEqual(result["ok"], 1536 <= raw <= 3310)
             self.setup_session()
             self.s.feed(sample(2, positions={ch:2037}))
             self.assertTrue(self.s.request_control("a",dict(op="arm",mask=1<<ch))["ok"])
@@ -90,12 +90,11 @@ class V20(unittest.TestCase):
         self.s.feed(sample(4,43,4,fault=v.FAULTS.index("feedback_range"))[:-60])
         self.assertNotIn("detail",self.s.snapshot()["drive"])
 
-    def test_interference(self):
+    def test_independent_hip_targets(self):
         self.hold()
         for deg in (-2,-10):
             result=self.s.request_control("a",dict(op="target",ch=0,deg=deg))
-            self.assertTrue(result["rejected"])
-            self.assertIsNone(self.s.control_queue)
+            self.assertTrue(result["ok"])
         self.assertTrue(self.s.request_control("a",dict(op="target",ch=0,deg=3))["ok"])
 
     def test_diagnostics_are_optional(self):

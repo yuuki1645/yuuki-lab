@@ -6,7 +6,7 @@ const reasons: Record<string,string> = {
   range: "設計可動範囲外", not_stationary: "静止未確認", register: "設定・書込応答異常",
   following: "指令追従異常", rejected: "指令拒否", timeout: "監視・目標到達タイムアウト",
   hold_range:"保持開始範囲外", feedback_range:"実測角度異常", ramp_range:"中間指令の復帰経路異常",
-  step_size:"指令変化量超過", collision:"左右脚の干渉のおそれ", pose_unknown:"両脚の姿勢を確認できません",
+  step_size:"指令変化量超過",
 };
 
 const degrees = (value: number) => ((value - 2048)*360/4096).toFixed(2) + "°";
@@ -30,7 +30,6 @@ export function holdProblem(node: Ver002Node): string | null {
 export function faultMessage({fault, fault_ch, detail}: Ver002Drive): string {
   const label = reasons[fault] ?? fault;
   if (detail == null) return label;
-  if (fault === "collision") return label + " · 推定間隔の下限 " + (detail/10).toFixed(1) + " mm";
   if (fault === "step_size") return label + " · " + detail + "カウント / 上限4カウント";
   if (fault_ch == null) return label;
   const ch = fault_ch % 5;

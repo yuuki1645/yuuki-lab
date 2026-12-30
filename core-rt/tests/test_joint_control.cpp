@@ -54,11 +54,11 @@ static void masks() {
 }
 static void splitLimits() {
     for (unsigned ch : {2u,7u}) {
-        for (unsigned r : {2025u,2026u,2037u,2047u,2048u,3299u,3310u,3311u}) {
+        for (unsigned r : {1535u,1536u,1944u,1974u,2026u,2037u,2047u,2048u,3299u,3310u,3311u}) {
             Bus f; Drive d(f,guard,ticks);
             f.raw[ch]=r;
             d.execute(cmd(Op::Arm,all));
-            if (r<2026 || r>3310) {
+            if (r<1536 || r>3310) {
                 assert(!d.active() && d.state.fault==uint8_t(ver002_usb::Fault::HoldRange));
                 assert(d.faultDetail==r && f.writes.empty());
                 continue;
@@ -81,11 +81,15 @@ static void splitLimits() {
                 assert(right_test::distance(f.raw[ch],2048)<=right_test::distance(before,2048));
             }
             assert(f.raw[ch]==2048);
-            f.raw[ch]=2014; now+=50; d.step(); assert(d.active());
-            f.raw[ch]=2013; now+=50; d.step();
-            assert(d.state.fault==uint8_t(ver002_usb::Fault::FeedbackRange) && d.faultDetail==2013);
+            d.execute(cmd(Op::Stop)); f.stopped();
+            f.raw[ch]=1536;
+            d.execute(cmd(Op::Arm,1u<<ch));
+            assert(d.active() && f.goal[ch]==1536);
+            f.raw[ch]=1525; now+=50; d.step(); assert(d.active());
+            f.raw[ch]=1524; now+=50; d.step();
+            assert(d.state.fault==uint8_t(ver002_usb::Fault::FeedbackRange) && d.faultDetail==1524);
             f.stopped();
-            f.raw[ch]=2048; d.service(); assert(d.faultDetail==2013);
+            f.raw[ch]=2048; d.service(); assert(d.faultDetail==1524);
             d.execute(cmd(Op::Stop)); assert(!d.faultDetail && !d.state.fault);
         }
         Bus f; Drive d(f,guard,ticks);
@@ -114,11 +118,11 @@ static void splitLimits() {
     assert(!ver002::validStep(7,3302,3303));
 }
 
-static void interference() {
+static void independentMotion() {
     // Simultaneous neutral return, including both negative knees.
     {
         Bus f; Drive d(f,guard,ticks);
-        const uint16_t initial[]={2043,1553,2037,1879,2086,2035,1577,2026,1954,2039};
+        const uint16_t initial[]={2057,1553,1944,1879,2086,2026,1577,1974,1954,2039};
         for (unsigned i=0;i<10;++i) f.raw[i]=initial[i];
         d.execute(cmd(Op::Arm,all));
         assert(d.active());
@@ -142,14 +146,10 @@ static void interference() {
         d.execute(cmd(Op::Arm,1u<<ch));
         d.execute(cmd(Op::Minus));
         now+=50; d.step();
-        assert(d.state.fault==uint8_t(ver002_usb::Fault::Collision));
-        assert(f.goal[ch]==2048);
-        f.stopped();
-        d.execute(cmd(Op::Stop));
-        d.execute(cmd(Op::Arm,1u<<ch)); d.execute(cmd(Op::Minus));
+        assert(d.active());
         f.response[5-ch]=false; now+=50; d.step();
-        assert(d.state.fault==uint8_t(ver002_usb::Fault::PoseUnknown));
-        f.stopped();
+        assert(d.active() && f.goal[ch]<2048);
+        d.execute(cmd(Op::Stop)); f.stopped();
     }
     Bus f; Drive d(f,guard,ticks);
     d.execute(cmd(Op::Arm,all));
@@ -158,10 +158,9 @@ static void interference() {
     for(auto& value:batch.targets) value=0xffff;
     batch.targets[0]=batch.targets[5]=2030;
     d.execute(batch);
-    now+=50; d.step();
-    assert(d.state.fault==uint8_t(ver002_usb::Fault::Collision));
-    assert(f.goal[0]==2048 && f.goal[5]==2048);
-    f.stopped();
+    now+=50; d.step(); now+=50; d.step();
+    assert(d.active() && f.goal[0]<2048 && f.goal[5]<2048);
+    d.execute(cmd(Op::Stop)); f.stopped();
 }
 
 static void faults() {
@@ -269,7 +268,7 @@ int main() {
     };
     assert(transport20::dispatch(usb::kHelloRequest,{20,1},42,usb::BusState::Ready,hello,123));
     assert(!transport20::dispatch(usb::kHelloRequest,{19,1},42,usb::BusState::Ready,hello,123));
-    masks(); splitLimits(); interference(); faults(); timing();
+    masks(); splitLimits(); independentMotion(); faults(); timing();
     auto arm=receive(25), batch=receive(43), target=receive(25);
     joint_control::Inbox box;
     box.hello(123); box.cancelled=false;

@@ -22,7 +22,6 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py"))
 import ver002_usb_proto as proto
 import ver002_usb_v20 as v20
-from ver002_clearance import path_error
 
 # Inward-rounded centered URDF limits; cross-checked with firmware in tests.
 RIGHT_LIMITS = ((1821,2560),(797,2389),(2048,3527),(1821,3072),(1707,2275))
@@ -206,10 +205,6 @@ class Session:
                 values[ch] = max(lo, min(hi,raw))
             if self.control_queue and self.control_queue[:2] != (op,mask):
                 return {"ok":False,"error":"別の指令を処理中"}
-            if self.wire is v20:
-                error = path_error(self.sample, values)
-                if error:
-                    return {"ok": False, "error": error, "rejected": True}
             self.control_queue = (op, mask, values if op == "targets" else values[ch])
             self.owner_at = now
             return {"ok":True}
@@ -217,17 +212,12 @@ class Session:
                 (op != "zero" and (not drive["mask"] or drive["mask"] & (drive["mask"] - 1)))):
             return {"ok": False, "error": "現在の状態では移動できません"}
         if self.wire is v20:
-            changes = {}
             for ch, value in enumerate(drive["targets"]):
                 if value is None:
                     continue
                 lo, hi = self.limits[ch]
                 if (op == "minus" and value < lo) or (op == "plus" and value > hi):
                     return {"ok": False, "error": "保持範囲から外側への移動はできません", "rejected": True}
-                changes[ch] = 2048 if op == "zero" else max(lo, min(hi, value + (22 if op=="plus" else -22)))
-            error = path_error(self.sample, changes)
-            if error:
-                return {"ok": False, "error": error, "rejected": True}
         self.control_queue = (op, 0, 0)
         return {"ok": True}
 

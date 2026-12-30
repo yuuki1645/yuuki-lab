@@ -12,7 +12,7 @@ ALL = 0x3FF
 UNIFIED_CONTROL = 32
 SPLIT_LIMITS = 64
 FAULTS = v19.FAULTS + ("hold_range", "feedback_range", "ramp_range", "step_size",
-                       "collision", "pose_unknown")
+                       "reserved_13", "reserved_14")  # Decode older v20 fault frames.
 CONTROL_STRUCT = struct.Struct("<BIIIBHH")
 TARGETS_STRUCT = struct.Struct("<BIIIBH10H")
 DRIVE_STRUCT = struct.Struct("<IBHHBB10H")

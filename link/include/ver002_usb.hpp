@@ -33,7 +33,7 @@ struct Request {
 enum class Op : uint8_t { Arm = 1, Zero = 2, Plus = 3, Minus = 4, Stop = 5, Lease = 6, Target = 7 };
 enum class DriveMode : uint8_t { Idle, Holding, Moving, Fault };
 enum class Fault : uint8_t { None, Lease, Feedback, Range, NotStationary, Register, Following, Rejected, Timeout,
-    HoldRange, FeedbackRange, RampRange, StepSize, Collision, PoseUnknown };
+    HoldRange, FeedbackRange, RampRange, StepSize }; // 13 and 14 retired
 struct ControlRequest {
     uint8_t version;
     uint32_t request_id;

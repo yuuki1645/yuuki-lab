@@ -81,7 +81,7 @@ export function RightLegTab({
   // 実機はサーボのフィードバック、Isaac はシミュレータの関節角。
   const corrLabel = "実測角";
   const enabled = canCmd && ready && !remoteOwned;
-  const rightReady = LEG_ROWS.every((_, row) => Number.isFinite(frame?.corr?.[row]));
+  const showSchematic = !physical && LEG_ROWS.every((_, row) => Number.isFinite(frame?.corr?.[row]));
   return (
     <section
       className="m5__section m5-leg"
@@ -171,7 +171,7 @@ export function RightLegTab({
         {/* 左: 映像の下に足圧。中央バー／右グラフは従来幅をほぼ維持 */}
         <div className="m5-leg__sense">
           <div className="m5-leg__cam">{cameraPane}</div>
-          {rightReady && <RightLegSchematic
+          {showSchematic && <RightLegSchematic
             angles={Object.fromEntries(LEG_ROWS.map(({id}, i) => [id, frame?.corr?.[i]]))}
             selected={LEG_ROWS.find(r => selected === "right-" + r.id)?.id ?? null}
             onSelect={id => setSelected("right-" + id)}

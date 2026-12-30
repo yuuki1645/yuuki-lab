@@ -8,6 +8,10 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 lab:
     cd robotics-hub; npm run dev:ver002
 
-# サインイン時の USB 監視を外す。起動済みの Hub は止めない
+# 接続中のCoreS3を登録。例: just usb-watch-on COM10
+usb-watch-on port="":
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File link/host/install_usb_watch.ps1 {{port}}
+
+# スタートアップを解除し、監視に終了を依頼する
 usb-watch-off:
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File link/host/uninstall_usb_watch.ps1

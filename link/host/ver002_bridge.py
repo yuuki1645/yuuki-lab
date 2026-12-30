@@ -408,11 +408,19 @@ class Session:
 
 
 
-def read_usb(session, lock, stop):
+def read_usb(session, lock, stop, watch_id=None):
     import serial
     while not stop.is_set():
         error = None
         try:
+            if watch_id:
+                from ver002_device import find_port
+                port = find_port(watch_id)
+                if not port:
+                    stop.wait(1)
+                    continue
+                with lock:
+                    session.port = port
             # Explicit port only. Do not probe other serial devices.
             device = serial.Serial(port=None, baudrate=115200, timeout=0.05,
                                    write_timeout=0.1, rtscts=False, dsrdtr=False, xonxoff=False)
@@ -441,6 +449,19 @@ def read_usb(session, lock, stop):
         stop.wait(1)
 
 
+def release_for_upload(session):
+    """Called under the session lock. Never tear down an active control lease."""
+    if (session.owner or session.control_pending or session.control_queue or session.stop_id):
+        return False
+    if session.sample:
+        drive = session.sample["drive"]
+        if (drive["mode"] != "idle" or drive["unconfirmed"] or
+                any(n["torque"] for n in session.sample["nodes"][:10])):
+            return False
+    session.control_enabled = False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default=os.environ.get("VER002_SERIAL_PORT"),
@@ -450,7 +471,10 @@ def main():
     parser.add_argument("--console", action="store_true",
                         help="decode snapshots in terminal instead of starting Hub bridge")
     parser.add_argument("--recordings", type=Path, help="Optional local recordings directory")
+    parser.add_argument("--watch-id", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.watch_id and args.console:
+        parser.error("Watcher requires Hub mode")
     if not args.port:
         parser.error("Specify --port COMx or VER002_SERIAL_PORT")
     try:
@@ -486,6 +510,8 @@ def main():
         def start_record(body):
             nonlocal record_session, record_error
             with record_lock:
+                if stop.is_set():
+                    return {"ok": False, "error": "Bridge closing"}
                 state = get_state()
                 if not state["streaming"]:
                     return {"ok": False, "error": "CoreS3 telemetry unavailable"}
@@ -495,7 +521,7 @@ def main():
                     return {"ok": False, "error": "bad name or notes"}
                 record_error = None
                 row = store.start(name=body.get("name", ""), notes=body.get("notes", ""),
-                                  port=args.port, atom_name="CoreS3", mode=state["mode"],
+                                  port=state["port"], atom_name="CoreS3", mode=state["mode"],
                                   hello=f"USB v{session.wire.VERSION} servo and foot feedback")
                 record_session = state["session"]
                 return row
@@ -560,7 +586,7 @@ def main():
                 sio.emit("ver002/state", state)
                 sio.emit("m5/record", record_status())
 
-    worker = threading.Thread(target=read_usb, args=(session, lock, stop), daemon=True)
+    worker = threading.Thread(target=read_usb, args=(session, lock, stop, args.watch_id), daemon=True)
     worker.start()
     print(f"Ver_002 USB v{session.wire.VERSION}, {session.mode}, {args.port}", flush=True)
     try:
@@ -575,8 +601,31 @@ def main():
         else:
             sio.start_background_task(publish)
             print(f"Hub bridge: Socket.IO {args.bind}:{args.listen_port}", flush=True)
-            sio.run(app, host=args.bind, port=args.listen_port, allow_unsafe_werkzeug=True,
-                    use_reloader=False)
+            def serve():
+                sio.run(app, host=args.bind, port=args.listen_port, allow_unsafe_werkzeug=True,
+                        use_reloader=False)
+
+            if not args.watch_id:
+                serve()
+            else:
+                # Only the parent owns this pipe. No HTTP shutdown/control endpoint.
+                server = threading.Thread(target=serve, daemon=True)
+                server.start()
+
+                def supervise():
+                    while True:
+                        line = sys.stdin.readline()
+                        if line and line.strip() != "release":
+                            continue
+                        with record_lock, lock:
+                            if not line or (not store.is_recording() and release_for_upload(session)):
+                                stop.set()
+                                return
+                        print("Stop torque and finish recording before pause", flush=True)
+
+                threading.Thread(target=supervise, daemon=True).start()
+                while server.is_alive() and not stop.wait(0.2):
+                    pass
     except KeyboardInterrupt:
         pass
     finally:

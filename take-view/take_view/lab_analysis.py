@@ -132,6 +132,7 @@ KINDS: tuple[str, ...] = (
     "sim_tilt",
     # SM105BL: the servo's own angle is missing. Not an AS5600 dropout.
     "servo_fb",
+    "usb_crc", "rs485_loss", "hot_servo",
 )
 KIND_INDEX = {name: index for index, name in enumerate(KINDS)}
 
@@ -216,6 +217,7 @@ def get_analysis(day: str, take_id: str, *, buckets: int = DEFAULT_BUCKETS, side
         # Native policy counts. None when policy/ was never written (every v1 take).
         "policy": _policy_summary(columns),
         "context": _context_brief(columns),
+        **({"review": columns.memo["review"]} if columns.origin is not None else {}),
     }
 
 
@@ -637,7 +639,10 @@ def _detect(columns: TakeColumns, take_dir: Path, meta: LabTakeMeta) -> dict[str
 
     target_period = _detect_link_and_timing(columns, flags)
     i2c = _detect_i2c(columns, flags)
-    _detect_servo(columns, flags)
+    if columns.origin is None:
+        _detect_servo(columns, flags)
+    else:
+        _detect_ver002(columns, flags)
     for foot in FEET:
         _detect_foot(columns, flags, foot)
 
@@ -658,7 +663,7 @@ def _detect(columns: TakeColumns, take_dir: Path, meta: LabTakeMeta) -> dict[str
     system_stats = _system_stats(columns, flags, findings, target_period, i2c)
     if columns.origin is not None:
         crc = columns.values("sys.crc_errors")
-        system_stats["crc_errors"] = _r(crc[-1]) if crc else None
+        system_stats["crc_errors"] = next((_r(v) for v in reversed(crc) if math.isfinite(v)), None)
     return {
         "flags": flags,
         "findings": findings,
@@ -1084,6 +1089,25 @@ def _detect_i2c(columns: TakeColumns, flags: _Flags) -> dict[str, Any]:
         "end": counters[-1] if counters else None,
         "max_per_sec": peak_rate,
     }
+
+
+def _detect_ver002(columns: TakeColumns, flags: _Flags) -> None:
+    # A missing battery and an interrupted bus look alike at startup.
+    seen = False
+    for i, missing in enumerate(columns.values("sys.missing_servos")):
+        if missing == JOINT_COUNT and not seen:
+            flags.add("nodata", "servo", i, 1)
+        elif missing:
+            flags.add("rs485_loss", "servo", i, 3 if missing == JOINT_COUNT else 2, missing)
+        seen |= missing < JOINT_COUNT
+    for i, change in enumerate(columns.values("sys.crc_delta")):
+        if change > 0:
+            flags.add("usb_crc", "link", i, 2, change)
+    # Diagnostic reference only, from the bridge's arm precheck.
+    for joint in range(JOINT_COUNT):
+        for i, temp in enumerate(columns.values(f"j{joint}.temp_c")):
+            if temp > 55:
+                flags.add("hot_servo", f"j{joint}", i, 2, temp)
 
 
 def _detect_servo(columns: TakeColumns, flags: _Flags) -> None:

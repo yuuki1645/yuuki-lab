@@ -65,3 +65,66 @@ def test_recheck_integrity_and_hide_incomplete(recording):
     assert client.get(BASE + "/analysis").status_code == 422
     (recording / "manifest.json").unlink()
     assert not client.get("/api/lab/takes", params={"day": DAY}).json()["takes"]
+
+
+def make_trace(root, statuses=("ok", "ok", "timeout", "ok"), observed=12):
+    take = Take(Roots(root, None), boot_id=42, controls={}, git_commit=None,
+                firmware=None, start_ns=0, started_at=datetime.fromisoformat(DAY + "T16:32:12+09:00"))
+    take.append("events", dict(source="hub", stage="stop_requested", reason="USER_STOP"), received_ns=100_000_000)
+    take.append("commands", dict(stage="dispatch", op="stop", request_id=12), received_ns=120_000_000)
+    take.append("events", dict(source="core", reason="OFF_REPORTED", request_id=12, seq=1), received_ns=198_000_000)
+    take.append("events", dict(source="core", reason="REQUEST_OBSERVED", mode="idle",
+                               request_id=observed), received_ns=201_000_000)
+    for i, status in enumerate(statuses):
+        stamp = i * 200_000_000
+        joints = [dict(id=node, ch=ch, status=status, error=0, actual_deg=-2, goal_deg=0 if not i else None,
+                       target_deg=10, volt=12, amp=.25, temp_c=55+i, torque=int(not i), raw=2025)
+                  for ch, node in enumerate(ver002.IDS)]
+        feet = [dict(id=node, status="ok", foot_grams=[(100 if node == 19 else 300) if i != 1 else 0] * 4,
+                     foot_mv=[1, 2, 3, 4], foot_saturated_mask=0) for node in (19, 29)]
+        take.append("telemetry", dict(seq=i, period_us=200000, scan_us=75000, tx_drops=0,
+                    drive=dict(mode="idle" if i else "holding", request_id=12 if i else 11),
+                    joints=joints, feet=feet), received_ns=stamp)
+        take.append("diagnostics", dict(kind="usb", seq=i, crc_errors=[2, 4, 9, 0][i],
+                    epoch=int(i > 1)), received_ns=stamp)
+    take.finish("USB_DISCONNECT", end_ns=800_000_000)
+
+
+def test_stop_and_diagnostics(tmp_path, monkeypatch):
+    monkeypatch.setenv("LAB_EXPERIMENTS_ROOT", str(tmp_path))
+    make_trace(tmp_path)
+    client = TestClient(app)
+    a = client.get(BASE + "/analysis").json()
+    review = a["review"]
+    request, transition = review["traces"]
+    assert request["reason"] == "USER_STOP" and request["observed"] == .201
+    assert transition["off"] == ver002.IDS and transition["report"] == "OFF_REPORTED"
+    assert review["nodes"][0]["rise"] == 3
+    assert review["nodes"][0]["counts"] == {"ok": 3, "timeout": 1}
+    assert review["crc"] == [{"t": .2, "count": 2}]
+    assert {"usb_crc", "hot_servo", "rs485_loss"} <= {f["kind"] for f in a["findings"]}
+    keys = "sys.right_pct,sys.left_pct,sys.missing_servos,sys.load_kg"
+    s = client.get(BASE + "/window", params={"channels": keys}).json()["series"]
+    assert s["sys.right_pct"]["v"] == [25, None, 25, 25]
+    assert s["sys.left_pct"]["v"] == [75, None, 75, 75]
+    assert s["sys.missing_servos"]["v"] == [0, 0, 10, 0]
+
+
+def test_no_response_is_not_torque_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("LAB_EXPERIMENTS_ROOT", str(tmp_path))
+    make_trace(tmp_path, ("timeout",) * 4, observed=99)
+    a = TestClient(app).get(BASE + "/analysis").json()
+    assert a["review"]["all_missing"] == 4
+    assert not {"hot_servo", "rs485_loss"} & {f["kind"] for f in a["findings"]}
+    request, transition = a["review"]["traces"]
+    assert "observed" not in request and transition["off"] == []
+
+
+def test_initial_silence_and_later_loss_are_distinct(tmp_path, monkeypatch):
+    monkeypatch.setenv("LAB_EXPERIMENTS_ROOT", str(tmp_path))
+    make_trace(tmp_path, ("timeout", "ok", "timeout", "ok"))
+    a = TestClient(app).get(BASE + "/analysis").json()
+    assert a["review"]["first_loss"] == 0
+    assert a["review"]["first_reply"] == .2
+    assert a["review"]["loss_after_reply"] == .4
+    assert next(f for f in a["findings"] if f["kind"] == "rs485_loss")["first_offset"] == .4

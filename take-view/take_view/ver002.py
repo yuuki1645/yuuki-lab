@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 import sys
 
-from take_view.lab_columns import CORNERS, FEET, TakeColumns, _num
+from take_view.lab_columns import COP_MIN_TOTAL_KG, CORNERS, FEET, TakeColumns, _num
+from take_view.ver002_review import Review
 
 _SHARED = str(Path(__file__).resolve().parents[2] / "link" / "py")
 if _SHARED not in sys.path:
@@ -19,7 +20,7 @@ JOINT = ("target", "temp_c", "speed_raw", "load_raw", "current_raw", "moving",
          "servo_status", "position_raw", "torque", "response", "error")
 USB = ("crc_errors", "header_errors", "rx_gaps", "dropped_bytes", "duplicates", "rtt_ms", "epoch")
 TIMING = ("control_ms", "peak_control_ms", "bus_failures", "peak_transaction_us", "stop_ms", "fault_detail")
-SYSTEM = USB + TIMING + ("tx_drops", "uptime_ms", "crc_delta")
+SYSTEM = USB + TIMING + ("tx_drops", "uptime_ms", "crc_delta", "right_pct", "left_pct", "load_kg", "missing_servos", "missing_feet")
 FOOT = ("saturated_mask", "tl_mv", "tr_mv", "br_mv", "bl_mv")
 
 
@@ -115,9 +116,19 @@ def load(folder):
         if (scope == "sys" and name in SYSTEM) or (scope in FEET and name in FOOT) or (scope.startswith("j") and name in JOINT):
             extra[key] = array("d")
     # Only retain compact numeric arrays and file offsets, never raw JSON trees.
+    review = Review(IDS)
     by_seq = {}
     for line, pos, seconds, data in records(folder, "telemetry"):
         row = project(data, origin + seconds)
+        review.sample(seconds, data, row)
+        extra["sys.missing_servos"].append(10 - sum(row["response"]))
+        extra["sys.missing_feet"].append(sum(not row[name]["ok"] for name in FEET))
+        right, left = (row[name]["force_kg"] for name in FEET)
+        total = right + left if right is not None and left is not None else None
+        extra["sys.load_kg"].append(_num(total))
+        for key, load in (("right_pct", right), ("left_pct", left)):
+            valid = total is not None and total >= COP_MIN_TOTAL_KG and min(right, left) >= 0
+            extra["sys." + key].append(100 * load / total if valid else float("nan"))
         columns.append(row, 0, pos, line)
         columns._t_off.append(seconds)
         by_seq[data["seq"]] = line - 1
@@ -149,12 +160,18 @@ def load(folder):
     if count != meta["counts"]["diagnostics"]:
         raise ValueError("Diagnostics count mismatch")
     crc = extra["sys.crc_errors"]
-    for i, value in enumerate(crc):
-        extra["sys.crc_delta"].append(value - crc[i-1] if i and value >= crc[i-1] else float("nan"))
+    previous = epoch = None
+    for value, current in zip(crc, extra["sys.epoch"]):
+        current = current if current == current else None
+        valid = previous is not None and current == epoch and value >= previous
+        extra["sys.crc_delta"].append(value - previous if valid else float("nan"))
+        if value == value:
+            previous, epoch = value, current
     for stream, limit in (("events", MAX_EVENTS), ("commands", MAX_COMMANDS)):
         entries = []
         count = 0
         for count, _, seconds, data in records(folder, stream):
+            review.record(seconds, data)
             if count > limit:
                 continue
             text = data.get("message") or " ".join(f"{k}={v}" for k, v in data.items() if v is not None)
@@ -175,4 +192,5 @@ def load(folder):
         if count != meta["counts"][stream]:
             raise ValueError("Event or command count mismatch")
         columns.memo[stream] = (entries, count)
+    columns.memo["review"] = review.summary(columns)
     return columns

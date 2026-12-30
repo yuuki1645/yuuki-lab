@@ -53,6 +53,7 @@ export type PanelId =
   | "link"
   | "counters"
   | "foot"
+  | "balance" | "bus" | "torqueMap"
   | "cop"
   | "padStick"
   | "padState"
@@ -96,7 +97,17 @@ export type PanelSpec = {
   dimWhenOutOff?: number;
 };
 
-export type CompareMetric = "err" | "corr" | "raw" | "amp" | "volt" | "agc";
+export const SM_METRICS = [
+  { id: "cmd", label: "中間指令", unit: L.deg, digits: 2 },
+  { id: "target", label: "最終目標", unit: L.deg, digits: 2 },
+  { id: "watt", label: "推定電力", unit: "W", digits: 2 },
+  { id: "temp_c", label: "温度", unit: "°C", digits: 0 },
+  { id: "speed_raw", label: "速度", unit: "raw", digits: 0 },
+  { id: "load_raw", label: "負荷", unit: "raw", digits: 0 },
+  { id: "torque", label: "トルクON", unit: "", digits: 0 },
+] as const;
+
+export type CompareMetric = typeof SM_METRICS[number]["id"] | "err" | "corr" | "raw" | "amp" | "volt" | "agc";
 
 export const COMPARE_METRICS: ReadonlyArray<{ id: CompareMetric; label: string; unit: string; digits: number }> = [
   { id: "err", label: L.mErr, unit: L.deg, digits: 2 },
@@ -221,6 +232,64 @@ function systemPanels(th: Record<string, number>, ver002 = false): PanelSpec[] {
   ];
 }
 
+function footPanels(ver002: boolean): PanelSpec[] {
+  return [
+    {
+      id: "foot",
+      title: L.pFoot,
+      unit: L.kg,
+      height: 130,
+      lines: [
+        { key: "foot.force_kg", label: L.sForceR, color: "#7dcea0" },
+        { key: "foot_left.force_kg", label: L.sForceL, color: "#ff7a7a" },
+        ...(ver002 ? [{ key: "sys.load_kg", label: "両足合計", color: "#ffb454" }] : []),
+      ],
+      digits: 3,
+      bandLanes: ["foot", "foot_left"],
+      bandKinds: "all",
+    },
+    {
+      id: "cop",
+      title: L.pCop,
+      unit: "",
+      height: 120,
+      lines: [
+        { key: "foot.cop_x", label: L.sCopRx, color: "#7dcea0" },
+        { key: "foot.cop_y", label: L.sCopRy, color: "#5ad1d1", dash: [4, 3] },
+        { key: "foot_left.cop_x", label: L.sCopLx, color: "#ff7a7a" },
+        { key: "foot_left.cop_y", label: L.sCopLy, color: "#f08ac8", dash: [4, 3] },
+      ],
+      yFixed: [-1.05, 1.05],
+      digits: 3,
+      bandLanes: [],
+      bandKinds: [],
+    },
+  ];
+}
+
+function balancePanel(): PanelSpec {
+  return {
+    id: "balance", title: "左右荷重比", unit: "%", digits: 1, height: 140,
+    yFixed: [0, 100], bandLanes: ["foot", "foot_left"], bandKinds: "all",
+    refs: [{ y: 50, color: "#8899aa", label: "50%" }],
+    lines: [
+      { key: "sys.right_pct", label: "右足", color: "#7dcea0" },
+      { key: "sys.left_pct", label: "左足", color: "#ff7a7a" },
+    ],
+  };
+}
+
+function busPanel(): PanelSpec {
+  return {
+    id: "bus", title: "RS485・正常応答なし", unit: "台", digits: 0, height: 110,
+    bandLanes: ["servo", "foot", "foot_left"], bandKinds: "all",
+    lines: [
+      { key: "sys.missing_servos", label: "サーボ", color: "#ffb454", style: "step" },
+      { key: "sys.missing_feet", label: "足圧", color: "#77bcff", style: "step" },
+    ],
+  };
+}
+
 /** Every signal of one axis, plus link health and the feet. */
 export function jointPanels(
   joint: number,
@@ -325,38 +394,11 @@ export function jointPanels(
     },
     link,
     counters,
-    {
-      id: "foot",
-      title: L.pFoot,
-      unit: L.kg,
-      height: 130,
-      lines: [
-        { key: "foot.force_kg", label: L.sForceR, color: "#7dcea0" },
-        { key: "foot_left.force_kg", label: L.sForceL, color: "#ff7a7a" },
-      ],
-      digits: 3,
-      bandLanes: ["foot", "foot_left"],
-      bandKinds: "all",
-    },
-    {
-      id: "cop",
-      title: L.pCop,
-      unit: "",
-      height: 120,
-      lines: [
-        { key: "foot.cop_x", label: L.sCopRx, color: "#7dcea0" },
-        { key: "foot.cop_y", label: L.sCopRy, color: "#5ad1d1", dash: [4, 3] },
-        { key: "foot_left.cop_x", label: L.sCopLx, color: "#ff7a7a" },
-        { key: "foot_left.cop_y", label: L.sCopLy, color: "#f08ac8", dash: [4, 3] },
-      ],
-      yFixed: [-1.05, 1.05],
-      digits: 3,
-      bandLanes: [],
-      bandKinds: [],
-    },
+    ...footPanels(ver002),
   ];
   // SM105BL に磁石は無いので AGC だけ外す。電流と電圧はサーボ応答を同じグラフで見る。
   if (ver002) {
+    panels.push(balancePanel(), busPanel());
     panels.splice(5, 0, ...SERVO_PANELS.map(({id, label, unit, digits, color}): PanelSpec => ({
       id, title: label, unit, height: 120, digits, bandLanes: [j], bandKinds: "all",
       lines: [{key: j + "." + id, label, color}],
@@ -366,7 +408,7 @@ export function jointPanels(
   return panels.filter((panel) => panel.id !== "agc");
 }
 
-const COMPARE_KINDS: Record<CompareMetric, string[]> = {
+const COMPARE_KINDS: Partial<Record<CompareMetric, string[]>> = {
   err: ["tracking"],
   corr: ["dropout", "jump"],
   raw: ["dropout", "jump"],
@@ -382,7 +424,7 @@ export function comparePanels(
   jointNames: readonly string[],
   ver002 = false
 ): PanelSpec[] {
-  const info = COMPARE_METRICS.find((item) => item.id === metric) ?? COMPARE_METRICS[0];
+  const info = [...COMPARE_METRICS, ...SM_METRICS].find((item) => item.id === metric) ?? COMPARE_METRICS[0];
   const lanes = Array.from({ length: 10 }, (_, joint) => `j${joint}`);
   const [link, counters] = systemPanels(th, ver002);
   return [
@@ -395,10 +437,11 @@ export function comparePanels(
         key: `${lane}.${metric}`,
         label: `${joint} ${jointNames[joint] ?? ""}`,
         color: JOINT_COLORS[joint],
+        style: ["cmd", "target", "torque"].includes(metric) ? "step" : "line",
       })),
       digits: info.digits,
       bandLanes: lanes,
-      bandKinds: COMPARE_KINDS[metric],
+      bandKinds: COMPARE_KINDS[metric] ?? "all",
     },
     {
       id: "compareStatus",
@@ -416,6 +459,14 @@ export function comparePanels(
       bandLanes: [],
       bandKinds: [],
     },
+    ...(ver002 ? [{
+      id: "torqueMap", title: "トルクON / OFF", unit: "", height: 150, digits: 0, lines: [],
+      states: lanes.map((lane, joint) => ({
+        key: lane + ".torque", label: jointNames[joint], worst: "max",
+        color: (value: number) => value === 0 ? "#516174" : outColor(value),
+      })),
+      bandLanes: [], bandKinds: [],
+    } satisfies PanelSpec, ...footPanels(true), balancePanel(), busPanel()] : []),
     link,
     counters,
   ];
@@ -768,7 +819,7 @@ export function tableChannels(mode: "joint" | "compare" | "policy", joint: numbe
     ...["response","target","cmd","corr","err","volt","amp","watt","temp_c","speed_raw","load_raw",
       "torque","moving","servo_status","error"].map(key => j + "." + key),
     "sys.dt_ms","sys.seq_gap","sys.crc_errors","sys.period_us","sys.sense_us","sys.bus_failures",
-    "foot.force_kg","foot_left.force_kg",
+    "foot.force_kg","foot_left.force_kg","sys.load_kg","sys.right_pct","sys.left_pct",
   ];
   return [
     `${j}.sev`,

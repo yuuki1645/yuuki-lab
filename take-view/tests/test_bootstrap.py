@@ -85,3 +85,61 @@ def test_check_installed_versions(env):
     req.write_text("pytest>=100")
     with pytest.raises(ValueError, match="installed"):
         boot.dependencies_ready()
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    root = tmp_path / "web"
+    (root / "src").mkdir(parents=True)
+    for name in ("package.json", "package-lock.json", "index.html", "tsconfig.json",
+                 "vite.config.ts", "src/app.ts"):
+        (root / name).write_bytes(b"initial\r\n")
+    monkeypatch.setattr(boot, "ROOT", tmp_path)
+    monkeypatch.setattr(boot.shutil, "which", lambda _: "npm")
+    return root
+
+
+def test_web_rebuild_does_not_reinstall_or_write_lock(web, monkeypatch):
+    calls = []
+
+    def run(cmd, cwd):
+        assert cwd == web
+        calls.append(cmd[1:])
+        if cmd[1] == "ci":
+            tools = web / "node_modules" / ".bin"
+            tools.mkdir(parents=True, exist_ok=True)
+            for tool in ("tsc", "vite"):
+                (tools / (tool + (".cmd" if boot.os.name == "nt" else ""))).touch()
+        else:
+            (web / "dist").mkdir(exist_ok=True)
+            (web / "dist/index.html").touch()
+        return result()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    ci, build = ["ci", "--include=dev"], ["run", "build"]
+    boot.ensure_web()
+    boot.ensure_web()
+    assert calls == [ci, build]
+    source = web / "src/app.ts"
+    source.write_text("changed")
+    boot.ensure_web()
+    source.unlink()
+    boot.ensure_web()
+    assert calls == [ci, build, build, build]
+    lock = web / "package-lock.json"
+    assert lock.read_bytes() == b"initial\r\n"
+    lock.write_bytes(b"updated\n")
+    calls.clear()
+    boot.ensure_web()
+    assert calls == [ci, build]
+    assert lock.read_bytes() == b"updated\n"
+
+
+def test_ci_failure_never_falls_back_to_install(web, monkeypatch):
+    run = Mock(return_value=result(1))
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="npm ci"):
+        boot.ensure_web()
+    run.assert_called_once_with(["npm", "ci", "--include=dev"], cwd=web)
+    assert not (web / "node_modules/.take-view-deps").exists()
+    assert not (web / "dist/.take-view-build").exists()

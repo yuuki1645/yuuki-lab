@@ -1,5 +1,7 @@
 """Windows launcher setup. Only the standard library is needed to start."""
+import hashlib
 import os
+import shutil
 import stat
 from pathlib import Path
 import subprocess
@@ -106,6 +108,47 @@ def ensure_dependencies():
         raise RuntimeError("パッケージの準備に失敗しました。上のエラーとネット接続を確認し、再実行してください。")
 
 
+def ensure_web():
+    """Cache installed dependencies separately from the compiled UI."""
+    web = ROOT / "web"
+    dist = web / "dist"
+    modules = web / "node_modules"
+    deps_stamp = modules / ".take-view-deps"
+    build_stamp = dist / ".take-view-build"
+
+    digest = hashlib.sha256()
+    for name in ("package.json", "package-lock.json"):
+        digest.update((web / name).read_bytes())
+    deps = digest.hexdigest()
+    inputs = [web / name for name in ("index.html", "tsconfig.json", "vite.config.ts")]
+    inputs.extend(sorted((web / "src").rglob("*")))
+    for path in inputs:
+        if path.is_file():
+            digest.update(path.relative_to(web).as_posix().encode())
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    build = digest.hexdigest()
+    if ((dist / "index.html").is_file() and build_stamp.is_file()
+            and build_stamp.read_bytes() == build.encode()):
+        return
+
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        raise RuntimeError("画面のビルドには Node.js と npm が必要です。https://nodejs.org/")
+    tools = [modules / ".bin" / (name + (".cmd" if os.name == "nt" else ""))
+             for name in ("vite", "tsc")]
+    if not (deps_stamp.is_file() and deps_stamp.read_bytes() == deps.encode()
+            and all(tool.is_file() for tool in tools)):
+        print("画面用のパッケージを準備します。", flush=True)
+        if subprocess.run([npm, "ci", "--include=dev"], cwd=web).returncode:
+            raise RuntimeError("npm ci に失敗しました。上のエラーとネット接続を確認してください。")
+        deps_stamp.write_bytes(deps.encode())
+
+    print("分析画面をビルドします。", flush=True)
+    if subprocess.run([npm, "run", "build"], cwd=web).returncode or not (dist / "index.html").is_file():
+        raise RuntimeError("分析画面のビルドに失敗しました。上のエラーを確認してください。")
+    build_stamp.write_bytes(build.encode())
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         try:
@@ -116,5 +159,6 @@ if __name__ == "__main__":
         try:
             ensure_environment()
             ensure_dependencies()
+            ensure_web()
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             sys.exit("起動準備エラー: " + str(exc) + "\n実行中の take-view があれば終了してから再試行してください。")

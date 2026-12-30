@@ -88,6 +88,10 @@ export default function M5TelemetryPage() {
   const events = stream.events;
   const auto = physical && stream.wsStatus === "connected" ? state?.auto_record : undefined;
 
+  const copyLabel = auto?.copy_state && ({
+    copying: "コピー中", retrying: "再試行中", complete: "コピー完了", failed: "コピー失敗",
+  })[auto.copy_state];
+
   return <div className="m5">
     <header className="m5__header">
       <div className="m5__header-title"><h1>実機テレメトリ（M5）</h1></div>
@@ -101,6 +105,10 @@ export default function M5TelemetryPage() {
         <span className={badge(fresh)}>{fresh ? `RS485 ${state?.found} / 12 応答` : "RS485 未取得"}</span>
       </> : <span className={badge(Boolean(stream.status?.connected))}>Isaac Sim</span>}
       {auto && <span className={badge(auto.active)}>{auto.active ? `自動記録中 · ${auto.folder} · ${auto.frames}件` : auto.error ? "自動記録エラー" : "自動記録待機"}</span>}
+      {copyLabel && <span className={auto?.copy_state === "failed" ? badge(false) : "m5__badge"}
+        title="PCのDropbox同期フォルダへのコピー状況です。クラウド同期はDropboxで確認できます。">
+        Dropboxフォルダへ{copyLabel}{auto?.copy_folder && ` · ${auto.copy_folder}`}
+      </span>}
       {replaying && <span className="m5__badge m5__badge--replay">再生表示</span>}
       {stream.recordStatus?.recording && <span className="m5__badge m5__badge--rec">記録中</span>}
     </div>

@@ -50,7 +50,8 @@ export type Ver002State = {
   control_owner: string | null;
   control_pending: boolean;
   drive: Ver002Drive | null;
-  auto_record?: { active:boolean; frames:number; folder:string|null; pending:number; dropped:number; error:string|null; copy_error:string|null };
+  auto_record?: { active:boolean; frames:number; folder:string|null; pending:number; dropped:number; error:string|null; copy_error:string|null;
+    copy_state?: "copying" | "retrying" | "complete" | "failed" | null; copy_folder?: string|null };
   session: string;
   port: string;
   usb_open: boolean;

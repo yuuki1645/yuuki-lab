@@ -45,6 +45,7 @@ class Segment:
 
 class AutoRecorder:
     def __init__(self, local=None, capacity=4096):
+        self.archive = None
         self.local = local
         self.capacity = capacity
         self.queue = Queue(capacity + 64)  # reserve room for stop and lifecycle events
@@ -88,10 +89,12 @@ class AutoRecorder:
 
     def status(self):
         s = self.segment
+        copy = self.archive.status if self.archive else {}
         return dict(active=bool(s and s.folder and not self.error),
                     folder=s.folder if s else None, frames=s.frames if s else 0,
                     dropped=sum(s.lost.values()) if s else 0, pending=self.queue.qsize(),
-                    error=self.error, copy_error=self.copy_error)
+                    error=self.error, copy_error=self.copy_error or copy.get("copy_error"),
+                    copy_state=copy.get("copy_state"), copy_folder=copy.get("copy_folder"))
 
     def close(self):
         # Only after USB shutdown, outside the session lock.
@@ -104,15 +107,6 @@ class AutoRecorder:
                 continue
         self.thread.join()
 
-    def _published(self, future):
-        try:
-            result = future.result()
-            if isinstance(result, dict) and result:
-                self.copy_error = "未転送の実験あり・保存設定を確認"
-        except Exception:
-            logging.exception("Experiment publication failed")
-            self.copy_error = "実験の索引・コピー失敗・SSD原本を確認"
-
     def _run(self):
         archive = None
         try:
@@ -123,7 +117,7 @@ class AutoRecorder:
                 roots = Roots(Path.home() / "YuukiLab_Data", None)
                 self.copy_error = "storage.yaml 設定異常・既定SSDのみに記録"
             archive = Archive(roots)
-            archive.recovery.add_done_callback(self._published)
+            self.archive = archive
             self._consume(roots, archive, revision())
         except Exception:
             logging.exception("Automatic recording unavailable")
@@ -143,7 +137,7 @@ class AutoRecorder:
                 path = take.finish(current.reason, dropped=sum(current.lost.values()),
                                    end_ns=current.end, ended_at=current.ended.astimezone())
                 take = None
-                archive.submit(path).add_done_callback(self._published)
+                archive.submit(path)
                 try:
                     (path / ".open.json").unlink(missing_ok=True)
                 except OSError:

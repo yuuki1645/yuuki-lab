@@ -39,6 +39,7 @@ type JointProps = {
 };
 
 export const JointTable = memo(function JointTable({ stats, thresholds: th, focusJoint, servos, onFocusJoint, onPickIndex }: JointProps) {
+  const allServo = servos?.length === 10 && servos.every(s => s === "SM105BL");
   return (
     <section className="lab-card-block">
       <h3 className="lab-section-title">{L.jointTableTitle}</h3>
@@ -48,10 +49,10 @@ export const JointTable = memo(function JointTable({ stats, thresholds: th, focu
             <tr>
               <th>{L.colJoint}</th>
               <th>{L.colOnline}</th>
-              <th>{L.colAsOk}</th>
+              <th>{allServo ? "応答率" : L.colAsOk}</th>
               <th>{L.colDropout}</th>
-              <th>{L.colMagState}</th>
-              <th>{L.colAgcRange}</th>
+              {!allServo && <><th>{L.colMagState}</th>
+              <th>{L.colAgcRange}</th></>}
               <th>{L.colOutRatio}</th>
               <th>{L.colTrack}</th>
               <th>{L.colJumps}</th>
@@ -97,13 +98,13 @@ export const JointTable = memo(function JointTable({ stats, thresholds: th, focu
                   <td>{formatPct(item.online_ratio)}</td>
                   <td className={cls(asTone)}>{formatPct(item.as_ok_ratio, 1)}</td>
                   <td className={cls(item.dropout_samples > 0 ? "bad" : undefined)}>{item.dropout_samples.toLocaleString()}</td>
-                  <td className={cls(feedback ? undefined : mag.tone)}>{feedback ? L.dash : mag.text}</td>
+                  {!allServo && <><td className={cls(feedback ? undefined : mag.tone)}>{feedback ? L.dash : mag.text}</td>
                   <td>
                     {feedback
                       ? L.dash
                       : `${formatNumber(item.agc_median, 0)}${item.agc_min != null ? ` (${item.agc_min}\u2013${item.agc_max})` : ""}`}
                   </td>
-                  <td>{formatPct(item.out_ratio)}</td>
+                  </>}<td>{formatPct(item.out_ratio)}</td>
                   <td>
                     <span className={cls(medianTone)}>
                       {median == null ? L.dash : `${median > 0 ? "+" : ""}${formatDegrees(median, 2)}`}
@@ -191,7 +192,8 @@ export const SystemCard = memo(function SystemCard({ analysis }: { analysis: Lab
     <section className="lab-card-block">
       <h3 className="lab-section-title">{L.systemTitle}</h3>
       <dl className="lab-kv lab-kv-wide">
-        {rows.map(([label, value, tone]) => (
+        {rows.filter(([label]) => analysis.meta.format_id !== "ver002_take_v1" ||
+          ![L.i2cDelta,L.i2cPeak,L.loopTime,L.overrunCount].some(name => name === label)).map(([label, value, tone]) => (
           <div key={label}>
             <dt>{label}</dt>
             <dd className={cls(tone)}>{value}</dd>

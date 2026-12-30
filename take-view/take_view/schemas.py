@@ -48,6 +48,8 @@ class LabTakeMeta(BaseModel):
     sample_count: int | None = None
     # Policy rows written into policy/. None on core_take_v1, which has no such file.
     policy_count: int | None = None
+    experiment_id: str | None = None
+    dropped: int | None = None
     stop_reason: str | None = None
     duration_sec: float | None = None
     open_parts: list[str] = Field(default_factory=list)

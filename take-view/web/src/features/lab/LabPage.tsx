@@ -27,7 +27,7 @@ export default function LabPage() {
   const { day: routeDay, takeId } = useParams();
   const [searchParams] = useSearchParams();
   // The workbench fetches as soon as it mounts, so the archive has to be set here.
-  setLabSource(searchParams.get("source") === "local" ? "local" : "public");
+  setLabSource(searchParams.get("source") === "ssd" ? "ssd" : searchParams.get("source") === "local" ? "local" : "public");
   useEffect(() => {
     document.title = takeId ? `${L.title} ${takeId}` : L.title;
   }, [takeId]);
@@ -72,31 +72,37 @@ function TakeList() {
   const [takes, setTakes] = useState<LabTakeMeta[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [ssdOk, setSsdOk] = useState(false);
   const [localOk, setLocalOk] = useState(false);
   const [ready, setReady] = useState(false);
-  const source = (searchParams.get("source") === "local" ? "local" : "public") as LabSource;
+  const source = (searchParams.get("source") === "ssd" ? "ssd" : searchParams.get("source") === "local" ? "local" : "public") as LabSource;
   // Fetch helpers read this module value, so set it before any request below.
   setLabSource(source);
   // Drop the other archive's rows in the same turn as the tab change.
   const [shownSource, setShownSource] = useState(source);
   if (shownSource !== source) {
     setShownSource(source);
+    setError("");
+    setDays([]);
     setTakes([]);
     setLoading(true);
   }
 
   // Pick the opening tab once. A PC with storage.yaml starts on the private archive.
   useEffect(() => {
+    if (ready) return;
     let cancel = false;
     labApi
       .sources()
       .then((body) => {
         if (cancel) return;
         setLocalOk(body.local);
+        setSsdOk(Boolean(body.ssd));
         setSearchParams(
           (current) => {
             const requested = current.get("source");
             let next: LabSource = body.default;
+            if (requested === "ssd" && body.ssd) next = "ssd";
             if (requested === "public") next = "public";
             if (requested === "local" && body.local) next = "local";
             setLabSource(next);
@@ -115,7 +121,7 @@ function TakeList() {
     return () => {
       cancel = true;
     };
-  }, [setSearchParams]);
+  }, [ready, setSearchParams]);
 
   // Day index once the archive is chosen. Picks the newest day when none is in the URL.
   useEffect(() => {
@@ -173,15 +179,6 @@ function TakeList() {
   return (
     <>
       {error ? <p className="lab-error">{error}</p> : null}
-      {!available ? (
-        <section className="card">
-          <p>{L.rootMissing}</p>
-          <p className="lab-muted">
-            {L.rootLabel}: {root}
-          </p>
-        </section>
-      ) : (
-        <>
           <div className="lab-day-row" role="tablist">
             <button
               type="button"
@@ -196,10 +193,22 @@ function TakeList() {
                 className={source === "local" ? "btn btn-primary" : "btn"}
                 onClick={() => setSearchParams({ source: "local" })}
               >
-                {L.sourceLocal}
+                {L.sourceLocal}{ssdOk && " · Dropbox"}
               </button>
             ) : null}
+            {ssdOk && <button type="button" className={source === "ssd" ? "btn btn-primary" : "btn"}
+              onClick={() => setSearchParams({ source: "ssd" })}>SSD原本</button>}
           </div>
+      {!available ? (
+        <section className="card">
+          <p>{L.rootMissing}</p>
+          <p className="lab-muted">
+            {L.rootLabel}: {root}
+          </p>
+        </section>
+      ) : (
+        <>
+
           <div className="lab-day-row" role="tablist">
             {days.map((item) => (
               <button
@@ -235,6 +244,7 @@ function TakeList() {
                         <Link className="lab-take-link" to={takeHref(selectedDay, take, source)}>
                           {take.take_id}
                         </Link>
+                        {take.format_id === "ver002_take_v1" && <span className="lab-badge">Ver_002</span>}
                         {take.recording ? <span className="lab-badge">{L.recording}</span> : null}
                         {take.side === "sim" ? <span className="lab-badge">{L.formatSim}</span> : null}
                         {take.format_id === "core_take_v2" ? <span className="lab-badge">{L.formatV2}</span> : null}

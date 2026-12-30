@@ -14,6 +14,8 @@ export type LabDaysResponse = {
 export type LabTakeMeta = {
   day: string;
   take_id: string;
+  dropped?: number | null;
+  experiment_id?: string | null;
   format_id: string | null;
   /** "robot" is a real take. "sim" is an Isaac Lab playback. */
   side: string;
@@ -173,6 +175,7 @@ export type LabSystemStats = {
   sense_max_us: number | null;
   jitter_abs_p99_us: number | null;
   overrun_count: number;
+  crc_errors?: number | null;
   seq_drop_events: number;
   seq_dropped_total: number;
   seq_drop_periodic_sec: number | null;
@@ -204,6 +207,7 @@ export type LabMarkerEvent = {
 
 /** PC -> board command (CMD, OUT, MODE, POLICY, PING ...). */
 export type LabCommand = {
+  mask?: number;
   offset: number;
   text: string;
   ch?: number;

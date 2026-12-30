@@ -28,6 +28,7 @@ import { HealthMap } from "./HealthMap";
 import {
   COMPARE_METRICS,
   JOINT_PANEL_CHOICES,
+  SERVO_PANELS,
   comparePanels,
   jointPanels,
   padPanels,
@@ -208,6 +209,12 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
   const duration = Math.max(analysis.duration_sec, 0.001);
   const th = analysis.thresholds;
   const meta = analysis.meta;
+  const ver002 = meta.format_id === "ver002_take_v1";
+  const metrics = COMPARE_METRICS.filter(item => !ver002 || !["raw","agc"].includes(item.id));
+  const choices = ver002 ? [
+    ...JOINT_PANEL_CHOICES.filter(item => item.id !== "agc").map(item =>
+      item.id === "counters" ? {...item, label:"USB欠落・CRC"} : item), ...SERVO_PANELS,
+  ] : JOINT_PANEL_CHOICES;
   const side = meta.side === "sim" || meta.side === "robot" ? meta.side : null;
 
   // ----- state (initial values come from the URL once) ----------------
@@ -228,7 +235,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
   });
   const [metric, setMetric] = useState<CompareMetric>(() => {
     const value = params.get("cm");
-    return (COMPARE_METRICS.find((item) => item.id === value)?.id ?? "err") as CompareMetric;
+    return (metrics.find((item) => item.id === value)?.id ?? "err") as CompareMetric;
   });
   const [sampleReq, setSampleReq] = useState<SampleRequest | null>(() => {
     const index = numParam(params, "i");
@@ -292,8 +299,8 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
     }
     const base =
       modeEff === "compare"
-        ? comparePanels(metric, th, analysis.joint_names)
-        : jointPanels(joint, th, medianErr, showRaw, (analysis.context?.servos?.[joint] ?? "") === "SM105BL").filter((panel) =>
+        ? comparePanels(metric, th, analysis.joint_names, ver002)
+        : jointPanels(joint, th, medianErr, showRaw, (analysis.context?.servos?.[joint] ?? "") === "SM105BL", ver002).filter((panel) =>
             panelsOn.has(panel.id)
           );
     if (!analysis.gamepad) return base;
@@ -303,7 +310,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
     const anchor = base.findIndex((panel) => panel.id === "angle" || panel.id === "compare");
     if (anchor < 0) return [...base, ...pads];
     return [...base.slice(0, anchor + 1), ...pads, ...base.slice(anchor + 1)];
-  }, [modeEff, metric, th, analysis.joint_names, analysis.gamepad, analysis.context, joint, medianErr, showRaw, panelsOn, side]);
+  }, [modeEff, metric, th, analysis.joint_names, analysis.gamepad, analysis.context, joint, medianErr, showRaw, panelsOn, side, ver002]);
 
   const channels = useMemo(() => panelChannels(panels), [panels]);
   const { data, loading: windowLoading } = useWindowData(day, takeId, channels, view, Math.max(0, plotsWidth - 76), side);
@@ -339,7 +346,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
       else if (event.level === "warn" && event.joint == null) warnSystem.push({ t: event.offset, kind: "warn" });
     }
     const commands: PlotMarker[] = analysis.commands
-      .filter((command) => (command.text === "CMD" || command.text === "OUT") && command.ch === joint)
+      .filter((command) => command.mask != null ? (command.mask & (1 << joint)) !== 0 : (command.text === "CMD" || command.text === "OUT") && command.ch === joint)
       .map((command) => ({ t: command.offset, kind: "cmd" as const }));
     // POLICY rows have no channel. They mark when the network was switched.
     const policyMarks: PlotMarker[] = analysis.commands
@@ -375,7 +382,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
   const statsKeys = useMemo(() => statsChannels.map((item) => item.key), [statsChannels]);
   const { stats, loading: statsLoading } = useRangeStats(day, takeId, statsKeys, view, side);
 
-  const tableKeys = useMemo(() => tableChannels(modeEff, joint, metric), [modeEff, joint, metric]);
+  const tableKeys = useMemo(() => tableChannels(modeEff, joint, metric, ver002), [modeEff, joint, metric, ver002]);
   // Without a cursor the table starts at the first row of the view.
   const viewStartIndex = useMemo(() => {
     if (!data) return null;
@@ -661,6 +668,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           <h3 className="lab-section-title">
             {meta.take_id}
             {meta.recording ? <span className="lab-badge">{L.recording}</span> : null}
+            {ver002 && <span className="lab-badge" title={meta.experiment_id ?? ""}>Ver_002 · SM105BL × 10 · 整合性確認済み</span>}
             {meta.format_id === "core_take_v2" ? <span className="lab-badge">{L.formatV2}</span> : null}
             {meta.side === "sim" ? <span className="lab-badge">{L.formatSim}</span> : null}
           </h3>
@@ -783,12 +791,14 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
             <dd className={system.seq_dropped_total ? "lab-cell-warn" : undefined}>{system.seq_dropped_total}</dd>
           </div>
           <div>
+            {ver002 ? <><dt>CRCエラー</dt><dd>{system.crc_errors ?? L.dash}</dd></> : <>
             <dt>{L.kpiI2c}</dt>
-            <dd className={system.i2c_delta ? "lab-cell-warn" : undefined}>{system.i2c_delta ?? L.dash}</dd>
+            <dd className={system.i2c_delta ? "lab-cell-warn" : undefined}>{system.i2c_delta ?? L.dash}</dd></>}
           </div>
           <div>
+            {ver002 ? <><dt>記録欠落</dt><dd>{meta.dropped ?? L.dash}</dd></> : <>
             <dt>{L.kpiOverrun}</dt>
-            <dd className={system.overrun_count ? "lab-cell-warn" : undefined}>{system.overrun_count}</dd>
+            <dd className={system.overrun_count ? "lab-cell-warn" : undefined}>{system.overrun_count}</dd></>}
           </div>
           <div>
             <dt>{L.kpiServo}</dt>
@@ -877,7 +887,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           {modeEff === "compare" ? (
             <div className="lab-joint-chips">
               <span className="lab-muted lab-small">{L.metric}</span>
-              {COMPARE_METRICS.map((item) => (
+              {metrics.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -932,7 +942,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           {modeEff === "joint" ? (
             <div className="lab-panel-chips">
               <span className="lab-muted lab-small">{L.panels}</span>
-              {JOINT_PANEL_CHOICES.filter((choice) => analysis.gamepad || !choice.id.startsWith("pad")).map((choice) => (
+              {choices.filter((choice) => analysis.gamepad || !choice.id.startsWith("pad")).map((choice) => (
                 <label key={choice.id} className="lab-check">
                   <input
                     type="checkbox"
@@ -949,10 +959,10 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
                   {choice.label}
                 </label>
               ))}
-              <label className="lab-check">
+              {!ver002 && <label className="lab-check">
                 <input type="checkbox" checked={showRaw} onChange={(event) => setShowRaw(event.target.checked)} />
                 {L.showRawAngle}
-              </label>
+              </label>}
             </div>
           ) : null}
 

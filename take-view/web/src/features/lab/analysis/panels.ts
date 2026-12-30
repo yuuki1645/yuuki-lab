@@ -48,6 +48,7 @@ export type PanelId =
   | "err"
   | "amp"
   | "volt"
+  | "watt" | "temp_c" | "speed_raw" | "load_raw" | "torque" | "servo_status"
   | "agc"
   | "link"
   | "counters"
@@ -107,6 +108,15 @@ export const COMPARE_METRICS: ReadonlyArray<{ id: CompareMetric; label: string; 
 ];
 
 /** Panels the user can toggle in joint mode, with the default visibility. */
+export const SERVO_PANELS = [
+  {id:"watt", label:"推定電力", unit:"W", digits:2, color:"#ffbc66"},
+  {id:"temp_c", label:"温度", unit:"°C", digits:0, color:"#fc8585"},
+  {id:"speed_raw", label:"速度", unit:"raw", digits:0, color:"#77bcff"},
+  {id:"load_raw", label:"負荷", unit:"raw", digits:0, color:"#c5a0ff"},
+  {id:"torque", label:"トルクON", unit:"", digits:0, color:"#50dbad"},
+  {id:"servo_status", label:"サーボ状態", unit:"raw", digits:0, color:"#ffab82"},
+] as const;
+
 export const JOINT_PANEL_CHOICES: ReadonlyArray<{ id: PanelId; label: string; on: boolean }> = [
   { id: "status", label: L.pStatus, on: true },
   { id: "angle", label: L.pAngle, on: true },
@@ -179,7 +189,7 @@ function errRefs(th: Record<string, number>, median: number | null): PlotRef[] {
 }
 
 /** System panels shared by both layouts. */
-function systemPanels(th: Record<string, number>): PanelSpec[] {
+function systemPanels(th: Record<string, number>, ver002 = false): PanelSpec[] {
   return [
     {
       id: "link",
@@ -197,15 +207,15 @@ function systemPanels(th: Record<string, number>): PanelSpec[] {
     },
     {
       id: "counters",
-      title: L.pCounters,
+      title: ver002 ? "USB欠落・CRC" : L.pCounters,
       unit: "",
       height: 110,
       lines: [
         { key: "sys.seq_gap", label: L.sSeqGap, color: "#ff6b6b", style: "bar" },
-        { key: "sys.i2c_delta", label: L.sI2c, color: "#ffb020", style: "bar" },
+        { key: ver002 ? "sys.crc_delta" : "sys.i2c_delta", label: ver002 ? "CRCエラー増分" : L.sI2c, color: "#ffb020", style: "bar" },
       ],
       digits: 0,
-      bandLanes: ["i2c"],
+      bandLanes: [ver002 ? "link" : "i2c"],
       bandKinds: "all",
     },
   ];
@@ -217,15 +227,20 @@ export function jointPanels(
   th: Record<string, number>,
   medianErr: number | null,
   showRaw: boolean,
-  feedback = false
+  feedback = false,
+  ver002 = false
 ): PanelSpec[] {
   const j = `j${joint}`;
   const angleLines: PlotLine[] = [
     { key: `${j}.cmd`, label: L.sCmd, color: "#4da6ff", style: "step" },
     { key: `${j}.corr`, label: L.sCorr, color: "#ffb454" },
   ];
-  if (showRaw) angleLines.push({ key: `${j}.raw`, label: L.sRaw, color: "#8a99ad", dash: [4, 3] });
-  const [link, counters] = systemPanels(th);
+  if (ver002) {
+    angleLines[0].label = "中間指令";
+    angleLines[1].label = "実測角";
+    angleLines.push({ key: j + ".target", label: "最終目標", color: "#50dbad", style: "step", dash: [4,3] });
+  } else if (showRaw) angleLines.push({ key: `${j}.raw`, label: L.sRaw, color: "#8a99ad", dash: [4, 3] });
+  const [link, counters] = systemPanels(th, ver002);
   const panels: PanelSpec[] = [
     {
       id: "status",
@@ -341,6 +356,12 @@ export function jointPanels(
     },
   ];
   // SM105BL に磁石は無いので AGC だけ外す。電流と電圧はサーボ応答を同じグラフで見る。
+  if (ver002) {
+    panels.splice(5, 0, ...SERVO_PANELS.map(({id, label, unit, digits, color}): PanelSpec => ({
+      id, title: label, unit, height: 120, digits, bandLanes: [j], bandKinds: "all",
+      lines: [{key: j + "." + id, label, color}],
+    })));
+  }
   if (!feedback) return panels;
   return panels.filter((panel) => panel.id !== "agc");
 }
@@ -358,11 +379,12 @@ const COMPARE_KINDS: Record<CompareMetric, string[]> = {
 export function comparePanels(
   metric: CompareMetric,
   th: Record<string, number>,
-  jointNames: readonly string[]
+  jointNames: readonly string[],
+  ver002 = false
 ): PanelSpec[] {
   const info = COMPARE_METRICS.find((item) => item.id === metric) ?? COMPARE_METRICS[0];
   const lanes = Array.from({ length: 10 }, (_, joint) => `j${joint}`);
-  const [link, counters] = systemPanels(th);
+  const [link, counters] = systemPanels(th, ver002);
   return [
     {
       id: "compare",
@@ -736,12 +758,18 @@ export function panelChannels(panels: PanelSpec[]): string[] {
 }
 
 /** Channels for the data table next to the inspector. */
-export function tableChannels(mode: "joint" | "compare" | "policy", joint: number, metric: CompareMetric): string[] {
+export function tableChannels(mode: "joint" | "compare" | "policy", joint: number, metric: CompareMetric, ver002 = false): string[] {
   if (mode === "policy") return policyTableChannels(joint);
   if (mode === "compare") {
     return [...Array.from({ length: 10 }, (_, index) => `j${index}.${metric}`), "sys.dt_ms", "sys.seq_gap"];
   }
   const j = `j${joint}`;
+  if (ver002) return [
+    ...["response","target","cmd","corr","err","volt","amp","watt","temp_c","speed_raw","load_raw",
+      "torque","moving","servo_status","error"].map(key => j + "." + key),
+    "sys.dt_ms","sys.seq_gap","sys.crc_errors","sys.period_us","sys.sense_us","sys.bus_failures",
+    "foot.force_kg","foot_left.force_kg",
+  ];
   return [
     `${j}.sev`,
     `${j}.cmd`,

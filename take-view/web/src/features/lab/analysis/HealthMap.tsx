@@ -87,7 +87,7 @@ export const HealthMap = memo(function HealthMap({
       y += GROUP_H;
       for (const id of ids) {
         const lane = byId.get(id);
-        if (!lane) continue;
+        if (!lane || (id === "i2c" && analysis.meta.format_id === "ver002_take_v1")) continue;
         const label =
           lane.joint != null ? `${lane.joint} ${analysis.joint_names[lane.joint] ?? ""}` : LANE_LABEL[id] ?? id;
         out.push({ type: "lane", lane, label, y, h: ROW_H });

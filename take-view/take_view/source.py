@@ -2,7 +2,7 @@
 """Which archive the current request reads.
 
 public is the Dropbox catalog cached on this PC.
-local is the NAS, and only when this PC has storage.yaml.
+local is the configured archive. ssd selects the private working directory, and only when this PC has storage.yaml.
 The default stays local so existing calls keep reading the lab archive.
 """
 
@@ -15,7 +15,7 @@ CURRENT: ContextVar[str] = ContextVar("lab_source", default="local")
 
 
 def current() -> str:
-    """'public' or 'local' for the request that is running now."""
+    """'public', 'local' or 'ssd' for the request that is running now."""
     return CURRENT.get()
 
 

@@ -4,6 +4,7 @@ from pathlib import Path
 import select
 import socket
 import subprocess
+import site
 import sys
 import tempfile
 import threading
@@ -123,7 +124,7 @@ class ControlIntegration(unittest.TestCase):
         with tempfile.TemporaryFile() as log, tempfile.TemporaryDirectory() as recordings:
             proc=subprocess.Popen([sys.executable,str(ROOT/"link/host/ver002_bridge.py"),
                     "--port",os.ttyname(slave),"--bind","127.0.0.1","--listen-port",str(port),
-                    "--recordings",recordings],env={**os.environ,"PYTHONIOENCODING":"cp932"},stdout=log,stderr=log)
+                    "--recordings",recordings],env={**os.environ, "PYTHONUSERBASE": site.getuserbase(), "HOME":recordings,"USERPROFILE":recordings,"PYTHONIOENCODING":"cp932"},stdout=log,stderr=log)
             em.thread.start()
             def connect(headers):
                 c=socketio.Client(reconnection=False)

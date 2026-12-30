@@ -86,6 +86,7 @@ export default function M5TelemetryPage() {
   const plotLabels = { cmd: "指令", corr: "実測角", volt: "電圧", amp: "電流", watt: "電力" };
   const range = barViewWindow(plotJoint, physical && !replaying);
   const events = stream.events;
+  const auto = physical && stream.wsStatus === "connected" ? state?.auto_record : undefined;
 
   return <div className="m5">
     <header className="m5__header">
@@ -99,10 +100,14 @@ export default function M5TelemetryPage() {
         <span className={badge(linked)}>CoreS3 USB {linked ? state?.port : "未接続"}</span>
         <span className={badge(fresh)}>{fresh ? `RS485 ${state?.found} / 12 応答` : "RS485 未取得"}</span>
       </> : <span className={badge(Boolean(stream.status?.connected))}>Isaac Sim</span>}
+      {auto && <span className={badge(auto.active)}>{auto.active ? `自動記録中 · ${auto.folder} · ${auto.frames}件` : auto.error ? "自動記録エラー" : "自動記録待機"}</span>}
       {replaying && <span className="m5__badge m5__badge--replay">再生表示</span>}
       {stream.recordStatus?.recording && <span className="m5__badge m5__badge--rec">記録中</span>}
     </div>
     {replaying && frame && !frame.rs485_nodes && <p className="m5__meta">旧記録の角度・電源の定義は記録当時のものです。現行実機と直接比較しないでください。</p>}
+    {auto?.error && <div className="m5__error">{auto.error}</div>}
+    {auto?.copy_error && <div className="m5__error">{auto.copy_error}</div>}
+    {!!auto?.dropped && <div className="m5__error">自動記録の欠落 {auto.dropped}件</div>}
     {stream.lastError && <div className="m5__error">{stream.lastError}</div>}
     {state?.error && <div className="m5__error">{state.error}</div>}
     {linked && state?.bus_state !== "ready" && <div className="m5__error">RS485 初期化異常: {state?.bus_state}</div>}

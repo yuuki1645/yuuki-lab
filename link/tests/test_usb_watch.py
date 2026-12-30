@@ -80,6 +80,18 @@ class WatchTest(unittest.TestCase):
             self.assertTrue(self.watch.close())
             launch.assert_not_called()
 
+    def test_pause_during_archive(self):
+        proc = self.watch.bridge = child()
+        proc.com_released = False
+        def slow_copy(timeout):
+            proc.com_released = True
+            raise subprocess.TimeoutExpired("release", timeout)
+        proc.wait.side_effect = slow_copy
+        self.assertTrue(self.watch.pause())
+        self.assertTrue(self.watch.paused)
+        self.assertTrue(self.watch.close())
+        proc.terminate.assert_not_called()
+
     def test_pause_waits_for_bridge(self):
         proc = self.watch.bridge = child()
         proc.wait.side_effect = subprocess.TimeoutExpired("release", 3)

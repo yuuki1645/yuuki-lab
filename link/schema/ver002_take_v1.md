@@ -35,3 +35,21 @@ volt[V]、current_raw、amp[A]（現行換算 0.0065 A/count）、temp_c[℃]。
 未応答の軸は status を確認し、欠測を集計から除外する。
 feet は右19・左29。id、status、error、foot_mv[mV]、foot_grams[g]、foot_saturated_mask（bit=入力番号）。
 各4点の順はHub表示の左上、右上、右下、左下。飽和時の荷重は正確な実測値として扱わない。
+
+## 自動記録で停止を追う
+
+- events の USB_HELLO から USB_DISCONNECT、CORE_RESTART または BRIDGE_EXIT までが1実験。
+  meta の dropped_by_stream はPCの記録待ち行列で失った行数。INTERRUPTED は復旧分で loss_unknown が真。
+- commands の bridge_decision はHubから届いた要求へのPCの判断。dispatch はUSBへの送信準備。
+  更新をまとめる場合がある。target_raw は単軸カウントまたはch別カウント。mask=0 の一括操作の対象は直前の保持軸。
+- events の stop_requested は停止要求。hub の USER_STOP はボタン、PAGE_HIDE / HIDDEN / BLUR /
+  UNMOUNT / BACKGROUND は画面離脱等、UI_STATE_STALE は画面更新遅延、UI_FEEDBACK_STALE は実測の遅延、
+  UI_TIMEOUT は処理結果待ち、UI_LINK_LOST / UI_REJECTED / UI_LEASE_FAILED は接続・要求・リースの問題。
+  bridge の SOCKET_DISCONNECT は操作元切断、OWNER_EXPIRED は操作更新切れ、FEEDBACK_STALE は実測の遅延、
+  COMMAND_TIMEOUT は応答待ち、LINK_NOT_READY は接続条件不足。HEARTBEAT_TIMEOUT は再接続処理の開始。
+- 直後の stop の dispatch と core の REQUEST_OBSERVED を request_id で照合する。
+  これは機体の応答に同じIDが出た記録。fault、mode、unconfirmed と各軸の torque を併せて確認する。
+  OFF_REPORTED / OFF_UNCONFIRMED は状態変化時の機体報告。独立した電源計測ではない。
+  未到達の要求、USB切断後の状態、理由のない idle 遷移の原因は UNKNOWN として扱う。
+- diagnostics の kind=usb は受信側の通信カウンター、kind=timing は0x23。seq と boot_id で対応付ける。
+  controls はPC側ソースに対応する参考設定。ファームから読み戻した値ではない。

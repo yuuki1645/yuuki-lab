@@ -67,9 +67,9 @@ def allocate(root: Path, now: datetime):
 
 class Take:
     def __init__(self, roots: Roots, *, boot_id: int, git_commit: str | None,
-                 firmware: str | None, controls: dict, name="", notes=""):
-        now = datetime.now().astimezone()
-        self.start_ns = time.monotonic_ns()
+                 firmware: str | None, controls: dict, name="", notes="", start_ns=None, started_at=None):
+        now = started_at or datetime.now().astimezone()
+        self.start_ns = time.monotonic_ns() if start_ns is None else start_ns
         self.path = allocate(roots.local, now)
         self.meta = dict(format_id=FORMAT, experiment_id=uuid.uuid4().hex,
                          started_at=now.isoformat(), name=name, notes=notes)
@@ -131,12 +131,16 @@ class Take:
                 stack.callback(f.close)
             self.handles.clear()
 
-    def finish(self, reason: str, *, dropped=0):
+    def flush(self):
+        for f in self.handles.values():
+            f.flush()
+
+    def finish(self, reason: str, *, dropped=0, end_ns=None, ended_at=None):
         if not self.handles:
             raise ValueError("Already closed")
         self.abort()
-        self.meta.update(ended_at=datetime.now().astimezone().isoformat(), reason=reason,
-                         duration_ns=time.monotonic_ns() - self.start_ns,
+        self.meta.update(ended_at=(ended_at or datetime.now().astimezone()).isoformat(), reason=reason,
+                         duration_ns=(end_ns or time.monotonic_ns()) - self.start_ns,
                          counts=self.counts, dropped=dropped)
         atomic(self.path / "meta.json", encode(self.meta))
         manifest = dict(format_id=FORMAT, experiment_id=self.meta["experiment_id"],

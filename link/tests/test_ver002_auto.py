@@ -1,0 +1,138 @@
+"""No physical COM, home storage or real Dropbox."""
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from test_ver002_v20 import Clock, Session, hello20, p, sample
+from private_storage import Roots
+from ver002_auto import AutoRecorder
+from ver002_archive import read_json, verify
+from ver002_recover import recover
+from ver002_take import Take, atomic, encode
+
+
+def rows(path, name):
+    return [json.loads(line)["data"] for line in (path / (name + ".jsonl")).read_text(
+        encoding="utf-8").splitlines()]
+
+
+class Capture(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.clock = Clock()
+
+    def start(self, capacity=4096):
+        self.a = AutoRecorder(self.root, capacity)
+        self.addCleanup(self.a.close)
+        self.s = Session("fake", self.clock, control_enabled=True, recorder=self.a)
+        self.s.connection(True)
+        req = p.REQUEST_STRUCT.unpack(self.s.tick()[5:-2])[1]
+        self.s.feed(hello20(req ^ 1) + sample(0))
+        self.assertIsNone(self.a.segment)
+        self.s.feed(hello20(req) + sample(1))
+
+    def finish(self):
+        self.a.close()
+        folder, = self.root.glob("experiments/*/*/*/*/manifest.json")
+        verify(folder.parent)
+        return folder.parent
+
+    def arm(self):
+        self.assertTrue(self.s.request_control("a", dict(op="arm", mask=1023))["ok"])
+        self.s.tick()
+        self.s.feed(sample(2, self.s.next_id, 1023))
+
+    def test_burst_stop_and_fault(self):
+        self.start()
+        self.arm()
+        self.clock.now = .651
+        self.s.tick()
+        self.s.feed(sample(3, self.s.next_id) + sample(3) + sample(5, fault=6, detail=97))
+        for i in range(6, 60):
+            self.s.feed(sample(i))
+        path = self.finish()
+        data = rows(path, "telemetry")
+        self.assertEqual([d["seq"] for d in data], [i for i in range(1,60) if i!=4])
+        self.assertEqual(len(data[0]["joints"]), 10)
+        self.assertEqual([f["id"] for f in data[0]["feet"]], [19,29])
+        events = {e["reason"]:e for e in rows(path, "events")}
+        self.assertEqual(events["OWNER_EXPIRED"]["threshold"], 650)
+        self.assertIn("OFF_REPORTED", events)
+        self.assertEqual(events["following"]["ch"], 2)
+        self.assertEqual([d["fault_detail"] for d in rows(path,"diagnostics")
+                          if d["seq"]==5 and d["kind"]=="timing"], [97])
+        self.assertEqual([d["op"] for d in rows(path,"commands") if d["stage"]=="dispatch"],
+                         ["arm","stop"])
+        self.assertEqual(read_json(path/"meta.json")["dropped"], 0)
+
+    def test_stop_reason_is_optional_and_never_blocks_stop(self):
+        self.start()
+        self.arm()
+        for reason in ("HIDDEN", ["untrusted"]):
+            self.assertTrue(self.s.request_control("a", dict(op="stop", reason=reason))["ok"])
+        self.s.tick()
+        self.s.feed(sample(3,self.s.next_id))
+        self.assertEqual([e["reason"] for e in rows(self.finish(),"events")
+                          if e["source"]=="hub"], ["HIDDEN","UNKNOWN"])
+
+    def test_feedback_expiry(self):
+        self.start()
+        self.arm()
+        self.clock.now = .6
+        self.s.request_control("a", dict(op="lease"))
+        self.clock.now = 1.01
+        self.s.tick()
+        self.assertIn("FEEDBACK_STALE", [e["reason"] for e in rows(self.finish(),"events")])
+
+    def test_queue_overflow_does_not_block_stop(self):
+        gate = threading.Event()
+        with patch("ver002_auto.revision", side_effect=lambda: gate.wait(5) and None):
+            try:
+                self.start(1)
+                self.arm()
+                self.s.release("a")
+                self.assertIsNotNone(self.s.tick())
+                self.assertGreater(self.a.status()["dropped"], 0)
+            finally:
+                gate.set()
+            path = self.finish()
+        self.assertGreater(read_json(path/"meta.json")["dropped_by_stream"]["telemetry"], 0)
+        self.assertIn("SOCKET_DISCONNECT", [e["reason"] for e in rows(path,"events")])
+
+    def test_disk_failure(self):
+        with self.assertLogs(level="ERROR"), patch.object(Take, "snapshot", side_effect=OSError("full")):
+            self.start()
+            self.arm()
+            self.a.close()
+        self.assertTrue(self.a.status()["error"])
+        self.assertFalse(list(self.root.rglob("manifest.json")))
+
+    def test_boot_change(self):
+        self.start()
+        self.a.begin(42)
+        self.a.begin(99)
+        self.a.close()
+        paths = sorted(self.root.glob("experiments/*/*/*/*/meta.json"))
+        self.assertEqual([read_json(f)["reason"] for f in paths], ["CORE_RESTART","BRIDGE_EXIT"])
+
+    def test_recovery(self):
+        roots = Roots(self.root, None)
+        take = Take(roots, boot_id=42, git_commit=None, firmware=None, controls={})
+        atomic(take.path/".open.json", encode(take.meta))
+        take.append("events", {"reason":"USB_HELLO"})
+        take.abort()
+        with (take.path/"events.jsonl").open("ab") as f:
+            f.write(b'{"t_ns":')
+        new = recover(roots, take.path.relative_to(self.root/"experiments").as_posix())
+        self.assertFalse((take.path/"manifest.json").exists())
+        self.assertEqual(read_json(new/"meta.json")["dropped"], 1)
+        self.assertEqual(rows(new,"events"), [{"reason":"USB_HELLO"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

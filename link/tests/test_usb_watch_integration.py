@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import site
 import sys
 import tempfile
 import time
@@ -11,6 +12,7 @@ import unittest
 
 from test_ver002_control_integration import Emulator, ROOT, pty, v
 import usb_watch as w
+from ver002_archive import verify, read_json
 
 
 @unittest.skipUnless(pty, "requires POSIX pseudo-COM")
@@ -31,7 +33,7 @@ ver002_bridge.main()
             proc = subprocess.Popen([sys.executable, "-u", "-c", run, "--watch-id", "fixture",
                                      "--port", "COM10", "--listen-port", str(http),
                                      "--bind", "127.0.0.1", "--recordings", tmp],
-                                    env={**os.environ, "PYTHONPATH": str(ROOT / "link/host")},
+                                    env={**os.environ, "PYTHONUSERBASE": site.getuserbase(), "HOME":tmp,"USERPROFILE":tmp, "PYTHONPATH": str(ROOT / "link/host")},
                                     cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.STDOUT)
             try:
@@ -77,6 +79,15 @@ ver002_bridge.main()
                             time.sleep(.05)
                         else:
                             self.fail("USB disconnect not observed")
+                folders = sorted(path.parent for path in Path(tmp).glob(
+                    "YuukiLab_Data/experiments/*/*/*/*/manifest.json"))
+                self.assertEqual(len(folders), 2)
+                for folder, reason in zip(folders, ["USB_DISCONNECT","BRIDGE_EXIT"]):
+                    verify(folder)
+                    meta = read_json(folder / "meta.json")
+                    self.assertEqual(meta["reason"], reason)
+                    self.assertGreater(meta["counts"]["telemetry"], 0)
+                    self.assertEqual(meta["counts"]["commands"], 0)
             finally:
                 if proc.poll() is None:
                     proc.terminate()

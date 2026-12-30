@@ -7,6 +7,7 @@ import os
 import select
 import socket
 import subprocess
+import site
 import sys
 import tempfile
 import threading
@@ -79,7 +80,7 @@ class BridgeIntegration(unittest.TestCase):
             process = subprocess.Popen(
                 [sys.executable, str(ROOT / "link/host/ver002_bridge.py"),
                  "--port", os.ttyname(slave), "--bind", "127.0.0.1", "--listen-port", str(port), "--recordings", recordings],
-                stdout=log, stderr=log)
+                env={**os.environ, "PYTHONUSERBASE": site.getuserbase(),  "HOME": recordings, "USERPROFILE": recordings}, stdout=log, stderr=log)
             client = socketio.Client(reconnection=False)
             states = []
 

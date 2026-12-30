@@ -50,7 +50,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
           return;
         }
         if (cmd.op !== "stop" && intent.current) {
-          intent.current = false; clearTargets(); send({op:"stop"});
+          intent.current = false; clearTargets(); send({op:"stop", reason:"UI_REJECTED"});
         }
       }
     });
@@ -82,14 +82,14 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
         state.session !== session.current || state.drive?.mode === "fault")) {
       intent.current = false; clearTargets();
       // On a fault, let the CoreS3 retain the reason; STOP is also the explicit reset.
-      if (state?.drive?.mode !== "fault") send({op:"stop"});
+      if (state?.drive?.mode !== "fault") send({op:"stop", reason:"UI_LINK_LOST"});
     }
   }, [state, send, clearTargets]);
   useEffect(() => {
-    const stopIfOwned = () => {
+    const stopIfOwned = (reason:string, value_ms?:number) => {
       if (intent.current) {
         intent.current = false; clearTargets();
-        send({op:"stop"});
+        send({op:"stop", reason, value_ms});
       }
     };
     const timer = window.setInterval(() => {
@@ -97,14 +97,16 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
         awaiting.current = null;
         setRequesting(false);
         setError("CoreS3の処理結果未確認 — 停止を試行します");
-        stopIfOwned();
+        stopIfOwned("UI_TIMEOUT");
       }
       if (!intent.current) return;
       const sample = latest.current;
-      if (!foreground() || !sample.state?.streaming ||
-          performance.now()-sample.at > 650 || (sample.state.age_ms ?? Infinity) >= 1000) {
-        stopIfOwned(); return;
-      }
+      const elapsed = performance.now()-sample.at;
+      if (!foreground()) return stopIfOwned("BACKGROUND");
+      if (!sample.state?.streaming) return stopIfOwned("UI_LINK_LOST");
+      if (elapsed > 650) return stopIfOwned("UI_STATE_STALE", elapsed);
+      if ((sample.state.age_ms ?? Infinity) >= 1000)
+        return stopIfOwned("UI_FEEDBACK_STALE", sample.state.age_ms ?? undefined);
       // A target doubles as a lease renewal; only one volatile write per tick.
       // Polling may temporarily be non-writable while a POST is in flight.
       const current = sample.state;
@@ -119,22 +121,23 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       }
       send({op:"lease"}, result => {
         if (!result.ok && intent.current && !result.error?.includes("指令応答なし")) {
-          stopIfOwned();
+          stopIfOwned("UI_LEASE_FAILED");
           setError(result.error ?? "操作リース切れ");
         }
       });
     }, 180);
-    const onHide = () => { if (document.hidden) stopIfOwned(); };
-    const onBlur = () => { if (!touchDevice()) stopIfOwned(); };
+    const onPage = () => stopIfOwned("PAGE_HIDE");
+    const onHide = () => { if (document.hidden) stopIfOwned("HIDDEN"); };
+    const onBlur = () => { if (!touchDevice()) stopIfOwned("BLUR"); };
     window.addEventListener("blur", onBlur);
-    window.addEventListener("pagehide", stopIfOwned);
+    window.addEventListener("pagehide", onPage);
     document.addEventListener("visibilitychange", onHide);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("blur", onBlur);
-      window.removeEventListener("pagehide", stopIfOwned);
+      window.removeEventListener("pagehide", onPage);
       document.removeEventListener("visibilitychange", onHide);
-      stopIfOwned();
+      stopIfOwned("UNMOUNT");
     };
   }, [send, owns, sendAction, clearTargets]);
 
@@ -165,7 +168,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
   const stop = () => {
     intent.current = false;
     clearTargets();
-    sendAction({op:"stop"});
+    sendAction({op:"stop", reason:"USER_STOP"});
   };
   const arm = () => {
     if (!canArm || !foreground() || intent.current || awaiting.current) return;

@@ -10,12 +10,12 @@
 [Windows の USB 自動監視・トレイ・Chrome 表示](../docs/ver002_usb_watch.md) は任意。手動起動も利用できる。
 既存ローカル録画は必要なら `atom-rt/data/recordings` から `link/data/recordings`、方策トレースは `atom-rt/data/policy_traces` から `link/data/policy_traces` にコピーする（元を消さない）。
 
-## 実験記録（Phase 19–20）
+## 実験記録（Phase 19–22）
 
 [保存と検証の手順](../docs/ver002_storage.md) ／ [実機スキーマ](schema/ver002_take_v1.md) ／ [分析ガイド](schema/PROJECT.md)
 
 - `py/ver002_take.py` はUSB v20のデコード済みデータを受け取り、SSDで1実験を確定する。
 - `py/ver002_archive.py` は確定済み実験の検証、日別索引、非公開Dropboxフォルダへのコピーを担当する。
-- 既存のHubの「本記録」は引き続き手動。自動収録の接続はPhase 22、take-viewの新形式対応はPhase 23以降。
+- 既存のHubの「本記録」は引き続き手動。別途 `py/ver002_auto.py` が実機接続ごとに自動記録。take-viewの新形式対応はPhase 23以降。
 - 旧記録を変換・削除しない。公開カタログへの登録も行わない。
 - [シミュレーション](schema/sim_play_v1.md) は引き続き sim/ 以下に分離する。

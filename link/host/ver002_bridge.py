@@ -53,7 +53,8 @@ def control_origin_allowed(peer, origin):
 class Session:
     """USB session state machine, independent of pyserial and Socket.IO."""
 
-    def __init__(self, port, clock=time.monotonic, control_enabled=False, *, use_v20=True):
+    def __init__(self, port, clock=time.monotonic, control_enabled=False, *, use_v20=True, recorder=None):
+        self.recorder = recorder
         self.wire = v20 if use_v20 else proto
         self.limits = v20.LIMITS if use_v20 else RIGHT_LIMITS
         self.port = port
@@ -72,7 +73,12 @@ class Session:
         self.event_seq = 0
         self._reset_link()
 
+    def record(self, stream, **data):
+        if self.recorder:
+            self.recorder.emit(stream, data)
+
     def event(self, message):
+        self.record("events", source="bridge", reason="LOG", message=message)
         self.event_seq += 1
         self.events.append(time.strftime("%H:%M:%S") + " " + message)
 
@@ -103,6 +109,8 @@ class Session:
     def connection(self, opened, error=None):
         if opened != self.usb_open or error != self.error:
             self.event("USB open" if opened else "USB closed: " + str(error or "stopped"))
+        if not opened and self.recorder:
+            self.recorder.end("USB_DISCONNECT" if error else "BRIDGE_EXIT")
         self.usb_open = opened
         self.error = error
         self.parser = self.wire.FrameParser()
@@ -110,6 +118,12 @@ class Session:
         self._reset_link()
 
     def _lose(self, reason):
+        if reason.startswith("CoreS3 restarted"):
+            if self.recorder:
+                self.recorder.end("CORE_RESTART")
+        elif reason.startswith("USB heartbeat"):
+            self.record("events", source="bridge", reason="HEARTBEAT_TIMEOUT",
+                        value=(self.clock()-self.last_ack)*1000, threshold=STALE_SECONDS*1000, unit="ms")
         self._reset_link()
         self.error = reason
         self.event(reason)
@@ -118,7 +132,11 @@ class Session:
         self.next_id = (self.next_id + 1) & 0xFFFFFFFF
         return self.next_id
 
-    def _stop_drive(self):
+    def _stop_drive(self, reason, source="bridge", value=None, threshold=None):
+        self.record("events", source=source, reason=reason, stage="stop_requested",
+                    value=value, threshold=threshold, unit="ms" if threshold else None,
+                    mask=self.sample["drive"]["mask"] if self.sample else None)
+        self.event("Stop requested: " + reason)
         self.owner = self.owner_at = None
         self.control_pending = None
         self.control_queue = ("stop", 0, 0)
@@ -129,7 +147,26 @@ class Session:
                 now - self.sample_at < 1.0 and self.last_ack is not None and
                 now - self.last_ack < STALE_SECONDS)
 
+    def _stale_stop(self, now):
+        if self.sample_at is not None and now - self.sample_at >= 1:
+            self._stop_drive("FEEDBACK_STALE", value=(now-self.sample_at)*1000, threshold=1000)
+        else:
+            self._stop_drive("LINK_NOT_READY")
+
     def request_control(self, sid, body):
+        result = self._request_control(sid, body)
+        op = body.get("op") if isinstance(body, dict) else None
+        if op in ("stop","lease","arm","zero","plus","minus","target","targets"):
+            fields = {}
+            if result["ok"] and op in ("arm", "target", "targets"):
+                _, mask, raw = self.control_queue
+                fields["mask"] = mask
+                if op != "arm":
+                    fields["target_raw"] = raw
+            self.record("commands", source="hub", op=op, stage="bridge_decision", **fields, **result)
+        return result
+
+    def _request_control(self, sid, body):
         """Validated, single-owner, no offline/queued motion. Caller holds lock."""
         now = self.clock()
         if not self.control_enabled or not self.can_drive or not isinstance(body, dict):
@@ -138,13 +175,22 @@ class Session:
         if not isinstance(op, str):
             return {"ok": False, "error": "不正な指令"}
         if op == "stop":
-            self._stop_drive()
+            reason = body.get("reason")
+            if reason not in ("USER_STOP", "PAGE_HIDE", "HIDDEN", "BLUR", "UNMOUNT",
+                              "UI_TIMEOUT", "UI_FEEDBACK_STALE", "UI_STATE_STALE", "UI_LINK_LOST",
+                              "UI_REJECTED", "UI_LEASE_FAILED", "BACKGROUND"):
+                reason = "UNKNOWN"
+            limit = {"UI_TIMEOUT":2000, "UI_FEEDBACK_STALE":1000, "UI_STATE_STALE":650}.get(reason)
+            value = body.get("value_ms")
+            if type(value) not in (float,int) or not 0 <= value < 1e12:
+                value = None
+            self._stop_drive(reason, "hub", value, limit)
             return {"ok": True}
         if not self._drive_fresh(now):
-            if self.owner: self._stop_drive()
+            if self.owner: self._stale_stop(now)
             return {"ok": False, "error": "実機フィードバック未取得"}
         if self.owner and now - self.owner_at >= 0.65:
-            self._stop_drive()
+            self._stop_drive("OWNER_EXPIRED", value=(now-self.owner_at)*1000, threshold=650)
             return {"ok": False, "error": "操作リース失効"}
         drive = self.sample["drive"]
         if op == "arm":
@@ -223,19 +269,26 @@ class Session:
 
     def release(self, sid):
         if sid == self.owner:
-            self._stop_drive()
+            self._stop_drive("SOCKET_DISCONNECT")
 
     def _drive_tick(self, now):
         if not self.control_enabled or not self.can_drive or self.boot is None or self.hello_id is None:
             return None
         if self.owner and (now - self.owner_at >= 0.65 or not self._drive_fresh(now) or
                            (self.control_pending and now - self.control_pending[1] >= 1.5)):
-            self._stop_drive()
+            if now - self.owner_at >= .65:
+                self._stop_drive("OWNER_EXPIRED", value=(now-self.owner_at)*1000, threshold=650)
+            elif not self._drive_fresh(now):
+                self._stale_stop(now)
+            else:
+                self._stop_drive("COMMAND_TIMEOUT", value=(now-self.control_pending[1])*1000, threshold=1500)
         # Stop is highest priority and never waits for a command ACK.
         if self.control_queue and (self.control_queue[0] == "stop" or not self.control_pending):
             op, mask, target = self.control_queue
             self.control_queue = None
             req = self._new_id()
+            self.record("commands", source="bridge", stage="dispatch", op=op, request_id=req,
+                        mask=mask, target_raw=target if op in ("target","targets") else None)
             if op == "stop":
                 self.stop_id = req
             else:
@@ -246,7 +299,9 @@ class Session:
             return self.wire.control_frame(req, self.boot, self.hello_id, op, mask, target)
         if self.owner and (self.last_lease is None or now - self.last_lease >= 0.2):
             self.last_lease = now
-            return self.wire.control_frame(self._new_id(), self.boot, self.hello_id, "lease")
+            req = self._new_id()
+            self.record("commands", source="bridge", stage="dispatch", op="lease", request_id=req)
+            return self.wire.control_frame(req, self.boot, self.hello_id, "lease")
         return None
 
     def tick(self):
@@ -288,6 +343,8 @@ class Session:
                         continue  # stale/unrequested HELLO
                     self.epoch += 1
                     self.boot, self.bus_state = h["boot_id"], h["bus_state"]
+                    if self.recorder:
+                        self.recorder.begin(self.boot)
                     self.hello_id = h["session"]
                     self.can_drive = h.get("control", True)
                     self.last_ack = now
@@ -311,6 +368,7 @@ class Session:
                     t = v20.decode_timing(payload)
                     if self.sample and t["boot_id"] == self.boot and t["seq"] == self.sample["seq"]:
                         self.timing = t
+                        self.record("diagnostics", kind="timing", **t)
                         drive = self.sample["drive"]
                         if self.can_drive and drive["mode"] == "fault":
                             drive["detail"] = t["fault_detail"]
@@ -339,6 +397,10 @@ class Session:
                         if prior.get(n["id"]) != (n["status"], n["error"]):
                             self.event(f'RS485 ID {n["id"]}: {n["status"]} error={n["error"]}')
                     drive = s["drive"]
+                    self.record("diagnostics", kind="usb", seq=s["seq"], epoch=self.epoch,
+                                rx_gaps=self.gaps, duplicates=self.duplicates, rtt_ms=self.rtt_ms,
+                                crc_errors=self.parser.crc_errors, header_errors=self.parser.header_errors,
+                                invalid_payloads=self.invalid_payloads, dropped_bytes=self.parser.dropped_bytes)
                     previous_drive = self.sample["drive"] if self.sample else None
                     # Keep a latched reading even if the next timing packet is lost.
                     if (previous_drive and drive["mode"] == "fault" and "detail" in previous_drive
@@ -346,10 +408,25 @@ class Session:
                         drive["detail"] = previous_drive["detail"]
                     if (not previous_drive or any(drive[k] != previous_drive[k]
                             for k in ("mode","fault","fault_ch","unconfirmed"))):
+                        self.record("events", source="core", reason=drive["fault"] if drive["mode"]=="fault"
+                                    else "STATE", stage="observed", mode=drive["mode"], ch=drive["fault_ch"],
+                                    request_id=drive["request_id"], mask=drive["mask"], seq=s["seq"])
+                        if drive["mode"] in ("idle", "fault") and previous_drive:
+                            self.record("events", source="core", reason="OFF_UNCONFIRMED" if drive["unconfirmed"]
+                                        else "OFF_REPORTED", unconfirmed=drive["unconfirmed"],
+                                        request_id=drive["request_id"], seq=s["seq"])
                         label = "Joint control" if self.wire is v20 else "Right test"
                         self.event(f'{label}: {drive["mode"]} mask={drive["mask"]} '
                                    f'fault={drive["fault"]} ch={drive["fault_ch"]} off_unconfirmed={drive["unconfirmed"]}')
+                    if self.recorder:
+                        # A later timing packet may mutate the live drive detail.
+                        self.recorder.emit("telemetry", dict(s, drive=dict(drive)))
                     self.sample, self.sample_at = s, now
+                    if ((self.control_pending and drive["request_id"] == self.control_pending[0])
+                            or (self.stop_id is not None and drive["request_id"] == self.stop_id)):
+                        self.record("events", source="core", reason="REQUEST_OBSERVED",
+                                    unconfirmed=drive["unconfirmed"],
+                                    request_id=drive["request_id"], mode=drive["mode"], seq=s["seq"])
                     if self.control_pending and drive["request_id"] == self.control_pending[0]:
                         self.control_pending = None
                     if self.stop_id is not None and drive["request_id"] == self.stop_id:
@@ -397,6 +474,8 @@ class Session:
                     nodes=sample["nodes"] if sample else proto.unknown_nodes(),
                     error=self.error, events={"seq": self.event_seq, "lines": list(self.events)})
         if self.wire is v20:
+            if self.recorder:
+                state["auto_record"] = self.recorder.status()
             state["timing"] = (self.timing if sample and self.timing
                                and self.timing["seq"] == sample["seq"] else None)
         state.update(control_enabled=self.control_enabled and self.can_drive, control_owner=self.owner,
@@ -487,7 +566,11 @@ def main():
         parser.error("Install dependencies: python -m pip install -r link/host/requirements.txt")
 
     enabled = not args.console
-    session = Session(args.port, control_enabled=enabled)
+    recorder = None
+    if enabled:
+        from ver002_auto import AutoRecorder
+        recorder = AutoRecorder()
+    session = Session(args.port, control_enabled=enabled, recorder=recorder)
     lock = threading.Lock()
     stop = threading.Event()
 
@@ -630,7 +713,14 @@ def main():
         pass
     finally:
         stop.set()
-        worker.join(timeout=2)
+        worker.join()
+        if recorder:
+            if args.watch_id:
+                try:
+                    print("VER002_COM_RELEASED", flush=True)
+                except OSError:
+                    pass  # Parent already exited. Still drain the take.
+            recorder.close()
         if not args.console:
             stop_record()
 

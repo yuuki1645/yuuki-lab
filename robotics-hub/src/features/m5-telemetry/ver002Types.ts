@@ -33,7 +33,7 @@ export type Ver002Drive = {
   fault_ch: number | null;
   targets: Array<number | null>;
 };
-export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; ch?: number; deg?: number };
+export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; reason?: string; value_ms?: number; mask?: number; ch?: number; deg?: number };
 export type DriveReply = { ok: boolean; error?: string; rejected?: boolean };
 
 export type Ver002Timing = {
@@ -50,6 +50,8 @@ export type Ver002State = {
   control_owner: string | null;
   control_pending: boolean;
   drive: Ver002Drive | null;
+  auto_record?: { active:boolean; frames:number; folder:string|null; pending:number; dropped:number; error:string|null; copy_error:string|null;
+    copy_state?: "copying" | "retrying" | "complete" | "failed" | null; copy_folder?: string|null };
   session: string;
   port: string;
   usb_open: boolean;

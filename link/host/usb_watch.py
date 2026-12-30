@@ -85,9 +85,13 @@ def launch(args, cwd):
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
+    process.com_released = False
+
     def drain():
         with process.stdout as out:
             for line in out:
+                if line.strip() == b"VER002_COM_RELEASED":
+                    process.com_released = True
                 if b"GET /api/ver002/status" not in line and b"/socket.io/?" not in line:
                     logging.info("%s", line.decode("utf-8", "replace").rstrip())
 
@@ -149,12 +153,22 @@ class Watch:
         self.report(f"{port} USB v20 接続中")
 
     def pause(self):
+        if running(self.bridge) and getattr(self.bridge, "com_released", False) is True:
+            self.paused = True
+            return True
         if running(self.bridge):
             try:
                 self.bridge.stdin.write(b"release\n")
                 self.bridge.stdin.flush()
                 self.bridge.wait(timeout=3)
             except subprocess.TimeoutExpired:
+                # The child may still be hashing or archiving a long experiment.
+                # Never restart the bridge in the middle of a firmware upload.
+                if getattr(self.bridge, "com_released", False) is True:
+                    self.paused = True
+                    self.bridge.stdin.close()
+                    self.report("一時停止中・COM解放済み・記録の保存処理中")
+                    return True
                 self.report("一時停止不可・トルクと記録を停止してください")
                 return False
             except OSError:

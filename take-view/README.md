@@ -4,7 +4,7 @@
 
 ## 見る
 
-1. [Python](https://www.python.org/downloads/) を入れる。インストール時に Add python.exe to PATH をオンにする。
+1. [Python](https://www.python.org/downloads/) 3.10 以上を入れる。インストール時に Add python.exe to PATH をオンにする。
 2. [Node.js](https://nodejs.org/) を入れる。
 3. このリポジトリをクローンする。
 4. `take-view/start.bat` をダブルクリックする。
@@ -14,6 +14,15 @@
 `~/.yuuki-lab/storage.yaml` がある PC には「自分の記録」タブも出ます。そちらは [保存設定](../docs/ver002_storage.md) の dropbox_root（無指定時は local_root）をファイルとして読みます。旧 archive_root は参照しません。設定済みの PC では自分の記録を最初に表示します。Dropbox と SSD の両方を設定した場合は「SSD原本」に切り替えて同期前の記録も開けます。
 
 画面を止めるときは、起動した窓で Ctrl+C を押します。
+
+## Windows での起動準備
+
+起動時に take-view 専用の `.venv` で Python 3.10 以上、SSL、pip を確認します。正常なら既存環境を再利用し、依存パッケージがそろっていれば pip install を省略します。
+
+古い Python や SSL の DLL 読み込み失敗を検出した場合は、PATH の python、py -3、ユーザーの miniconda3 を順に確認します。利用可能な候補が見つかると、既存の仮想環境を `.venv-backup-…` に退避して再作成します。作成に失敗した環境は `.venv-failed-…` に残し、全候補で作成できなければ元の環境を戻します。手動で退避した `.venv_old` は変更しません。
+
+- ファイル使用中のエラーが出た場合は起動中の take-view を終了してから再実行してください。
+- Python が見つからない場合は Miniconda のプロンプトから起動するか、Python を PATH に追加してください。初回のパッケージ取得にはネット接続が必要です。
 
 ## Ver_002 の実験を分析する
 

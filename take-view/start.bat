@@ -5,40 +5,34 @@ rem so the following line runs as a broken command.
 setlocal
 cd /d "%~dp0"
 
-rem The py launcher, then python on PATH. A machine-specific folder is not
-rem checked: a missing drive letter makes cmd report "path not found".
-where py >nul 2>&1
-if not errorlevel 1 (
-  set "PY=py -3"
-) else (
-  where python >nul 2>&1
-  if errorlevel 1 (
-    echo Install Python, and turn on "Add python.exe to PATH".
-    echo https://www.python.org/downloads/
-    pause
-    exit /b 1
-  )
-  set "PY=python"
-)
+rem Choose a bootstrap interpreter only. bootstrap.py checks the actual venv.
+set "CHECK=import sys; sys.exit(sys.version_info < (3, 8))"
+set "BOOT=python"
+python -I -c "%CHECK%" >nul 2>&1
+if not errorlevel 1 goto prepare
+set "BOOT=py -3"
+py -3 -I -c "%CHECK%" >nul 2>&1
+if not errorlevel 1 goto prepare
+set BOOT="%USERPROFILE%\miniconda3\python.exe"
+if exist %BOOT% goto prepare
+set BOOT=".venv\Scripts\python.exe"
+if exist %BOOT% goto prepare
+echo Install Python 3.10+ and enable Add Python to PATH.
+echo https://www.python.org/downloads/
+goto fail
 
-where node >nul 2>&1
-if errorlevel 1 (
-  echo Install Node.js:
-  echo https://nodejs.org/
-  pause
-  exit /b 1
-)
-
-if not exist ".venv\Scripts\python.exe" (
-  %PY% -m venv .venv
-  if errorlevel 1 goto fail
-)
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
+:prepare
+%BOOT% -I bootstrap.py
 if errorlevel 1 goto fail
 
 rem Rebuild the screen only when a source is newer than the last build.
 ".venv\Scripts\python.exe" -c "import sys; from pathlib import Path; root=Path('web'); dist=root/'dist'/'index.html'; files=[p for p in list((root/'src').rglob('*'))+[root/'package.json', root/'package-lock.json'] if p.is_file()]; newest=max((p.stat().st_mtime for p in files), default=0); sys.exit(0 if dist.is_file() and dist.stat().st_mtime>=newest else 1)"
 if errorlevel 1 (
+  where npm >nul 2>&1
+  if errorlevel 1 (
+    echo Install Node.js and npm: https://nodejs.org/
+    goto fail
+  )
   pushd web
   call npm install
   if errorlevel 1 (
@@ -55,6 +49,7 @@ if errorlevel 1 (
 
 set TAKE_VIEW_OPEN=1
 ".venv\Scripts\python.exe" serve.py
+if errorlevel 1 goto fail
 exit /b 0
 
 :fail

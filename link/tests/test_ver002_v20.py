@@ -4,10 +4,12 @@ from test_ver002_usb import p, Clock, Session, encode_frame, snapshot
 import ver002_usb_v20 as v
 
 
-def sample(seq, req=0, mask=0, verified=v.ALL, age=10):
+def sample(seq, req=0, mask=0, verified=v.ALL, age=10, targets=None):
     base = snapshot(seq, connected=12, raw=2048, torque=int(bool(mask)))[5:-2]
+    if targets is None:
+        targets = [2048]*10
     drive = v.DRIVE_STRUCT.pack(req, int(bool(mask)), mask, 0, 0, 255,
-                                *(2048 if mask & (1 << i) else 65535 for i in range(10)))
+                                *(targets[i] if mask & (1 << i) else 65535 for i in range(10)))
     payload = bytes([20])+base[1:p.DRIVE_OFFSET]+drive+base[p.DRIVE_OFFSET+p.DRIVE_STRUCT.size:]
     timing = v.TIMING_STRUCT.pack(20, 42, seq, 48, 60, 2, 25000, 0xffffffff, verified, *([age]*10))
     return encode_frame(p.SNAPSHOT, payload) + encode_frame(v.TIMING, timing)

@@ -227,6 +227,9 @@ def m5_frame(state, timestamp):
                 mag=[], agc=[], volt=joint_values("volt"),
                 amp=joint_values("amp"), watt=joint_values("watt"),
                 ina_ok=[], i2c_err=0, servo_ok=state["found"] == 12,
-                mode="right_test" if active else "read_only", out_mask=drive["mask"] if active else 0, foot=foot_sample(0), foot_left=foot_sample(1),
+                mode=("joint_control" if state.get("protocol")==20 else "right_test") if active else "read_only",
+                out_mask=drive["mask"] if active else 0, foot=foot_sample(0), foot_left=foot_sample(1),
+                rs485_protocol=state.get("protocol", VERSION),
+                rs485_timing=state.get("timing"),
                 rs485_drive=drive,
                 rs485_nodes=state["nodes"])

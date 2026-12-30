@@ -1,13 +1,17 @@
 #pragma once
 #include "joint_control.hpp"
 
-// No verified axes on shipped hardware. The simulated bus can exercise
-// the entire route without adding a runtime unlock to production builds.
+// No runtime unlock. The dedicated commissioning build must explicitly
+// supply the set of physically checked axes. Both standard profiles stay unchanged.
 namespace transport20 {
 namespace v = ver002_v20;
 namespace old = ver002_usb;
 #if defined(VER002_SIMULATED_BUS) && !defined(ARDUINO)
 constexpr uint16_t verified = ver002::kAllMask;
+#elif defined(VER002_VERIFIED_JOINT_MASK)
+static_assert(VER002_VERIFIED_JOINT_MASK > 0 &&
+              VER002_VERIFIED_JOINT_MASK <= ver002::kAllMask, "invalid commissioning mask");
+constexpr uint16_t verified = VER002_VERIFIED_JOINT_MASK;
 #else
 constexpr uint16_t verified = 0;
 #endif

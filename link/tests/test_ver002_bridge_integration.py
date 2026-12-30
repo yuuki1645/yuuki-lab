@@ -139,6 +139,11 @@ class BridgeIntegration(unittest.TestCase):
                 detail = requests.get(base + "/recordings/" + record["id"] + "/frames").json()
                 self.assertEqual(detail["frames"][0]["volt"], [12.0]*10)
                 self.assertEqual(len(detail["frames"][0]["rs485_nodes"]), 12)
+                self.assertEqual(detail["frames"][0]["rs485_protocol"], wire.VERSION)
+                self.assertEqual(len(detail["frames"][0]["rs485_drive"]["targets"]), 10 if use_v20 else 5)
+                if use_v20:
+                    self.assertTrue(any(f.get("rs485_timing") and f["rs485_timing"]["seq"]==f["seq"]
+                                        for f in detail["frames"]))
                 self.assertEqual(detail["frames"][0]["foot"]["force_kg"], 2.27)
                 self.assertEqual(detail["frames"][0]["foot_left"]["force_kg"], 0.306)
                 self.assertEqual(len({f["seq"] for f in detail["frames"]}), detail["total"])

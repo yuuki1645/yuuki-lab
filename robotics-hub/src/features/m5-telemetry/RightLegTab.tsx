@@ -188,15 +188,21 @@ export function RightLegTab({
               {(["left", "right"] as const).map((side) => {
                 const j = legJoint(side, row);
                 const live = Number.isFinite(frame?.corr?.[j.ch]);
-                const physicalEnabled = Boolean(physical && physicalControl && j.ch < 5 && (physicalControl.mask & (1<<j.ch)));
+                const physicalEnabled = Boolean(physical && physicalControl && j.ch < physicalControl.targets.length && (physicalControl.mask & (1<<j.ch)));
                 const { min, max } = jointAngleWindow(j.ch);
+                const endpoint = frame?.rs485_drive?.targets[j.ch];
+                const torque = frame?.rs485_nodes?.find(n => n.kind === "servo" && n.ch === j.ch)?.torque;
+                const status = physical && frame?.rs485_protocol === 20
+                  ? " · " + (torque === 1 ? "ON" : torque === 0 ? "OFF" : "未取得") +
+                    (endpoint == null ? "" : " · 目標 " + ((endpoint - 2048)*360/4096).toFixed(1) + "°")
+                  : "";
                 return (
                   <JointTripleBar
                     key={j.id}
                     joint={j}
                     physical={physical}
                     feedback={frame?.rs485_nodes?.find(n => n.kind === "servo" && n.ch === j.ch)}
-                    routeLabel={`${min}° … ${max}°`}
+                    routeLabel={`${min}° … ${max}°${status}`}
                     cmd={physicalEnabled ? physicalControl?.targets[j.ch] ?? frame?.cmd?.[j.ch] : frame?.cmd?.[j.ch]}
                     corr={frame?.corr?.[j.ch]}
                     historyCmd={history.map(h => h.cmd[j.ch])}

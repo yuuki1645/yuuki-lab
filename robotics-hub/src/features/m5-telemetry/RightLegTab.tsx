@@ -189,7 +189,7 @@ export function RightLegTab({
                 const j = legJoint(side, row);
                 const live = Number.isFinite(frame?.corr?.[j.ch]);
                 const physicalEnabled = Boolean(physical && physicalControl && j.ch < physicalControl.targets.length && (physicalControl.mask & (1<<j.ch)));
-                const { min, max } = jointAngleWindow(j.ch);
+                const { min, max } = jointAngleWindow(j.ch, physical && sweepLive);
                 const endpoint = frame?.rs485_drive?.targets[j.ch];
                 const torque = frame?.rs485_nodes?.find(n => n.kind === "servo" && n.ch === j.ch)?.torque;
                 const status = physical && frame?.rs485_protocol === 20
@@ -201,6 +201,7 @@ export function RightLegTab({
                     key={j.id}
                     joint={j}
                     physical={physical}
+                    liveHardware={physical && sweepLive}
                     feedback={frame?.rs485_nodes?.find(n => n.kind === "servo" && n.ch === j.ch)}
                     routeLabel={`${min}° … ${max}°${status}`}
                     cmd={physicalEnabled ? physicalControl?.targets[j.ch] ?? frame?.cmd?.[j.ch] : frame?.cmd?.[j.ch]}

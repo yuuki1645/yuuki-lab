@@ -1,3 +1,4 @@
+import { commandDeg } from "./ver002Limits";
 import urdf from "../../../../fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf?raw";
 
 /** PR1_centered, logical channels only. RS485 IDs are assigned on hardware. */
@@ -126,14 +127,18 @@ export function readJointWindows(xml: string): JointAngleWindow[] {
 
 const windows = readJointWindows(urdf);
 
-export function jointAngleWindow(ch: number): JointAngleWindow {
+export function jointAngleWindow(ch: number, liveHardware = false): JointAngleWindow {
   const window = windows[ch];
   if (!Number.isInteger(ch) || !window) throw new RangeError(String(ch));
+  if (liveHardware) {
+    const [min, max] = commandDeg[ch % 5]!;
+    return { min, max, neutral: SERVO_NEUTRAL_DEG };
+  }
   return { ...window };
 }
 
 /** 指令・補正バーの左右端。可動範囲の両側に BAR_PAD_DEG を足した表示範囲。 */
-export function barViewWindow(ch: number): { min: number; max: number } {
-  const motion = jointAngleWindow(ch);
+export function barViewWindow(ch: number, liveHardware = false): { min: number; max: number } {
+  const motion = jointAngleWindow(ch, liveHardware);
   return { min: motion.min - BAR_PAD_DEG, max: motion.max + BAR_PAD_DEG };
 }

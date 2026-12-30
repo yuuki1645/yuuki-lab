@@ -1,6 +1,7 @@
 #pragma once
 #include <math.h>
 #include "probe.hpp"
+#include "leg_clearance.hpp"
 #include "ver002_usb.hpp"
 #include "ver002_joints.hpp"
 
@@ -105,6 +106,7 @@ public:
         clearTargets();
     }
     typename Profile::State state{};
+    uint32_t faultDetail=0; // frozen raw reading, increment or signed clearance (0.1 mm)
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving); }
     Mask pollMask() const { return active() ? state.mask : 0; }
     // A CoreS3 reboot may leave a servo holding its last goal. Never adopt
@@ -144,7 +146,7 @@ public:
             if (active()) { state.mode = uint8_t(u::DriveMode::Idle); state.fault = 0; state.fault_ch = 255; }
             else if (!state.unconfirmed) { state.mode = 0; state.fault = 0; state.fault_ch = 255; }
             off();
-            if (!state.unconfirmed && !state.fault) state.mask = 0;
+            if (!state.unconfirmed && !state.fault) { state.mask = 0; faultDetail=0; }
             return;
         }
         if (!guard_()) { if (active()) fail(u::Fault::Lease); return; }
@@ -170,8 +172,12 @@ public:
             for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
                 int target = op == u::Op::Zero ? 2048 :
                     int(state.targets[ch]) + (op == u::Op::Plus ? kJog : -int(kJog));
-                state.targets[ch] = uint16_t(fmax(ver002::kLegRanges[ch%5].low,
-                    fmin(ver002::kLegRanges[ch%5].high,target)));
+                // Jog away from an out-of-command hold is a no-op.
+                if (op != u::Op::Zero && !within(ch,state.targets[ch]) &&
+                    ((state.targets[ch]<2048 && op==u::Op::Minus) ||
+                     (state.targets[ch]>2048 && op==u::Op::Plus))) return;
+                state.targets[ch] = uint16_t(fmax(ver002::kCommandRanges[ch%5].low,
+                    fmin(ver002::kCommandRanges[ch%5].high,target)));
             }
         }
         // Retarget during motion without re-arming or resetting the current ramp.
@@ -195,6 +201,8 @@ public:
             actual[ch]=p.rawPosition;
         }
         if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout); return; }
+        if (Profile::deadlineMs && state.mode==uint8_t(u::DriveMode::Moving) &&
+            !checkPath(actual)) return;
         const double seconds=fmin(dt,50u)/1000.0;
         bool moving=false;
         for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
@@ -221,7 +229,12 @@ public:
             position_[ch]+=increment;
             if (fabs(target-position_[ch])<1e-6) { position_[ch]=target; velocity_[ch]=0; }
             const uint16_t next=uint16_t(lround(position_[ch]));
-            if (!within(ch,next) || distance(next,goal_[ch])>kMaxStep) { fail(u::Fault::Range,ch); return; }
+            if (!ver002::validStep(ch,goal_[ch],next)) {
+                fail(u::Fault::RampRange,ch,next); return;
+            }
+            if (distance(next,goal_[ch])>kMaxStep) {
+                fail(u::Fault::StepSize,ch,distance(next,goal_[ch])); return;
+            }
             if (next!=goal_[ch]) {
                 if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
                 if (!write(ch,kFtRegGoal,next,2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
@@ -291,6 +304,45 @@ private:
         }
         return p;
     }
+    // No writes until both legs and the entire remaining ramp pass.
+    // Holding a stationary pose alone requires no other-leg transaction.
+    bool checkPath(const uint16_t* actual) {
+        clearance::Span pose[10]{};
+        constexpr unsigned order[]={0,5,1,2,3,4,6,7,8,9};
+        for (unsigned n=0;n<count;++n) {
+            const unsigned ch=order[n];
+            if (selected(ch)) {
+                pose[ch]=clearance::sweep(actual[ch],goal_[ch],state.targets[ch]);
+            } else {
+                if (!guard_()) { fail(u::Fault::Lease,ch); return false; }
+                if (overdue()) { fail(u::Fault::Timeout,ch); return false; }
+                const auto p=read(ch);
+                if (p.status!=ver002::ProbeStatus::Ok || p.servo_status || p.rawPosition>4095) {
+                    fail(u::Fault::PoseUnknown,ch); return false;
+                }
+                if (p.torque) { observeIdle(ch,p); return false; }
+                pose[ch]=clearance::sweep(p.rawPosition,p.rawPosition,p.rawPosition);
+            }
+            if (n==1) {
+                // At near-neutral rolls even the full swept radius clears.
+                // Do not require unrelated pitch/ankle telemetry in this case.
+                if (pose[0].maxAbs()>1.570796f || pose[5].maxAbs()>1.570796f) {
+                    fail(u::Fault::PoseUnknown,pose[0].maxAbs()>1.570796f ? 0 : 5);
+                    return false;
+                }
+                if (210-2*92-1000*(pose[0].maxAbs()+pose[5].maxAbs())>=clearance::minimumGap) {
+                    if (overdue()) { fail(u::Fault::Timeout); return false; }
+                    return true;
+                }
+            }
+        }
+        const float mm=clearance::gap(pose);
+        if (mm<clearance::minimumGap) {
+            fail(u::Fault::Collision,255,uint32_t(lroundf(mm*10))); return false;
+        }
+        if (overdue()) { fail(u::Fault::Timeout); return false; }
+        return true;
+    }
     bool reg(unsigned ch,uint8_t addr,uint16_t value,uint8_t size) {
         uint8_t params[]={addr,size}; FtPacket reply{};
         return bus_.transact(ver002::jointId(ch),kFtRead,params,2,&reply) &&
@@ -309,7 +361,12 @@ private:
             p.voltage_dv>130 || p.temp_c>55 || p.current_raw>230 || p.torque!=unsigned(enabled)) {
             fail(u::Fault::Feedback,ch); return false;
         }
-        if (!within(ch,p.rawPosition)) { fail(u::Fault::Range,ch); return false; }
+        if (Profile::deadlineMs) {
+            if (enabled ? !ver002::validFeedback(ch,p.rawPosition) : !ver002::canHold(ch,p.rawPosition)) {
+                fail(enabled ? u::Fault::FeedbackRange : u::Fault::HoldRange,ch,p.rawPosition);
+                return false;
+            }
+        } else if (!within(ch,p.rawPosition)) { fail(u::Fault::Range,ch); return false; }
         if (enabled && (p.goal!=goal_[ch] || distance(p.rawPosition,goal_[ch])>kFollow)) {
             fail(u::Fault::Following,ch); return false;
         }
@@ -352,7 +409,9 @@ private:
         state.mode=uint8_t(u::DriveMode::Holding); lastStep_=clock_();
     }
     Mask energized_=0;
-    void fail(u::Fault reason,unsigned ch=255) {
+    void fail(u::Fault reason,unsigned ch=255,uint32_t detail=0) {
+        if (state.mode==uint8_t(u::DriveMode::Fault)) { off(); return; }
+        faultDetail=detail;
         state.mode=uint8_t(u::DriveMode::Fault);
         state.fault=uint8_t(reason); state.fault_ch=ch;
         off();

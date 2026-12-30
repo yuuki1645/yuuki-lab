@@ -15,6 +15,7 @@ import type { Ver002Node } from "./ver002Types";
 
 type Props = {
   physical?: boolean;
+  liveHardware?: boolean;
   feedback?: Ver002Node;
   joint: RightLegJoint;
   routeLabel: string;
@@ -98,6 +99,7 @@ function fmtLive(
 export function JointTripleBar({
   joint,
   physical = false,
+  liveHardware = false,
   feedback,
   routeLabel,
   torqueSource,
@@ -121,7 +123,7 @@ export function JointTripleBar({
   onCommand,
 }: Props) {
   // ドラッグの端は人間の可動。バーの左右は、その外側 20° まで描く。
-  const motion = jointAngleWindow(joint.ch);
+  const motion = jointAngleWindow(joint.ch, liveHardware);
   const angleMin = motion.min;
   const angleMax = motion.max;
   const viewMin = motion.min - BAR_PAD_DEG;

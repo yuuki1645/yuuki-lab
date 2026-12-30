@@ -52,6 +52,118 @@ static void masks() {
         for(auto w:f.writes) assert(m & (1u<<w.ch));
     }
 }
+static void splitLimits() {
+    for (unsigned ch : {2u,7u}) {
+        for (unsigned r : {2025u,2026u,2037u,2047u,2048u,3299u,3310u,3311u}) {
+            Bus f; Drive d(f,guard,ticks);
+            f.raw[ch]=r;
+            d.execute(cmd(Op::Arm,all));
+            if (r<2026 || r>3310) {
+                assert(!d.active() && d.state.fault==uint8_t(ver002_usb::Fault::HoldRange));
+                assert(d.faultDetail==r && f.writes.empty());
+                continue;
+            }
+            assert(d.active() && f.goal[ch]==r && d.state.targets[ch]==r);
+            now+=50; d.step();
+            assert(f.goal[ch]==r); // no automatic correction on ARM
+            auto target=cmd(Op::Target,1u<<ch);
+            for (unsigned bad : {2047u,3300u,3527u}) {
+                target.target=bad;
+                assert(!v::valid(target));
+                d.execute(target);
+                assert(d.state.targets[ch]==r);
+            }
+            d.execute(cmd(Op::Zero));
+            for(unsigned i=0;i<500 && f.raw[ch]!=2048;++i) {
+                const auto before=f.raw[ch];
+                now+=50; d.step();
+                assert(d.active() && right_test::distance(before,f.raw[ch])<=4);
+                assert(right_test::distance(f.raw[ch],2048)<=right_test::distance(before,2048));
+            }
+            assert(f.raw[ch]==2048);
+            f.raw[ch]=2014; now+=50; d.step(); assert(d.active());
+            f.raw[ch]=2013; now+=50; d.step();
+            assert(d.state.fault==uint8_t(ver002_usb::Fault::FeedbackRange) && d.faultDetail==2013);
+            f.stopped();
+            f.raw[ch]=2048; d.service(); assert(d.faultDetail==2013);
+            d.execute(cmd(Op::Stop)); assert(!d.faultDetail && !d.state.fault);
+        }
+        Bus f; Drive d(f,guard,ticks);
+        f.raw[ch]=2037;
+        d.execute(cmd(Op::Arm,1u<<ch));
+        d.execute(cmd(Op::Minus)); assert(d.state.targets[ch]==2037);
+        d.execute(cmd(Op::Plus)); assert(d.state.targets[ch]==2059);
+        now+=25; d.step();
+        d.execute(cmd(Op::Stop)); f.stopped();
+        f.raw[ch]=3310;
+        d.execute(cmd(Op::Arm,1u<<ch));
+        f.raw[ch]=3333; now+=50; d.step(); assert(d.active());
+        f.raw[ch]=3334; now+=50; d.step(); f.stopped();
+        assert(d.faultDetail==3334 && d.state.fault_ch==ch);
+        d.execute(cmd(Op::Stop));
+        f.raw[ch]=2026;
+        d.execute(cmd(Op::Arm,1u<<ch)); d.execute(cmd(Op::Zero));
+        now+=50; d.step(); f.response[ch]=false;
+        now+=50; d.step();
+        assert(!d.active() && d.state.unconfirmed==(1u<<ch));
+        f.response[ch]=true; now+=250; d.service(); f.stopped();
+        assert(!d.active() && !d.state.unconfirmed);
+    }
+    assert(!ver002::validStep(2,2037,2036));
+    assert(!ver002::validStep(7,2048,2047));
+    assert(!ver002::validStep(7,3302,3303));
+}
+
+static void interference() {
+    // Simultaneous neutral return, including both negative knees.
+    {
+        Bus f; Drive d(f,guard,ticks);
+        const uint16_t initial[]={2043,1553,2037,1879,2086,2035,1577,2026,1954,2039};
+        for (unsigned i=0;i<10;++i) f.raw[i]=initial[i];
+        d.execute(cmd(Op::Arm,all));
+        assert(d.active());
+        d.execute(cmd(Op::Zero));
+        for (int i=0; i<250 && d.state.mode==2; ++i) { now+=50; d.step(); }
+        assert(d.active() && d.state.mode==1);
+        for (auto value:f.raw) assert(value==2048);
+        d.execute(cmd(Op::Stop)); f.stopped();
+    }
+    // At neutral roll a missing unrelated ankle is not a motion gate.
+    {
+        Bus f; Drive d(f,guard,ticks);
+        f.response[9]=false;
+        d.execute(cmd(Op::Arm,4)); d.execute(cmd(Op::Plus));
+        now+=50; d.step(); now+=50; d.step();
+        assert(d.active() && f.goal[2]>2048);
+        d.execute(cmd(Op::Stop)); f.stopped();
+    }
+    for (unsigned ch : {0u,5u}) {
+        Bus f; Drive d(f,guard,ticks);
+        d.execute(cmd(Op::Arm,1u<<ch));
+        d.execute(cmd(Op::Minus));
+        now+=50; d.step();
+        assert(d.state.fault==uint8_t(ver002_usb::Fault::Collision));
+        assert(f.goal[ch]==2048);
+        f.stopped();
+        d.execute(cmd(Op::Stop));
+        d.execute(cmd(Op::Arm,1u<<ch)); d.execute(cmd(Op::Minus));
+        f.response[5-ch]=false; now+=50; d.step();
+        assert(d.state.fault==uint8_t(ver002_usb::Fault::PoseUnknown));
+        f.stopped();
+    }
+    Bus f; Drive d(f,guard,ticks);
+    d.execute(cmd(Op::Arm,all));
+    auto batch=cmd(Op::Target,33);
+    batch.op=v::kBatchOp;
+    for(auto& value:batch.targets) value=0xffff;
+    batch.targets[0]=batch.targets[5]=2030;
+    d.execute(batch);
+    now+=50; d.step();
+    assert(d.state.fault==uint8_t(ver002_usb::Fault::Collision));
+    assert(f.goal[0]==2048 && f.goal[5]==2048);
+    f.stopped();
+}
+
 static void faults() {
     for(int i=0;i<10;++i) {
         Bus f; Drive d(f,guard,ticks);
@@ -152,12 +264,12 @@ int main() {
     const auto hello = [](uint8_t type, const void* data, size_t bytes) {
         assert(type==usb::kHello && bytes==sizeof(usb::Hello));
         const auto& h=*static_cast<const usb::Hello*>(data);
-        assert(h.version==20 && h.capabilities==58 && h.joints==10 && h.nodes==12);
+        assert(h.version==20 && h.capabilities==122 && h.joints==10 && h.nodes==12);
         return true;
     };
     assert(transport20::dispatch(usb::kHelloRequest,{20,1},42,usb::BusState::Ready,hello,123));
     assert(!transport20::dispatch(usb::kHelloRequest,{19,1},42,usb::BusState::Ready,hello,123));
-    masks(); faults(); timing();
+    masks(); splitLimits(); interference(); faults(); timing();
     auto arm=receive(25), batch=receive(43), target=receive(25);
     joint_control::Inbox box;
     box.hello(123); box.cancelled=false;

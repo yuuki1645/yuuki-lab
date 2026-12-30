@@ -240,16 +240,15 @@ class USBTests(unittest.TestCase):
             expected.append((math.ceil(2048 + low*4096/360),math.floor(2048 + high*4096/360)))
         self.assertEqual(tuple(expected), RIGHT_LIMITS)
         import ver002_usb_v20 as v20
-        text = (ROOT/"link/include/ver002_joints.hpp").read_text()
-        ranges = text.split("kLegRanges[] = {")[1].split("};")[0]
-        values = tuple((int(a), int(b)) for a,b in re.findall(r"\{(\d+),\s*(\d+)\}", ranges))
-        self.assertEqual(values, RIGHT_LIMITS)
-        self.assertEqual(values * 2, v20.LIMITS)
+        self.assertEqual(v20.LIMITS[:5], v20.LIMITS[5:])
+        self.assertEqual(v20.LIMITS[2], (2048,3299))
         for i, name in enumerate(p.JOINT_NAMES):
             limit = limits["left_" + name]
             low, high = (round(math.degrees(float(limit[k]))) for k in ("lower", "upper"))
             self.assertEqual((math.ceil(2048 + low*4096/360), math.floor(2048 + high*4096/360)),
-                             v20.LIMITS[5+i])
+                             RIGHT_LIMITS[i])
+            if i != 2:
+                self.assertEqual(v20.LIMITS[i], RIGHT_LIMITS[i])
 
     def test_control_session_ownership_and_stop(self):
         self.session.control_enabled = True

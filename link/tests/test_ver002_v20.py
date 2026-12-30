@@ -4,19 +4,27 @@ from test_ver002_usb import p, Clock, Session, encode_frame, snapshot
 import ver002_usb_v20 as v
 
 
-def sample(seq, req=0, mask=0, age=10, targets=None):
-    base = snapshot(seq, connected=12, raw=2048, torque=int(bool(mask)))[5:-2]
+def sample(seq, req=0, mask=0, age=10, targets=None, positions=None, fault=0, detail=0):
+    base = bytearray(snapshot(seq, connected=12, raw=2048, torque=0)[5:-2])
     if targets is None:
         targets = [2048]*10
-    drive = v.DRIVE_STRUCT.pack(req, int(bool(mask)), mask, 0, 0, 255,
-                                *(targets[i] if mask & (1 << i) else 65535 for i in range(10)))
+    for i in range(10):
+        offset = p.SNAP_HEADER.size + i*p.NODE_STRUCT.size
+        fields = list(p.NODE_STRUCT.unpack_from(base, offset))
+        fields[3] = (positions or {}).get(i, 2048)
+        fields[4] = targets[i]
+        fields[7] = 0
+        fields[10] = int(bool(mask & (1 << i)) and not fault)
+        p.NODE_STRUCT.pack_into(base, offset, *fields)
+    drive = v.DRIVE_STRUCT.pack(req, 3 if fault else int(bool(mask)), mask, 0, fault, 2 if fault else 255,
+                                *(targets[i] if not fault and mask & (1 << i) else 65535 for i in range(10)))
     payload = bytes([20])+base[1:p.DRIVE_OFFSET]+drive+base[p.DRIVE_OFFSET+p.DRIVE_STRUCT.size:]
-    timing = v.TIMING_STRUCT.pack(20, 42, seq, 48, 60, 2, 25000, 0xffffffff, 0, *([age]*10))
+    timing = v.TIMING_STRUCT.pack(20, 42, seq, 48, 60, 2, 25000, 0xffffffff, detail, *([age]*10))
     return encode_frame(p.SNAPSHOT, payload) + encode_frame(v.TIMING, timing)
 
 
 def hello20(req, enabled=True):
-    caps = v.BASE_CAPS | (v.JOINT_CONTROL | v.UNIFIED_CONTROL if enabled else 0)
+    caps = v.BASE_CAPS | (v.JOINT_CONTROL | v.UNIFIED_CONTROL | v.SPLIT_LIMITS if enabled else 0)
     return encode_frame(p.HELLO, p.HELLO_STRUCT.pack(20, caps, 0, 12, 10, 42, req, 123))
 
 
@@ -34,18 +42,61 @@ class V20(unittest.TestCase):
         self.setup_session(False)
         self.assertIn("更新", self.s.error)
         self.assertFalse(self.s.request_control("a", self.arm)["ok"])
-        for version in (19, 20):
+        for version in (19, 20, 58):
             self.s.connection(True)
             req = p.REQUEST_STRUCT.unpack(self.s.tick()[5:-2])[1]
             if version == 19:
                 frame = encode_frame(p.ACK, p.ACK_STRUCT.pack(19,p.HELLO_REQUEST,1,42,req))
             else:
-                caps = v.BASE_CAPS | v.JOINT_CONTROL
+                caps = 58 if version == 58 else v.BASE_CAPS | v.JOINT_CONTROL
                 frame = encode_frame(p.HELLO, p.HELLO_STRUCT.pack(20,caps,0,12,10,42,req,123))
             self.s.feed(frame + sample(1))
             self.assertIsNone(self.s.tick())
             self.assertIn("更新", self.s.error)
             self.assertFalse(self.s.request_control("a", self.arm)["ok"])
+
+    def test_split_knee_limits(self):
+        for ch in (2,7):
+            for raw in (2025,2026,2037,2047,2048,3310,3311):
+                self.setup_session()
+                self.s.feed(sample(2, positions={ch:raw}))
+                result = self.s.request_control("a",dict(op="arm",mask=v.ALL))
+                self.assertEqual(result["ok"], 2026 <= raw <= 3310)
+            self.setup_session()
+            self.s.feed(sample(2, positions={ch:2037}))
+            self.assertTrue(self.s.request_control("a",dict(op="arm",mask=1<<ch))["ok"])
+            self.s.tick()
+            targets = [2048]*10
+            targets[ch] = 2037
+            self.s.feed(sample(3,self.s.next_id,1<<ch,targets=targets,positions={ch:2037})[:-60])
+            self.assertEqual(self.s.snapshot()["drive"]["targets"][ch],2037)
+            for deg in (-0.001,-1,110.001,130):
+                self.assertFalse(self.s.request_control("a",dict(op="target",ch=ch,deg=deg))["ok"])
+            for val in (2037,3300):
+                with self.assertRaises(ValueError):
+                    v.targets_frame(1,42,123,{ch:val})
+            self.assertFalse(self.s.request_control("a",dict(op="minus"))["ok"])
+            self.assertTrue(self.s.request_control("a",dict(op="zero"))["ok"])
+            self.assertIsNone(self.s.snapshot()["timing"])
+
+    def test_fault_detail_matches_snapshot(self):
+        self.setup_session()
+        self.s.feed(sample(2,42,4,fault=v.FAULTS.index("feedback_range"),detail=2001))
+        state = self.s.snapshot()
+        self.assertEqual(state["drive"]["detail"],2001)
+        self.assertEqual(state["frame"]["rs485_drive"]["fault"],"feedback_range")
+        self.s.feed(sample(3,42,4,fault=v.FAULTS.index("feedback_range"))[:-60])
+        self.assertEqual(self.s.snapshot()["drive"]["detail"],2001)
+        self.s.feed(sample(4,43,4,fault=v.FAULTS.index("feedback_range"))[:-60])
+        self.assertNotIn("detail",self.s.snapshot()["drive"])
+
+    def test_interference(self):
+        self.hold()
+        for deg in (-2,-10):
+            result=self.s.request_control("a",dict(op="target",ch=0,deg=deg))
+            self.assertTrue(result["rejected"])
+            self.assertIsNone(self.s.control_queue)
+        self.assertTrue(self.s.request_control("a",dict(op="target",ch=0,deg=3))["ok"])
 
     def test_diagnostics_are_optional(self):
         for data in (sample(2,age=65535), sample(2)[:-60], sample(2)[:-60]+sample(1)[-60:]):

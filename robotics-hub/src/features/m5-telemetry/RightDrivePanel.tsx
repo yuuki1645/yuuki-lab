@@ -1,7 +1,7 @@
 import { canSelect, selectedChannels, servoId, single, takeTargets } from "./jointControlRules";
 import { JointSelection, jointList } from "./JointSelection";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { jointAngleWindow } from "./rightLeg";
+import { faultMessage, holdProblem } from "./driveLimits";
 import type { DriveCommand, DriveReply, Ver002State } from "./ver002Types";
 
 export type RightBarControl = {mask: number; targets: Array<number|null>; onTarget: (ch:number,deg:number)=>void};
@@ -10,11 +10,6 @@ type Props = {
   send: (command: DriveCommand, reply?: (result: DriveReply) => void) => void;
   owns: (owner: string | null) => boolean;
   children: (control?: RightBarControl) => ReactNode;
-};
-const reasons: Record<string, string> = {
-  none: "", lease: "操作リース切れ", feedback: "応答・電流・温度・電圧・トルク異常",
-  range: "設計可動範囲外", not_stationary: "静止未確認", register: "設定・書込応答異常",
-  following: "指令追従異常", rejected: "指令拒否", timeout: "監視・目標到達タイムアウト",
 };
 const labels = { idle: "停止", holding: "現在位置保持", moving: "低速移動中", fault: "異常停止" };
 const touchDevice = () => navigator.maxTouchPoints > 0;
@@ -49,6 +44,11 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
         awaiting.current = null;
         setRequesting(false);
         setError(result.error ?? "操作失敗");
+        // A preflight refusal has not queued a write. Keep a stationary hold.
+        if (result.rejected && latest.current.state?.drive?.mode === "holding") {
+          clearTargets();
+          return;
+        }
         if (cmd.op !== "stop" && intent.current) {
           intent.current = false; clearTargets(); send({op:"stop"});
         }
@@ -147,13 +147,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
   const mine = owns(state.control_owner);
   const busy = state.control_pending || requesting;
   const selected = state.nodes.filter(n => n.kind === "servo" && n.ch < count && (mask & (1<<n.ch)));
-  const blocked = selected.filter(n => {
-    const w = jointAngleWindow(n.ch);
-    return n.status !== "ok" || n.delta_deg == null || n.delta_deg < w.min - 0.00003 ||
-      n.delta_deg > w.max + 0.00003 || n.torque !== 0 || n.moving !== 0 ||
-      n.servo_status !== 0 || n.volt == null || n.volt < 10 || n.volt > 13 ||
-      n.temp_c == null || n.temp_c > 55 || n.current_raw == null || n.current_raw > 230;
-  });
+  const blocked = selected.map(holdProblem).filter(Boolean);
   const locked = Boolean(state.control_owner || busy || drive?.mode !== "idle" || drive.unconfirmed);
   const canArm = Boolean(canSelect(state, mask) && state.streaming && (state.age_ms ?? Infinity) < 1000 && !busy &&
     !state.control_owner && drive?.mode === "idle" && !drive.unconfirmed &&
@@ -189,7 +183,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       nodes={state.nodes} locked={locked}
       change={next => { setMask(next); clearTargets(); }} />
     {!state.control_owner && blocked.length>0 && <p className="m5__meta" role="status">
-      駆動不可: {blocked.map(n=>`ID ${n.id} (${n.delta_deg==null?"未取得":n.delta_deg.toFixed(1)+"°"})`).join("、")} — 可動範囲・静止・正常応答・トルクOFFを確認してください。
+      駆動不可 · {blocked.join("、")}
     </p>}
     <div className="m5__toolbar">
       <button type="button" className="m5__btn" disabled={!canArm} onClick={arm}>トルクON（現在位置保持）</button>
@@ -199,7 +193,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       <button type="button" className="m5__btn m5-right-test__stop" onClick={stop}>停止・トルクOFF{drive?.mode==="fault"&&!drive.unconfirmed?" / 異常解除":""}</button>
     </div>
     <p className="m5__meta">トルクON後、選択した関節の指令バーをドラッグできます（移動中も更新可）。最大約6°/s · トルク制限設定25% · 指令バーは最終目標、グラフは実際の中間指令。通信断・画面離脱で停止を試みます。</p>
-    {drive?.fault && drive.fault!=="none" && <div className="m5__error">{drive.fault_ch!=null?jointList(1 << drive.fault_ch) + " · ":""}{reasons[drive.fault]??drive.fault}</div>}
+    {drive?.fault && drive.fault!=="none" && <div className="m5__error">{drive.fault_ch!=null?jointList(1 << drive.fault_ch) + " · ":""}{faultMessage(drive)}</div>}
     {drive?.unconfirmed ? <div className="m5__error" role="alert">トルクOFF未確認 — 電源を遮断してください。{jointList(drive.unconfirmed)}</div> : null}
     {!state.streaming && <div className="m5__error">駆動状態未確認 — 電源遮断手段を使用してください。</div>}
     {error && <div className="m5__error">{error}</div>}

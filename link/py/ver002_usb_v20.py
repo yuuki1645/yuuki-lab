@@ -3,13 +3,16 @@ import struct
 
 from usb_frame import encode_frame
 import ver002_usb_proto as v19
+from ver002_limits import COMMAND as LIMITS, COMMAND_DEG, HOLD, HOLD_DEG
 
 VERSION = 20
 CONTROL, TARGETS = 0xA6, 0xA7
 OPS = dict(v19.OPS, targets=8)
 ALL = 0x3FF
 UNIFIED_CONTROL = 32
-LIMITS = ((1821, 2560), (797, 2389), (2048, 3527), (1821, 3072), (1707, 2275)) * 2
+SPLIT_LIMITS = 64
+FAULTS = v19.FAULTS + ("hold_range", "feedback_range", "ramp_range", "step_size",
+                       "collision", "pose_unknown")
 CONTROL_STRUCT = struct.Struct("<BIIIBHH")
 TARGETS_STRUCT = struct.Struct("<BIIIBH10H")
 DRIVE_STRUCT = struct.Struct("<IBHHBB10H")
@@ -51,24 +54,27 @@ def targets_frame(request_id, boot, session, positions):
         VERSION, request_id, boot, session, OPS["targets"], mask, *values))
 
 
-def decode_drive(snapshot):
+def decode_drive(snapshot, *, legacy=False):
     if len(snapshot) != SNAP_SIZE or snapshot[0] != VERSION:
         raise ValueError("expected v20 snapshot")
     req, mode, mask, pending, fault, ch, *targets = DRIVE_STRUCT.unpack_from(
         snapshot, v19.DRIVE_OFFSET)
     if ((mask | pending) & ~ALL or mode >= len(v19.DRIVE_MODES)
-            or fault >= len(v19.FAULTS) or (ch >= 10 and ch != 255)):
+            or fault >= len(FAULTS) or (ch >= 10 and ch != 255)):
         raise ValueError("invalid drive state")
     active = mode in (1, 2)
     if active and (not mask or pending or fault):
         raise ValueError("inconsistent active state")
     for i,value in enumerate(targets):
         if active and mask & (1 << i):
-            _check(i,value)
+            # A pre-existing hold is not an external movement request.
+            low, high = (2048, 3527) if legacy and i % 5 == 2 else HOLD[i]
+            if not low <= value <= high:
+                raise ValueError("invalid held endpoint")
         elif value != v19.NO_POSITION:
             raise ValueError("unexpected target")
     return dict(request_id=req, mode=v19.DRIVE_MODES[mode], mask=mask,
-                unconfirmed=pending, fault=v19.FAULTS[fault], fault_ch=None if ch == 255 else ch,
+                unconfirmed=pending, fault=FAULTS[fault], fault_ch=None if ch == 255 else ch,
                 targets=[None if x == v19.NO_POSITION else x for x in targets])
 
 
@@ -93,11 +99,12 @@ def request_frame(command, request_id):
 def decode_hello(payload):
     version, caps, state, count, joints, boot, req, session = v19.HELLO_STRUCT.unpack(payload)
     if (version != VERSION or caps not in (BASE_CAPS, BASE_CAPS | JOINT_CONTROL,
-                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL)
+                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL,
+                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS)
             or state >= len(v19.BUS_STATES) or count != len(v19.NODES) or joints != 10):
         raise ValueError("incompatible v20 HELLO")
     return dict(boot_id=boot, request_id=req, session=session, bus_state=v19.BUS_STATES[state],
-                control=bool(caps & UNIFIED_CONTROL))
+                control=bool(caps & SPLIT_LIMITS))
 
 
 def decode_ack(payload):
@@ -107,14 +114,16 @@ def decode_ack(payload):
     return dict(command=command, result=result, boot_id=boot, request_id=req)
 
 
-def decode_snapshot(payload):
-    return v19.decode_samples(payload, VERSION, DRIVE_STRUCT.size, decode_drive)
+def decode_snapshot(payload, *, legacy=False):
+    return v19.decode_samples(payload, VERSION, DRIVE_STRUCT.size,
+                              lambda data: decode_drive(data, legacy=legacy))
 
 
 def decode_timing(payload):
-    version, boot, seq, period, peak, timeouts, latency, stop, _reserved, *ages = TIMING_STRUCT.unpack(payload)
+    version, boot, seq, period, peak, timeouts, latency, stop, detail, *ages = TIMING_STRUCT.unpack(payload)
     if version != VERSION:
         raise ValueError("invalid timing")
     return dict(boot_id=boot, seq=seq, control_ms=period, peak_control_ms=peak,
                 bus_failures=timeouts, peak_transaction_us=latency,
-                stop_ms=None if stop == 0xffffffff else stop, age_ms=ages)
+                stop_ms=None if stop == 0xffffffff else stop, age_ms=ages,
+                fault_detail=detail if detail < 2**31 else detail - 2**32)

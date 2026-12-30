@@ -10,6 +10,7 @@ import tempfile
 import sys
 
 root = Path(__file__).resolve().parents[2]
+subprocess.run([sys.executable, str(root / "config/generate_ver002_limits.py"), "--check"], check=True)
 compiler = os.environ.get("CXX", "g++")
 includes = [
     "core-rt/tests/stubs", "core-rt/src", "link/include", "atom-ftscs/include", "atom-foot/include"

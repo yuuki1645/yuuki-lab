@@ -84,7 +84,7 @@ export default function M5TelemetryPage() {
   const plots = (keys: ("cmd" | "corr" | "volt" | "amp" | "watt")[]) =>
     keys.filter(k => plot[k]).map(k => ({ key: k, color: M5_COLORS[k], values: history.map(h => h[k][plotJoint]) }));
   const plotLabels = { cmd: "指令", corr: "実測角", volt: "電圧", amp: "電流", watt: "電力" };
-  const range = barViewWindow(plotJoint);
+  const range = barViewWindow(plotJoint, physical && !replaying);
   const events = stream.events;
 
   return <div className="m5">

@@ -1,12 +1,5 @@
 ﻿#requires -Version 5.1
-<#
-.SYNOPSIS
-  サインイン時の監視登録を外し、動いている usb_hub_watch.ps1 を止める。
-
-.NOTES
-  robotics-hub と lab_debug.py は止めない。実験中の COM と画面を残すため。
-#>
-
+# 新監視には終了を依頼する。手動起動した Hub やブリッジは終了しない。
 $ErrorActionPreference = "Continue"
 
 $startup = [Environment]::GetFolderPath("Startup")
@@ -19,6 +12,13 @@ if (Test-Path -LiteralPath $lnkPath) {
     Write-Output "スタートアップには無かった"
 }
 
+$watchHome = Join-Path $HOME ".yuuki-lab\usb-watch"
+if (Test-Path -LiteralPath $watchHome) {
+    New-Item -ItemType File -Force -Path (Join-Path $watchHome "quit") | Out-Null
+    Write-Output "監視に終了を依頼しました。操作・記録中はトルクOFFと記録終了後にトレイから終了してください。"
+}
+
+# 旧版の PowerShell トレイのみ対象
 $watchers = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.Name -eq "powershell.exe" -and $_.CommandLine -and $_.CommandLine -like "*usb_hub_watch.ps1*"
 })
@@ -27,5 +27,5 @@ foreach ($proc in $watchers) {
     Write-Output ("監視を止めた PID " + $proc.ProcessId)
 }
 if ($watchers.Count -eq 0) {
-    Write-Output "動いている監視は無かった"
+    Write-Output "旧版の監視なし"
 }

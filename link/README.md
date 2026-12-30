@@ -7,7 +7,7 @@
 - `host/ver002_bridge.py`: COM と Socket.IO :8794
 - `py/m5_record_store.py` / `ver002_record_api.py`: Hub の記録／再生。保存先 `link/data/recordings`
 
-旧起動監視を登録していた場合は停止して `just usb-watch-off` を実行する。
+[Windows の USB 自動監視・トレイ・Chrome 表示](../docs/ver002_usb_watch.md) は任意。手動起動も利用できる。
 既存ローカル録画は必要なら `atom-rt/data/recordings` から `link/data/recordings`、方策トレースは `atom-rt/data/policy_traces` から `link/data/policy_traces` にコピーする（元を消さない）。
 
 ## 実験記録（Phase 19–20）

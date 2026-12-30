@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL, LEFT, RIGHT, compatible, permitted, selectedChannels, servoId, single,
+import { ALL, LEFT, RIGHT, compatible, selectedChannels, servoId, single,
   canSelect, takeTargets } from "../src/features/m5-telemetry/jointControlRules.ts";
 
 const state = {
   protocol:20, mode:"joint_control", linked:true, streaming:true, control_enabled:true,
   bus_state:"ready", seq:4, age_ms:10, nodes:[],
-  timing:{seq:4, verified:ALL, age_ms:Array(10).fill(20)},
+  timing:{seq:4, age_ms:Array(10).fill(20)},
 };
 const legacy = {...state,protocol:19,mode:"right_test"};
 
@@ -16,22 +16,19 @@ test("selection covers exactly ten servo IDs and never includes either foot",()=
   for(let mask=1;mask<=ALL;mask++){
     assert.equal(canSelect(state,mask),true);
     assert.equal(single(mask),selectedChannels(mask).length===1);
-    assert.equal(canSelect(legacy,mask),[1,2,4,8,16,31].includes(mask));
+    assert.equal(canSelect(legacy,mask),false);
   }
   for(const mask of [0,1024,1025,-1,1.1,NaN]) assert.equal(canSelect(state,mask),false);
 });
 
-test("unsupported modes, old samples, unexpected torque or missing permissions block ARM",()=>{
+test("ARM requires live feedback but no diagnostic packet",()=>{
   assert.equal(compatible({...state,mode:"right_test"}),false);
   assert.equal(compatible({...legacy,mode:"joint_control"}),false);
   for (const patch of [{linked:false},{streaming:false},{control_enabled:false},
-                       {bus_state:"unknown"},{timing:null},{seq:5}])
-    assert.equal(permitted({...state,...patch}),0);
-  const partial={...state,timing:{...state.timing,verified:512}};
-  assert.equal(canSelect(partial,512),true);
-  assert.equal(canSelect(partial,513),false);
-  assert.equal(canSelect({...state,age_ms:105},1),false);
-  assert.equal(canSelect({...state,nodes:[{kind:"servo",torque:1}]},1),false);
+                       {bus_state:"unknown"},{age_ms:1000},{nodes:[{kind:"servo",torque:1}]}])
+    assert.equal(canSelect({...state,...patch},1),false);
+  for (const patch of [{timing:null},{seq:5},{age_ms:250},{timing:{seq:4,age_ms:Array(10).fill(65535)}}])
+    assert.equal(canSelect({...state,...patch},ALL),true);
 });
 
 test("latest endpoint per selected channel, one frame per tick, no left commands in v19",()=>{

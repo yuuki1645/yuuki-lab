@@ -1,7 +1,7 @@
-import { canSelect, permitted, selectedChannels, servoId, single, takeTargets } from "./jointControlRules";
+import { canSelect, selectedChannels, servoId, single, takeTargets } from "./jointControlRules";
 import { JointSelection, jointList } from "./JointSelection";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { jointAngleWindow, legJoint } from "./rightLeg";
+import { jointAngleWindow } from "./rightLeg";
 import type { DriveCommand, DriveReply, Ver002State } from "./ver002Types";
 
 export type RightBarControl = {mask: number; targets: Array<number|null>; onTarget: (ch:number,deg:number)=>void};
@@ -21,11 +21,9 @@ const touchDevice = () => navigator.maxTouchPoints > 0;
 const foreground = () => !document.hidden && (touchDevice() || document.hasFocus());
 
 export function RightDrivePanel({ state, send, owns, children }: Props) {
-  const both = state?.protocol === 20;
-  const count = both ? 10 : 5;
-  const [mask, setMask] = useState(both ? 0 : 1);
-  const title = both ? "関節動作確認" : "右脚 初期動作確認";
-  const [confirmed, setConfirmed] = useState(false);
+  const count = 10;
+  const [mask, setMask] = useState(0);
+  const title = "関節動作確認";
   const [optimistic, setOptimistic] = useState<Array<number|null>>(Array(10).fill(null));
   const queue = useRef(new Map<number,number>());
   const [enabledSeen, setEnabledSeen] = useState(Boolean(state?.control_enabled));
@@ -61,14 +59,11 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
     const prior = latest.current.state;
     if (prior?.session !== state?.session || prior?.protocol !== state?.protocol ||
         prior?.control_enabled !== state?.control_enabled) {
-      setMask(state?.protocol === 20 ? 0 : 1);
-      setConfirmed(false);
+      setMask(0);
       clearTargets();
     }
     latest.current = {state, at: performance.now()};
     if (state?.control_enabled) setEnabledSeen(true);
-    if (!state?.linked || !state.streaming || state.control_owner || state.drive?.mode !== "idle")
-      setConfirmed(false);
     if (awaiting.current && (!state?.linked ||
         (state.drive && !state.control_pending && (state.drive.request_id !== awaiting.current.previous ||
           state.drive.mode === "fault")))) {
@@ -143,7 +138,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
     };
   }, [send, owns, sendAction, clearTargets]);
 
-  if (!state?.control_enabled) return <>
+  if (!state?.control_enabled || state.protocol !== 20) return <>
     {enabledSeen && !state ? <section className="m5__error" role="alert">駆動状態未確認 — 通信が回復するまでサーボ電源を遮断してください。</section> : null}
     {state?.protocol === 20 && <p className="m5__meta">監視専用 · 関節操作は無効です。</p>}
     {children()}
@@ -162,7 +157,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
   const locked = Boolean(state.control_owner || busy || drive?.mode !== "idle" || drive.unconfirmed);
   const canArm = Boolean(canSelect(state, mask) && state.streaming && (state.age_ms ?? Infinity) < 1000 && !busy &&
     !state.control_owner && drive?.mode === "idle" && !drive.unconfirmed &&
-    confirmed && !blocked.length && selected.length === selectedChannels(mask).length);
+    !blocked.length && selected.length === selectedChannels(mask).length);
   const activeMask = mine && intent.current && state.linked && session.current === state.session && state.streaming && (state.age_ms ?? Infinity) < 1000 &&
     (drive?.mode === "holding" || drive?.mode === "moving") ? drive.mask : 0;
   const canMove = Boolean(activeMask && !busy);
@@ -175,35 +170,24 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
   };
   const stop = () => {
     intent.current = false;
-    setConfirmed(false); clearTargets();
+    clearTargets();
     sendAction({op:"stop"});
   };
   const arm = () => {
     if (!canArm || !foreground() || intent.current || awaiting.current) return;
     intent.current = true;
     session.current = state.session;
-    setConfirmed(false);
-    sendAction({op:"arm",mask,confirmed:true});
+    sendAction({op:"arm",mask});
   };
   return <><section className="m5__card m5-right-test" aria-label={title}>
     <div className="m5__card-head">
       <h2>{title}</h2>
       <strong role="status">{drive ? labels[drive.mode] : "状態未確認"}{drive?.mask ? " · ID " + selectedChannels(drive.mask).map(servoId).join(", ") : ""}{busy ? " · 応答待ち" : ""}</strong>
     </div>
-    <p className="m5__meta">機体を確実に支持し、駆動部に触れず、サーボ電源を直ちに遮断できる状態で操作してください。{both ? "選択した軸だけを保持します。" : "左脚・足圧は制御しません。"}</p>
-    {both && !state.timing && <p className="m5__meta" role="status">最新の通信診断を待っています。新しい保持操作はできません。</p>}
-    {both && <JointSelection mask={locked && drive?.mask ? drive.mask : mask}
-      nodes={state.nodes} allowed={permitted(state)} locked={locked}
-      change={next => { setMask(next); setConfirmed(false); clearTargets(); }} />}
-    <div className="m5__toolbar">
-      {!both && <label>対象 <select value={mask} disabled={Boolean(state.control_owner || busy || drive?.mode !== "idle")}
-        onChange={e => {setMask(Number(e.target.value));setConfirmed(false);}}>
-        {Array.from({length:5},(_,ch)=><option key={ch} value={1<<ch}>{legJoint("right",ch).label} (ID {11+ch})</option>)}
-        <option value={31}>右脚5軸</option>
-      </select></label>}
-      <label><input type="checkbox" checked={confirmed} disabled={locked || !mask}
-        onChange={e => setConfirmed(e.target.checked)}/> 機体支持・退避・電源遮断手段を確認</label>
-    </div>
+    <p className="m5__meta">機体を確実に支持し、駆動部に触れず、サーボ電源を直ちに遮断できる状態で操作してください。選択した軸だけを保持します。</p>
+    <JointSelection mask={locked && drive?.mask ? drive.mask : mask}
+      nodes={state.nodes} locked={locked}
+      change={next => { setMask(next); clearTargets(); }} />
     {!state.control_owner && blocked.length>0 && <p className="m5__meta" role="status">
       駆動不可: {blocked.map(n=>`ID ${n.id} (${n.delta_deg==null?"未取得":n.delta_deg.toFixed(1)+"°"})`).join("、")} — 可動範囲・静止・正常応答・トルクOFFを確認してください。
     </p>}

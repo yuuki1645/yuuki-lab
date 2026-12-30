@@ -1,20 +1,9 @@
 #pragma once
 #include "joint_control.hpp"
 
-// No runtime unlock. The dedicated commissioning build must explicitly
-// supply the set of physically checked axes. Both standard profiles stay unchanged.
 namespace transport20 {
 namespace v = ver002_v20;
 namespace old = ver002_usb;
-#if defined(VER002_SIMULATED_BUS) && !defined(ARDUINO)
-constexpr uint16_t verified = ver002::kAllMask;
-#elif defined(VER002_VERIFIED_JOINT_MASK)
-static_assert(VER002_VERIFIED_JOINT_MASK > 0 &&
-              VER002_VERIFIED_JOINT_MASK <= ver002::kAllMask, "invalid commissioning mask");
-constexpr uint16_t verified = VER002_VERIFIED_JOINT_MASK;
-#else
-constexpr uint16_t verified = 0;
-#endif
 using Snapshot = v::Snapshot;
 using ControlRequest = v::Command;
 constexpr uint8_t kVersion = v::kVersion;
@@ -22,7 +11,7 @@ constexpr uint8_t kTiming = 0x23;
 #pragma pack(push,1)
 struct Timing {
     uint8_t version;
-    uint32_t boot, seq, period, peak, failures, maxTransactionUs, stopMs, verifiedMask;
+    uint32_t boot, seq, period, peak, failures, maxTransactionUs, stopMs, reserved;
     uint16_t ageMs[ver002::kJointCount];
 };
 #pragma pack(pop)
@@ -33,7 +22,7 @@ bool dispatch(uint8_t type, const old::Request& r, uint32_t boot, old::BusState 
               Send send, uint32_t session) {
     if (r.version!=kVersion) return false;
     if (type==old::kHelloRequest) {
-        constexpr uint8_t caps = v::kCapabilities | (verified ? v::kJointControl : 0);
+        constexpr uint8_t caps = v::kCapabilities | v::kJointControl | v::kUnifiedControl;
         old::Hello h{kVersion,caps,uint8_t(state),ver002::kNodeCount,ver002::kJointCount,
                      boot,r.request_id,session};
         return send(old::kHello,&h,sizeof(h));

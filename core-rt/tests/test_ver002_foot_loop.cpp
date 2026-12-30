@@ -123,44 +123,20 @@ int main() {
     allowDrive = true;
     gInbox.hello(456);
     loop(); // idle clears cancellation from HELLO
-#ifdef VER002_USB_V20
     wire::ControlRequest arm{};
     arm.version=20; arm.request_id=1; arm.boot_id=gBootId; arm.session=456;
     arm.op=uint8_t(u::Op::Arm); arm.mask=1;
-    if (!wire::verified) {
-        assert(!gInbox.accept(arm,gBootId,millis()));
-        assert(!torque && !gTiming.verifiedMask);
-        return 0;
-    }
-    if (wire::verified==1) {
-        auto denied=arm;
-        denied.mask=513;
-        assert(!gInbox.accept(denied,gBootId,millis()));
-        assert(gTiming.verifiedMask==1 && !torque);
-    }
     assert(gInbox.accept(arm,gBootId,millis()));
-#else
-    assert(gInbox.accept({u::kVersion,1,gBootId,456,uint8_t(u::Op::Arm),1,0},gBootId,millis()));
-#endif
     readIds.clear();
     loop();
     assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Holding) && torque == 1);
-#ifdef VER002_USB_V20
     for (unsigned i=0;i<10;++i) assert(gSnapshot.nodes[i].status==uint8_t(u::NodeStatus::Ok));
     assert(gTiming.seq==gSnapshot.seq && gTiming.failures>=2);
-#else
-    for (unsigned i=5;i<10;++i) assert(gSnapshot.nodes[i].status == uint8_t(u::NodeStatus::NotPolled));
-#endif
     assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Ok));
     assert(gSnapshot.nodes[11].status == uint8_t(u::NodeStatus::Ok));
     assert(gSnapshot.feet[0].grams[0] == 70 && gSnapshot.feet[1].grams[3] == 2000);
-#ifdef VER002_USB_V20
     arm.request_id=2; arm.op=uint8_t(u::Op::Stop); arm.mask=0;
     assert(gInbox.accept(arm,gBootId,millis()));
-#else
-    for (auto id : readIds) assert(id < 21 || id == 29);
-    assert(gInbox.accept({u::kVersion,2,gBootId,456,uint8_t(u::Op::Stop),0,0},gBootId,millis()));
-#endif
     loop();
     assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Idle) && torque == 0);
 #ifdef VER002_SIMULATED_BUS

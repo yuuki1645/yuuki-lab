@@ -1,4 +1,4 @@
-"""Opt-in v20 wire codec. No serial I/O or automatic protocol negotiation."""
+"""CoreS3 v20 wire codec. No serial I/O or automatic protocol negotiation."""
 import struct
 
 from usb_frame import encode_frame
@@ -8,7 +8,7 @@ VERSION = 20
 CONTROL, TARGETS = 0xA6, 0xA7
 OPS = dict(v19.OPS, targets=8)
 ALL = 0x3FF
-MAX_AGE_MS = 125  # mirrors joint_control::Profile::deadlineMs
+UNIFIED_CONTROL = 32
 LIMITS = ((1821, 2560), (797, 2389), (2048, 3527), (1821, 3072), (1707, 2275)) * 2
 CONTROL_STRUCT = struct.Struct("<BIIIBHH")
 TARGETS_STRUCT = struct.Struct("<BIIIBH10H")
@@ -92,11 +92,12 @@ def request_frame(command, request_id):
 
 def decode_hello(payload):
     version, caps, state, count, joints, boot, req, session = v19.HELLO_STRUCT.unpack(payload)
-    if (version != VERSION or caps not in (BASE_CAPS, BASE_CAPS | JOINT_CONTROL)
+    if (version != VERSION or caps not in (BASE_CAPS, BASE_CAPS | JOINT_CONTROL,
+                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL)
             or state >= len(v19.BUS_STATES) or count != len(v19.NODES) or joints != 10):
         raise ValueError("incompatible v20 HELLO")
     return dict(boot_id=boot, request_id=req, session=session, bus_state=v19.BUS_STATES[state],
-                control=bool(caps & JOINT_CONTROL))
+                control=bool(caps & UNIFIED_CONTROL))
 
 
 def decode_ack(payload):
@@ -111,9 +112,9 @@ def decode_snapshot(payload):
 
 
 def decode_timing(payload):
-    version, boot, seq, period, peak, timeouts, latency, stop, verified, *ages = TIMING_STRUCT.unpack(payload)
-    if version != VERSION or verified & ~ALL:
+    version, boot, seq, period, peak, timeouts, latency, stop, _reserved, *ages = TIMING_STRUCT.unpack(payload)
+    if version != VERSION:
         raise ValueError("invalid timing")
     return dict(boot_id=boot, seq=seq, control_ms=period, peak_control_ms=peak,
                 bus_failures=timeouts, peak_transaction_us=latency,
-                stop_ms=None if stop == 0xffffffff else stop, verified=verified, age_ms=ages)
+                stop_ms=None if stop == 0xffffffff else stop, age_ms=ages)

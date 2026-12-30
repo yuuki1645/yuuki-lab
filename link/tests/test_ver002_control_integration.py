@@ -106,26 +106,24 @@ class Emulator:
 @unittest.skipUnless(pty, "requires POSIX PTY and bridge dependencies")
 class ControlIntegration(unittest.TestCase):
     def test_origin_owner_control_and_disconnect(self):
-        self.exercise(p)
+        self.exercise(1)
 
     def test_v20_both_legs_and_disconnect(self):
-        self.exercise(v)
+        self.exercise(513)
 
-    def exercise(self, wire):
+    def exercise(self, mask):
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             port=s.getsockname()[1]
         master,slave=pty.openpty()
-        em=Emulator(master,wire)
+        em=Emulator(master,v)
         clients=[]
         states=[]
         origin={"Origin":"http://localhost:5173"}
         with tempfile.TemporaryFile() as log, tempfile.TemporaryDirectory() as recordings:
             proc=subprocess.Popen([sys.executable,str(ROOT/"link/host/ver002_bridge.py"),
                     "--port",os.ttyname(slave),"--bind","127.0.0.1","--listen-port",str(port),
-                    "--recordings",recordings],env={**os.environ,"VER002_ENABLE_RIGHT_TEST":"1",
-                         "VER002_USB_VERSION":str(wire.VERSION),"VER002_ENABLE_JOINT_CONTROL":"1",
-                         "PYTHONIOENCODING":"cp932"},stdout=log,stderr=log)
+                    "--recordings",recordings],env={**os.environ,"PYTHONIOENCODING":"cp932"},stdout=log,stderr=log)
             em.thread.start()
             def connect(headers):
                 c=socketio.Client(reconnection=False)
@@ -152,7 +150,7 @@ class ControlIntegration(unittest.TestCase):
                 b=connect(origin)
                 remote=connect({"Origin":"http://example.invalid"})
                 wait(lambda: states and states[-1]["streaming"])
-                arm={"op":"arm","mask":513 if wire is v else 1,"confirmed":True}
+                arm={"op":"arm","mask":mask}
                 self.assertFalse(remote.call("ver002/control",arm,timeout=2)["ok"])
                 self.assertTrue(a.call("ver002/control",arm,timeout=2)["ok"])
                 self.assertFalse(b.call("ver002/control",arm,timeout=2)["ok"])
@@ -160,7 +158,7 @@ class ControlIntegration(unittest.TestCase):
                 wait(lambda:"arm" in em.packets)
                 self.assertTrue(a.call("ver002/control",{"op":"lease"},timeout=2)["ok"])
                 wait(lambda:states[-1]["drive"]["mode"]=="holding" and not states[-1]["control_pending"])
-                if wire is v:
+                if mask == 513:
                     self.assertFalse(a.call("ver002/control",{"op":"plus"},timeout=2)["ok"])
                     batch={"op":"targets","joints":[{"ch":0,"deg":8},{"ch":9,"deg":-3}]}
                     self.assertTrue(a.call("ver002/control",batch,timeout=2)["ok"])

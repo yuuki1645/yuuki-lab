@@ -51,7 +51,7 @@ class Clock:
 class USBTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.session = Session("COM10", self.clock)
+        self.session = Session("COM10", self.clock, use_v20=False)
         self.session.connection(True)
 
     def handshake(self, boot=42, state=0):
@@ -255,12 +255,11 @@ class USBTests(unittest.TestCase):
         self.session.control_enabled = True
         self.handshake()
         self.session.feed(snapshot(1, connected=5, raw=2048, torque=0))
-        arm = {"op":"arm","mask":31,"confirmed":True}
+        arm = {"op":"arm","mask":31}
         self.session.feed(snapshot(2, connected=5, raw=1700, torque=0))
         self.assertFalse(self.session.request_control("first", arm)["ok"])
         self.session.feed(snapshot(3, connected=5, raw=2048, torque=0))
         self.assertFalse(self.session.request_control("first", {**arm,"mask":32})["ok"])
-        self.assertFalse(self.session.request_control("first", {**arm,"confirmed":False})["ok"])
         self.assertTrue(self.session.request_control("first", arm)["ok"])
         self.assertFalse(self.session.request_control("second", arm)["ok"])
         self.assertFalse(self.session.request_control("second", {"op":"lease"})["ok"])
@@ -284,7 +283,7 @@ class USBTests(unittest.TestCase):
         self.session.control_enabled=True
         self.handshake()
         self.session.feed(snapshot(1, connected=5, raw=2048, torque=0))
-        self.assertTrue(self.session.request_control("a",{"op":"arm","mask":1,"confirmed":True})["ok"])
+        self.assertTrue(self.session.request_control("a",{"op":"arm","mask":1})["ok"])
         req=p.CONTROL_STRUCT.unpack(self.session.tick()[5:-2])[1]
         self.session.feed(snapshot(2, connected=5, raw=2048, drive=(req,1,1,0,0,255)))
         for bad in ({"ch":5,"deg":0},{"ch":1,"deg":0},{"ch":0,"deg":55},{"ch":0,"deg":float("nan")},{"ch":0,"deg":10**500}):
@@ -317,7 +316,7 @@ class USBTests(unittest.TestCase):
     def test_control_lease_expiry_disconnect_reboot_and_default_off(self):
         self.handshake()
         self.session.feed(snapshot(1, raw=2048, torque=0))
-        arm = {"op":"arm","mask":1,"confirmed":True}
+        arm = {"op":"arm","mask":1}
         self.assertFalse(self.session.request_control("tab", arm)["ok"])
         self.session.control_enabled = True
         self.assertTrue(self.session.request_control("tab", arm)["ok"])

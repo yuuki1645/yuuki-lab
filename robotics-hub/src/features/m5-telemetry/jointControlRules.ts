@@ -13,23 +13,11 @@ export function compatible(s: Ver002State): boolean {
     (s?.protocol === 20 && s.mode === (s.control_enabled ? "joint_control" : "read_only"));
 }
 
-export function permitted(s: Ver002State): number {
-  if (!compatible(s) || !s.linked || !s.streaming || !s.control_enabled || s.bus_state !== "ready") return 0;
-  if (s.protocol === 19) return RIGHT;
-  const t = s.timing;
-  if (!t || t.seq !== s.seq || !Array.isArray(t.age_ms) || t.age_ms.length !== 10 ||
-      !Number.isInteger(t.verified) || t.verified < 0 || t.verified > ALL) return 0;
-  return t.verified;
-}
-
 export function canSelect(s: Ver002State, mask: number): boolean {
-  if (!Number.isInteger(mask) || mask <= 0 || mask > ALL || (mask & permitted(s)) !== mask) return false;
-  if (s.protocol === 19) return single(mask) || mask === RIGHT;
-  if (s.nodes.some(n => n.kind === "servo" && n.torque === 1)) return false;
-  return selectedChannels(mask).every(ch => {
-    const age = s.timing?.age_ms[ch];
-    return age != null && age >= 0 && age + (s.age_ms ?? Infinity) < 125;
-  });
+  if (!compatible(s) || s.protocol !== 20 || !s.linked || !s.streaming ||
+      !s.control_enabled || s.bus_state !== "ready" || (s.age_ms ?? Infinity) >= 1000) return false;
+  if (!Number.isInteger(mask) || mask <= 0 || mask > ALL) return false;
+  return !s.nodes.some(n => n.kind === "servo" && n.torque === 1);
 }
 
 // One current endpoint per channel. Do not replay drags from a previous selection.

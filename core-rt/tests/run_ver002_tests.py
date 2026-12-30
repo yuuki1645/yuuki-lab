@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
                             "-o", str(loop_exe)], check=True)
     subprocess.run([str(loop_exe)], check=True)
-    for profile in ([], ["-DVER002_SIMULATED_BUS"]):
+    for profile in ([], ["-DVER002_VERIFIED_JOINT_MASK=1"], ["-DVER002_SIMULATED_BUS"]):
         subprocess.run(flags + ["-DVER002_USB_V20"] + profile + [
             str(root / "core-rt/tests/test_ver002_foot_loop.cpp"), "-o", str(loop_exe)], check=True)
         subprocess.run([str(loop_exe)], check=True)

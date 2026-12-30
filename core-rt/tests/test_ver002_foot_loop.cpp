@@ -132,6 +132,12 @@ int main() {
         assert(!torque && !gTiming.verifiedMask);
         return 0;
     }
+    if (wire::verified==1) {
+        auto denied=arm;
+        denied.mask=513;
+        assert(!gInbox.accept(denied,gBootId,millis()));
+        assert(gTiming.verifiedMask==1 && !torque);
+    }
     assert(gInbox.accept(arm,gBootId,millis()));
 #else
     assert(gInbox.accept({u::kVersion,1,gBootId,456,uint8_t(u::Op::Arm),1,0},gBootId,millis()));

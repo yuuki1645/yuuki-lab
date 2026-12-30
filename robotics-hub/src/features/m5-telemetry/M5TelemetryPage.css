@@ -2087,3 +2087,19 @@
 .m5-right-test .m5__toolbar label { display: flex; align-items: center; gap: 8px; }
 .m5-right-test__stop { background: #651e29; border-color: #ef6979; color: #fff; font-weight: 700; }
 .m5-right-test__stop-dock { position: fixed; bottom: 16px; right: 22px; z-index: 40; padding: 12px 18px; box-shadow: 0 4px 18px #0008; }
+
+.m5-joints { min-width: 0; margin: 0 0 12px; padding: 0; border: 0; }
+.m5-joints legend { margin-bottom: 8px; font-weight: 600; }
+.m5-joints__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 10px; }
+.m5-joints__grid label {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px;
+  font-size: .88rem; background: #17202a; border: 1px solid #314052; border-radius: 8px;
+}
+.m5-joints__grid label.is-selected { background: #143b39; border-color: #36c8a1; }
+.m5-joints__grid input { accent-color: #36c8a1; width: 18px; height: 18px; flex-shrink: 0; }
+.m5-joints__grid small { color: #b8c6d4; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.m5-joints__grid label > small { margin-left: auto; }
+@media (max-width: 620px) {
+  .m5-joints__grid { grid-template-columns: 1fr; }
+  .m5-right-test__stop-dock { bottom: calc(12px + env(safe-area-inset-bottom)); }
+}

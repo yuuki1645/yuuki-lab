@@ -10,7 +10,8 @@ import threading
 import time
 import unittest
 
-from test_ver002_usb import p, hello, ack, snapshot
+from test_ver002_usb import p, hello, ack, snapshot, encode_frame
+from test_ver002_v20 import v, hello20, sample
 
 try:
     import pty
@@ -23,7 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Emulator:
-    def __init__(self, master):
+    def __init__(self, master, wire=p):
+        self.wire = wire
+        self.targets = [2048]*10
         self.master = master
         self.done = threading.Event()
         self.packets = []
@@ -34,6 +37,7 @@ class Emulator:
         self.thread = threading.Thread(target=self.run, daemon=True)
 
     def run(self):
+        wire = self.wire
         buf = bytearray()
         seq = 0
         last = 0
@@ -52,28 +56,47 @@ class Emulator:
                         del buf[:length]
                         typ = packet[2]
                         payload = packet[5:-2]
-                        if typ == p.CONTROL:
-                            version, req, boot, session, op, mask, target = p.CONTROL_STRUCT.unpack(payload)
+                        if wire is v and typ == v.TARGETS:
+                            version, req, boot, session, op, mask, *values = v.TARGETS_STRUCT.unpack(payload)
+                            update = {i:x for i,x in enumerate(values) if mask & (1<<i)}
+                            assert packet == v.targets_frame(req,42,123,update)
+                            assert not mask & ~self.drive[2]
+                            for i,x in update.items():
+                                self.targets[i] = x
+                            self.drive = (req,1,self.drive[2],0,0,255)
+                            self.packets.append("targets")
+                        elif typ == wire.CONTROL:
+                            version, req, boot, session, op, mask, target = wire.CONTROL_STRUCT.unpack(payload)
                             name = next(key for key,value in p.OPS.items() if value == op)
-                            assert packet == p.control_frame(req,boot,session,name,mask,target)
-                            assert version == p.VERSION and boot == 42 and session == 123
+                            assert packet == wire.control_frame(req,boot,session,name,mask,target)
+                            assert version == wire.VERSION and boot == 42 and session == 123
                             self.packets.append(name)
                             if name == "arm":
+                                self.targets = [2048]*10
                                 self.drive = (req,1,mask,0,0,255)
                             elif name in ("zero","plus","minus","target"):
                                 self.drive = (req,1,self.drive[2],0,0,255)
                                 self.raw = target if name == "target" else 2048 if name == "zero" else self.raw + (22 if name=="plus" else -22)
+                                if name == "target": self.targets[mask.bit_length()-1] = target
                             elif name == "stop":
                                 self.drive = (req,0,0,0,0,255)
                         else:
                             _, req = p.REQUEST_STRUCT.unpack(payload)
-                            assert packet == p.request_frame(typ,req)
-                            os.write(self.master, hello(req) if typ == p.HELLO_REQUEST else ack(req))
+                            assert packet == wire.request_frame(typ,req)
+                            if wire is v:
+                                reply = hello20(req,True) if typ == p.HELLO_REQUEST else encode_frame(
+                                    p.ACK,p.ACK_STRUCT.pack(20,typ,0,42,req))
+                            else:
+                                reply = hello(req) if typ == p.HELLO_REQUEST else ack(req)
+                            os.write(self.master,reply)
                             self.ready = True
-                if self.ready and time.monotonic()-last >= 0.075:
+                if self.ready and time.monotonic()-last >= (0.035 if wire is v else 0.075):
                     seq += 1
-                    os.write(self.master, snapshot(seq, connected=5, raw=self.raw,
-                        torque=int(self.drive[1] in (1,2)), drive=self.drive))
+                    if wire is v:
+                        os.write(self.master,sample(seq,self.drive[0],self.drive[2],targets=self.targets))
+                    else:
+                        os.write(self.master, snapshot(seq, connected=5, raw=self.raw,
+                            torque=int(self.drive[1] in (1,2)), drive=self.drive))
                     last = time.monotonic()
         except (AssertionError, OSError, ValueError) as exc:
             if not self.done.is_set():
@@ -83,11 +106,17 @@ class Emulator:
 @unittest.skipUnless(pty, "requires POSIX PTY and bridge dependencies")
 class ControlIntegration(unittest.TestCase):
     def test_origin_owner_control_and_disconnect(self):
+        self.exercise(p)
+
+    def test_v20_both_legs_and_disconnect(self):
+        self.exercise(v)
+
+    def exercise(self, wire):
         with socket.socket() as s:
             s.bind(("127.0.0.1",0))
             port=s.getsockname()[1]
         master,slave=pty.openpty()
-        em=Emulator(master)
+        em=Emulator(master,wire)
         clients=[]
         states=[]
         origin={"Origin":"http://localhost:5173"}
@@ -95,6 +124,7 @@ class ControlIntegration(unittest.TestCase):
             proc=subprocess.Popen([sys.executable,str(ROOT/"link/host/ver002_bridge.py"),
                     "--port",os.ttyname(slave),"--bind","127.0.0.1","--listen-port",str(port),
                     "--recordings",recordings],env={**os.environ,"VER002_ENABLE_RIGHT_TEST":"1",
+                         "VER002_USB_VERSION":str(wire.VERSION),"VER002_ENABLE_JOINT_CONTROL":"1",
                          "PYTHONIOENCODING":"cp932"},stdout=log,stderr=log)
             em.thread.start()
             def connect(headers):
@@ -122,7 +152,7 @@ class ControlIntegration(unittest.TestCase):
                 b=connect(origin)
                 remote=connect({"Origin":"http://example.invalid"})
                 wait(lambda: states and states[-1]["streaming"])
-                arm={"op":"arm","mask":1,"confirmed":True}
+                arm={"op":"arm","mask":513 if wire is v else 1,"confirmed":True}
                 self.assertFalse(remote.call("ver002/control",arm,timeout=2)["ok"])
                 self.assertTrue(a.call("ver002/control",arm,timeout=2)["ok"])
                 self.assertFalse(b.call("ver002/control",arm,timeout=2)["ok"])
@@ -130,14 +160,22 @@ class ControlIntegration(unittest.TestCase):
                 wait(lambda:"arm" in em.packets)
                 self.assertTrue(a.call("ver002/control",{"op":"lease"},timeout=2)["ok"])
                 wait(lambda:states[-1]["drive"]["mode"]=="holding" and not states[-1]["control_pending"])
-                self.assertTrue(a.call("ver002/control",{"op":"plus"},timeout=2)["ok"])
-                wait(lambda:"plus" in em.packets)
-                self.assertTrue(a.call("ver002/control",{"op":"lease"},timeout=2)["ok"])
-                self.assertTrue(a.call("ver002/control",{"op":"target","ch":0,"deg":8},timeout=2)["ok"])
-                wait(lambda:"target" in em.packets and em.raw==2139)
-                wait(lambda: states[-1]["drive"]["targets"][0]==2139)
-                self.assertTrue(a.call("ver002/control",{"op":"target","ch":0,"deg":-3},timeout=2)["ok"])
-                wait(lambda:em.raw==2014)
+                if wire is v:
+                    self.assertFalse(a.call("ver002/control",{"op":"plus"},timeout=2)["ok"])
+                    batch={"op":"targets","joints":[{"ch":0,"deg":8},{"ch":9,"deg":-3}]}
+                    self.assertTrue(a.call("ver002/control",batch,timeout=2)["ok"])
+                    wait(lambda:"targets" in em.packets and em.targets[0]==2139 and em.targets[9]==2014)
+                    wait(lambda:states[-1]["frame"]["rs485_drive"]["targets"][9]==2014)
+                    self.assertEqual(states[-1]["frame"]["mode"],"joint_control")
+                else:
+                    self.assertTrue(a.call("ver002/control",{"op":"plus"},timeout=2)["ok"])
+                    wait(lambda:"plus" in em.packets)
+                    self.assertTrue(a.call("ver002/control",{"op":"lease"},timeout=2)["ok"])
+                    self.assertTrue(a.call("ver002/control",{"op":"target","ch":0,"deg":8},timeout=2)["ok"])
+                    wait(lambda:"target" in em.packets and em.raw==2139)
+                    wait(lambda: states[-1]["drive"]["targets"][0]==2139)
+                    self.assertTrue(a.call("ver002/control",{"op":"target","ch":0,"deg":-3},timeout=2)["ok"])
+                    wait(lambda:em.raw==2014)
                 a.disconnect()
                 wait(lambda:"stop" in em.packets and em.drive[1]==0)
                 self.assertFalse(em.errors)

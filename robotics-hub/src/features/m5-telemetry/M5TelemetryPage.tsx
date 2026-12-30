@@ -5,6 +5,7 @@ import { M5_COLORS, M5_POWER_CHS, M5_POWER_PLOT_COLORS, frameToHistory } from ".
 import type { M5HistoryPoint } from "./types";
 import type { Ver002Node } from "./ver002Types";
 import { fmt, fmtMs, Metric } from "./m5Widgets";
+import { jointList } from "./JointSelection";
 import { RightDrivePanel, type RightBarControl } from "./RightDrivePanel";
 import { RightLegTab } from "./RightLegTab";
 import { legJoint, MANUAL_MODEL, barViewWindow } from "./rightLeg";
@@ -65,6 +66,9 @@ export default function M5TelemetryPage() {
     return points;
   }, [physical, fresh, replaying, rec.history, stream.history, stream.ver002History]);
   const nodes = frame?.rs485_nodes ?? (replaying ? [] : fresh ? state?.nodes ?? [] : []);
+  const protocol = replaying ? frame?.rs485_protocol ?? (frame?.rs485_nodes ? 19 : null) : state?.protocol;
+  const timing = frame?.rs485_timing;
+  const drive = frame?.rs485_drive;
   const nodeAt = (ch: number) => nodes.find(n => n.kind === "servo" && n.ch === ch);
   const manualCmd = !physical && !replaying && stream.wsStatus === "connected" &&
     Boolean(stream.status?.connected) && stream.status?.manual_model === MANUAL_MODEL;
@@ -86,7 +90,7 @@ export default function M5TelemetryPage() {
   return <div className="m5">
     <header className="m5__header">
       <div className="m5__header-title"><h1>実機テレメトリ（M5）</h1></div>
-      <p>{physical ? "Ver_002 · CoreS3 USB v19 · SM105BL × 10" : "Isaac Sim · PR1_centered · SM105BL × 10"}</p>
+      <p>{physical ? `Ver_002 · CoreS3 USB${protocol ? " v" + protocol : ""} · SM105BL × 10` : "Isaac Sim · PR1_centered · SM105BL × 10"}</p>
     </header>
     <div className="m5__status">
       <span className={badge(stream.wsStatus === "connected")}>{stream.wsStatus === "connected" ? "ブリッジ接続" : stream.wsStatus === "connecting" ? "接続中" : "未接続"}</span>
@@ -118,6 +122,12 @@ export default function M5TelemetryPage() {
       {TABS.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id}
         className={"m5__tab" + (tab === t.id ? " m5__tab--on" : "")} onClick={() => setTab(t.id)}>{t.label}</button>)}
     </div>
+    {replaying && drive && <div className="m5__meta">
+      記録時の状態 · {({idle:"停止", holding:"保持", moving:"移動", fault:"異常停止"})[drive.mode]}
+      {drive.mask ? " · " + jointList(drive.mask) : ""}
+      {drive.fault !== "none" && <div>異常 {drive.fault} {drive.fault_ch != null && jointList(1 << drive.fault_ch)}</div>}
+      {drive.unconfirmed > 0 && <div>トルクOFF未確認 · {jointList(drive.unconfirmed)}</div>}
+    </div>}
     {tab === "right-leg" && (() => {
       const renderLeg = (control?: RightBarControl) => <RightLegTab physicalControl={control} canCmd={manualCmd} frame={frame} history={history} send={stream.send}
       physical={physical || Boolean(frame?.rs485_nodes)}
@@ -143,6 +153,9 @@ export default function M5TelemetryPage() {
             <Metric title="電流" color={M5_COLORS.amp} text={fmt(frame?.amp[j], "A")} />
             <Metric title="電力（算出）" color={M5_COLORS.watt} text={fmt(frame?.watt[j], "W")} />
             {physical && <>
+              <Metric title="最終目標" color={M5_COLORS.cmd}
+                text={fmt(drive?.targets[j] != null ? (drive.targets[j]! - 2048) * 360 / 4096 : null, "°")} />
+              {timing && <Metric title="取得から送信準備まで" color={M5_COLORS.period} text={fmt(timing.age_ms[j],"ms")} />}
               <Metric title="位置カウント" color="#8b9bb0" text={text(n?.raw)} />
               <Metric title="目標カウント" color="#8b9bb0" text={text(n?.goal_raw)} />
               <Metric title="温度" color="#8b9bb0" text={fmt(n?.temp_c, "°C")} />
@@ -178,6 +191,13 @@ export default function M5TelemetryPage() {
       <div className="m5__time-row">
         <Metric title={physical ? "RS485スイープ周期" : "周期"} color={M5_COLORS.period} text={fmtMs(physical && !replaying ? state?.period_us ?? undefined : frame?.period_us)} />
         <Metric title={physical ? "RS485読取時間" : "ループ"} color={M5_COLORS.loop} text={fmtMs(frame?.loop_us)} />
+        {timing && <>
+          <Metric title="制御周期" color={M5_COLORS.period} text={fmt(timing.control_ms || null,"ms")} />
+          <Metric title="最大制御周期" color={M5_COLORS.period} text={fmt(timing.peak_control_ms || null,"ms")} />
+          <Metric title="RS485通信失敗累計" color={M5_COLORS.loop} text={text(timing.bus_failures)} />
+          <Metric title="最大通信時間" color={M5_COLORS.loop} text={fmtMs(timing.peak_transaction_us)} />
+          <Metric title="直近のOFF確認時間" color={M5_COLORS.sense} text={fmt(timing.stop_ms,"ms")} />
+        </>}
         {physical && !replaying ? <>
           <Metric title="USB PING RTT" color={M5_COLORS.sense} text={fmt(linked ? state?.rtt_ms : null,"ms")} />
           <Metric title="受信欠落 / 重複・逆順" color={M5_COLORS.period} text={state ? `${state.rx_gaps} / ${state.duplicates}` : "—"} />
@@ -195,7 +215,7 @@ export default function M5TelemetryPage() {
     {tab === "topo" && <section className="m5__section">
       {physical ? <>
         <div className="m5__card"><h2>CoreS3 → PORT.B → 絶縁RS485 → 共通バス</h2>
-          <p className="m5__meta">115200 bps · {fresh ? state?.found : "—"} / 12 応答 · 足裏はID識別のみ（圧力未取得）</p></div>
+          <p className="m5__meta">115200 bps · {fresh ? state?.found : "—"} / 12 応答 · 左右足裏は各4点の足圧を取得</p></div>
         <div className="m5__panels">{IDS.map((id,i) => {
           const n = nodes.find(x => x.id === id);
           return <article className="m5__card" key={id}><h2>{nodeLabel(id,i)} · ID {id}</h2>

@@ -1,5 +1,5 @@
 import type { M5Frame, M5EventSnapshot } from "./types";
-/** v19 bridge event. Assembly convention: 2048 = 0°, increasing = URDF positive. */
+/** v19/v20 bridge event. Assembly convention: 2048 = 0°, increasing = URDF positive. */
 export type Ver002Node = {
   id: number;
   kind: "servo" | "foot";
@@ -32,12 +32,19 @@ export type Ver002Drive = {
   fault_ch: number | null;
   targets: Array<number | null>;
 };
-export type DriveCommand = { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; confirmed?: boolean; ch?: number; deg?: number };
+export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; confirmed?: boolean; ch?: number; deg?: number };
 export type DriveReply = { ok: boolean; error?: string };
 
+export type Ver002Timing = {
+  boot_id: number; seq: number; control_ms: number; peak_control_ms: number;
+  bus_failures: number; peak_transaction_us: number; stop_ms: number | null;
+  verified: number; age_ms: number[];
+};
+
 export type Ver002State = {
-  protocol: 19;
-  mode: "read_only" | "right_test";
+  timing?: Ver002Timing | null;
+  protocol: 19 | 20;
+  mode: "read_only" | "right_test" | "joint_control";
   control_enabled: boolean;
   control_owner: string | null;
   control_pending: boolean;

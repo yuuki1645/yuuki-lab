@@ -16,7 +16,7 @@ sim/年/月/日/003_130102/
   policy/part-000.jsonl
 ```
 
-親はユーザーの `storage.yaml` です。実験中の正本は `data_root` の下、閉じたファイルの写しは `archive_root` の下です。`storage.yaml` が無い PC では、リポジトリの `atom-rt/data/policy_traces/sim/` にだけ残ります。
+親はユーザーの `storage.yaml` です。実験中の正本は `local_root` の下、閉じたファイルの写しは `dropbox_root` の下です。`storage.yaml` が無い PC では、リポジトリの `link/data/policy_traces/sim/` にだけ残ります。
 
 フォルダ名は `連番_時分秒` です。連番はその日の再生 take の何本目かで、1 始まりです。実機 take の連番とは別です。消した番号は詰めません。
 

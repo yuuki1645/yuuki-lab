@@ -2,7 +2,7 @@
 CoreS3（USB ver 15）の実験記録。
 
 サブ PC の lab_debug が HELLO を受けたあと、切断までセンサー・指令・イベントと、
-方策の 1 周期をローカル SSD（data_root）へ書く。開いているファイルは NAS へ送らない。
+方策の 1 周期をローカル SSD（data_root）へ書く。開いているファイルは Dropbox へ送らない。
 閉じた断片だけを archive_root へコピーし、失敗した分は印を残して次の起動で再送する。
 
 設定の実体はリポジトリの外:
@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 # 実験中の正本は SSD。この間隔で flush し、落ちて失うのは直前のこの秒数だけにする。
 FLUSH_SEC = 1.5
-# 閉じた断片を NAS へ出せる間隔。開いたままのファイルは対象にしない。
+# 閉じた断片を Dropbox へ出せる間隔。開いたままのファイルは対象にしない。
 ROTATE_SEC = 60.0
 FORMAT_ID = "core_take_v2"
 SCHEMA_FILE = "schema.md"
@@ -132,36 +132,22 @@ def _write_last_index(day: Path, index: int) -> None:
         return
 
 
-def _parse_storage_text(text: str) -> dict[str, str]:
-    """storage.yaml の key: value だけ読む。PyYAML には依存しない。"""
-    out: dict[str, str] = {}
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line or ":" not in line:
-            continue
-        key, val = line.split(":", 1)
-        out[key.strip()] = val.strip().strip('"').strip("'")
-    return out
-
-
 def load_storage(path: Path | None = None) -> StoragePaths | None:
-    """設定が無い、または data_root が空なら None。呼び出し側は記録せず続行する。"""
-    file = path if path is not None else default_storage_path()
+    """Share the private storage configuration with simulation playback."""
+    file = path or default_storage_path()
     if not file.is_file():
         return None
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from private_storage import settings, check_tree
     try:
-        parsed = _parse_storage_text(file.read_text(encoding="utf-8-sig"))
-    except OSError:
+        roots = settings(file)
+        if roots.dropbox:
+            check_tree(roots.dropbox / "sim")
+        return StoragePaths(roots.local, roots.dropbox)
+    except (OSError, ValueError):
         return None
-    raw_data = parsed.get("data_root", "").strip()
-    if not raw_data:
-        return None
-    raw_archive = parsed.get("archive_root", "").strip()
-    # resolve しない。切断中の NAS ドライブで例外にしない。
-    return StoragePaths(
-        data_root=Path(raw_data).expanduser(),
-        archive_root=Path(raw_archive).expanduser() if raw_archive else None,
-    )
 
 
 def _iso_now() -> str:
@@ -477,7 +463,7 @@ class ExperimentLog:
         return directory, index
 
     def _next_day_index(self, now: datetime) -> int:
-        """SSD・NAS・発行カウンタの最大に 1 を足す。古い時分秒フォルダはその本数を起点にする。"""
+        """SSD・Dropbox・発行カウンタの最大に 1 を足す。古い時分秒フォルダはその本数を起点にする。"""
         assert self.paths is not None
         explicit, legacy = _peek_issued(_day_dir(self.paths.data_root, now))
         archive_root = self.paths.archive_root
@@ -702,7 +688,7 @@ class ExperimentLog:
             if src is None:
                 return
             if not self._copy_one(src):
-                # 印は残っている。NAS が戻ってから同じファイルを再送する。
+                # 印は残っている。Dropbox が戻ってから同じファイルを再送する。
                 time.sleep(5.0)
                 if src.is_file():
                     self._q.put(src)

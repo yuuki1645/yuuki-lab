@@ -39,15 +39,12 @@ class StorageParseTest(unittest.TestCase):
     def test_reads_two_roots_and_ignores_comments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "storage.yaml"
-            path.write_text(
-                '# コメント\ndata_root: "D:/lab-data"\narchive_root: \'Z:/lab\'\n',
-                encoding="utf-8",
-            )
+            path.write_text('# comment\nlocal_root: "~/lab-data"\ndropbox_root: "~/Dropbox/Private_YuukiLab_Data"\n', encoding="utf-8")
             got = logmod.load_storage(path)
-            self.assertIsNotNone(got)
-            assert got is not None
-            self.assertEqual(got.data_root, Path("D:/lab-data"))
-            self.assertEqual(got.archive_root, Path("Z:/lab"))
+            self.assertEqual(got.data_root, Path.home() / "lab-data")
+            self.assertEqual(got.archive_root, Path.home() / "Dropbox/Private_YuukiLab_Data")
+            path.write_text("data_root: D:/old\narchive_root: Z:/old", encoding="utf-8")
+            self.assertIsNone(logmod.load_storage(path))
 
     def test_missing_file_is_none(self) -> None:
         self.assertIsNone(logmod.load_storage(Path(tempfile.gettempdir()) / "no-such-storage.yaml"))

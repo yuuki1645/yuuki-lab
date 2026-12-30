@@ -1,9 +1,4 @@
-"""Where closed takes live.
-
-LAB_EXPERIMENTS_ROOT wins. Otherwise the archive_root line in the user's
-storage.yaml. This file does not name a machine or a share.
-"""
-
+"""Private local data or Dropbox desktop folder. No legacy archive lookup."""
 from __future__ import annotations
 
 import os
@@ -16,24 +11,20 @@ def storage_configured() -> bool:
 
 
 def _archive_from_storage() -> Path | None:
-    """archive_root from ~/.yuuki-lab/storage.yaml. Missing file means unset."""
-    file = Path.home() / ".yuuki-lab" / "storage.yaml"
-    if not file.is_file():
+    import sys
+    shared = str(Path(__file__).resolve().parents[2] / "link" / "py")
+    if shared not in sys.path:
+        sys.path.insert(0, shared)
+    from private_storage import settings, check_tree
+    if not storage_configured():
         return None
     try:
-        text = file.read_text(encoding="utf-8-sig")
-    except OSError:
+        roots = settings()
+        root = roots.dropbox or roots.local
+        check_tree(root)
+        return root
+    except (OSError, ValueError):
         return None
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line.startswith("archive_root"):
-            continue
-        _, _, value = line.partition(":")
-        path = value.strip().strip('"').strip("'")
-        if path:
-            # Do not resolve. A disconnected share must not raise here.
-            return Path(path).expanduser()
-    return None
 
 
 def lab_experiments_root() -> Path:

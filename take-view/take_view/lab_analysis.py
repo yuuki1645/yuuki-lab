@@ -31,6 +31,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from take_view.schemas import LabTakeMeta
+from take_view import ver002
+from take_view.lab_takes import _verified
 from take_view.lab_columns import (
     CORNERS,
     FEET,
@@ -149,7 +151,7 @@ MAX_ROWS = 500
 DEFAULT_TARGET_PERIOD_US = 50000.0
 
 # Stop reasons that are a normal end of a recording (schema.md).
-_NORMAL_STOPS = frozenset({"USB \u5207\u65ad", "\u30c4\u30fc\u30eb\u7d42\u4e86"})
+_NORMAL_STOPS = frozenset({"BRIDGE_EXIT", "USB_DISCONNECT", "USB \u5207\u65ad", "\u30c4\u30fc\u30eb\u7d42\u4e86"})
 # Words that make a stop reason a hard failure: エラー / 中断 / プロセス終了.
 _CRIT_STOP_RE = re.compile("\u30a8\u30e9\u30fc|\u4e2d\u65ad|\u30d7\u30ed\u30bb\u30b9\u7d42\u4e86")
 # Event screen lines. ERROR / エラー / 過電流 are errors.
@@ -195,7 +197,7 @@ def get_analysis(day: str, take_id: str, *, buckets: int = DEFAULT_BUCKETS, side
         "duration_sec": columns.duration,
         "sample_count": columns.n,
         "parts_read": len(columns.paths),
-        "thresholds": THRESHOLDS,
+        "thresholds": {k: v for k, v in THRESHOLDS.items() if columns.origin is None or not k.startswith("i2c")},
         "kinds": list(KINDS),
         "lanes": list(LANES),
         "joint_names": _joint_names(columns),
@@ -377,6 +379,10 @@ def get_sample(
             row = parsed if isinstance(parsed, dict) else None
         except ValueError:
             row = None
+    if columns.origin is not None and row:
+        row = ver002.project(row["data"], columns.t[index])
+        for key in ver002.SYSTEM:
+            row[key] = _r(columns.values("sys." + key)[index])
     return {
         "index": index,
         "total": total,
@@ -414,6 +420,7 @@ def export_csv(
     names = (
         _clean_channels(channels)
         if any(item.strip() for item in channels)
+        else list(ver002.channels()) if columns.origin is not None
         else all_channels(columns.pad_n > 0, bool(columns.policy is not None and columns.policy.n))
     )
     t_from, t_to = _clamp_range(columns, t_from, t_to)
@@ -447,6 +454,8 @@ def export_csv(
 
 def _open(day: str, take_id: str, side: str | None = None) -> tuple[TakeColumns, Path, LabTakeMeta]:
     take_dir, meta = resolve_supported_take(day, take_id, side)
+    if meta.format_id == ver002.FORMAT:
+        return _verified(take_dir), take_dir, meta
     sensors = take_dir / "sensors"
     paths = part_paths(sensors, ".jsonl") if sensors.is_dir() else []
     return load_columns(take_dir, paths), take_dir, meta
@@ -633,8 +642,12 @@ def _detect(columns: TakeColumns, take_dir: Path, meta: LabTakeMeta) -> dict[str
         _detect_foot(columns, flags, foot)
 
     apply_policy_flags(columns, flags)
-    events, events_total = _load_events(take_dir, columns)
-    commands, commands_total = _load_commands(take_dir, columns)
+    if columns.origin is not None:
+        events, events_total = columns.memo["events"]
+        commands, commands_total = columns.memo["commands"]
+    else:
+        events, events_total = _load_events(take_dir, columns)
+        commands, commands_total = _load_commands(take_dir, columns)
     _detect_events(columns, flags, events)
     stop = _detect_stop(columns, flags, meta)
     if stop is not None:
@@ -643,6 +656,9 @@ def _detect(columns: TakeColumns, take_dir: Path, meta: LabTakeMeta) -> dict[str
     findings = _build_findings(columns, flags, extras, events)
     joint_stats = _joint_stats(columns, per_joint, findings)
     system_stats = _system_stats(columns, flags, findings, target_period, i2c)
+    if columns.origin is not None:
+        crc = columns.values("sys.crc_errors")
+        system_stats["crc_errors"] = _r(crc[-1]) if crc else None
     return {
         "flags": flags,
         "findings": findings,
@@ -1015,14 +1031,19 @@ def _detect_link_and_timing(columns: TakeColumns, flags: _Flags) -> float:
             after = seq[index]
             if before >= 0 and after >= 0:
                 lost = after - before - 1
+                if columns.origin is not None and after < before and before - after > 2**31:
+                    lost += 2**32
                 if lost > 0:
                     flags.add("seq_drop", "link", index, 2, float(lost))
-                elif after <= before:
+                elif lost < 0:
                     flags.add("seq_reset", "link", index, 3, float(after - before))
             gap = offsets[index] - offsets[index - 1]
+            # A full timeout sweep with the bus off may itself take >250 ms.
+            # Account for the reported period when judging excess delay.
+            expected = columns.sys["period_us"][index] if columns.origin is not None else 0
             if gap >= rx_crit:
                 flags.add("rx_gap", "link", index, 3, gap)
-            elif gap >= rx_warn:
+            elif gap >= rx_warn and not (expected > 0 and gap <= 1.5 * expected / 1e6):
                 flags.add("rx_gap", "link", index, 2, gap)
         if overrun[index] == 1:
             spent = loop[index]
@@ -1088,6 +1109,7 @@ def _detect_foot(columns: TakeColumns, flags: _Flags, foot: str) -> None:
     ok = target["ok"]
     mask = target["mask"]
     corners = [target[short] for short, _ in CORNERS]
+    saturated = columns.values(foot + ".saturated_mask") if columns.origin is not None else None
     rated = THRESHOLDS["foot_rated_kg"]
     seen = False
     for index in range(columns.n):
@@ -1097,10 +1119,12 @@ def _detect_foot(columns: TakeColumns, flags: _Flags, foot: str) -> None:
             fitted = mask[index]
             for bit, values in enumerate(corners):
                 value = values[index]
-                if value != value:
+                if saturated is not None and saturated[index] > 0 and int(saturated[index]) & (1 << bit):
+                    flags.add("foot_saturated", foot, index, 2)
+                elif value != value:
                     if fitted >= 0 and fitted & (1 << bit):
                         flags.add("corner_missing", foot, index, 2, float(bit))
-                elif value >= rated:
+                elif columns.origin is None and value >= rated:
                     flags.add("foot_saturated", foot, index, 2, value)
         elif state == 0:
             if seen:

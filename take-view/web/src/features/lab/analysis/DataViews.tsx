@@ -13,7 +13,7 @@ import { formatNumber, formatOffset } from "./plotMath";
 import { angleDisplayOf, formatAnglePair, formatDegrees, radiansToDisplayDeg, type AngleDisplay } from "./screenAngle";
 
 /** 記録がすでに度の欄。ラジアンから直す欄は angleDisplayOf が別に持つ。 */
-const DEGREE_FIELDS = new Set(["cmd", "corr", "raw", "unwrap", "err"]);
+const DEGREE_FIELDS = new Set(["target", "cmd", "corr", "raw", "unwrap", "err"]);
 
 type Tone = "bad" | "warn" | undefined;
 
@@ -32,6 +32,7 @@ function cellTone(channel: string, value: number | null, th: Record<string, numb
       return value === 2 || value === 3 ? "warn" : "bad";
     case "seq_gap":
       return value > 0 ? "warn" : value < 0 ? "bad" : undefined;
+    case "crc_delta":
     case "i2c_delta":
       return value > 0 ? "warn" : undefined;
     case "amp":

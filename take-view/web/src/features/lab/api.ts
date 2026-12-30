@@ -13,7 +13,7 @@ import type {
 const BASE = "/api/lab";
 
 /** Which archive the screen is reading. The page sets this before each fetch. */
-export type LabSource = "public" | "local";
+export type LabSource = "public" | "local" | "ssd";
 let labSource: LabSource = "public";
 
 export function setLabSource(next: LabSource): void {
@@ -56,6 +56,7 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 export type LabSources = {
   public: boolean;
   local: boolean;
+  ssd?: boolean;
   default: LabSource;
 };
 

@@ -10,7 +10,7 @@ def storage_configured() -> bool:
     return (Path.home() / ".yuuki-lab" / "storage.yaml").is_file()
 
 
-def _archive_from_storage() -> Path | None:
+def _archive_from_storage(ssd=False) -> Path | None:
     import sys
     shared = str(Path(__file__).resolve().parents[2] / "link" / "py")
     if shared not in sys.path:
@@ -20,7 +20,7 @@ def _archive_from_storage() -> Path | None:
         return None
     try:
         roots = settings()
-        root = roots.dropbox or roots.local
+        root = roots.local if ssd else roots.dropbox or roots.local
         check_tree(root)
         return root
     except (OSError, ValueError):

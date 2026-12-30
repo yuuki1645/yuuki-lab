@@ -90,6 +90,12 @@ export const SampleInspector = memo(function SampleInspector({
   }
 
   const row = sample.row;
+  const ver002 = analysis.meta.format_id === "ver002_take_v1";
+  const servoFields = [
+    ["target","最終目標"],["cmd","中間指令"],["corr","実測角"],["err","追従誤差"],
+    ["response","応答"],["volt","V"],["amp","A"],["watt","W"],["temp_c","°C"],
+    ["speed_raw","速度 raw"],["load_raw","負荷 raw"],["torque","トルクON"],["moving","移動中"],["servo_status","状態"],
+  ];
   const th = analysis.thresholds;
   const outMask = num(row.out_mask);
   const flags = Object.entries(sample.flags).sort((a, b) => b[1].sev - a[1].sev);
@@ -152,7 +158,9 @@ export const SampleInspector = memo(function SampleInspector({
     const mag = num(at(row, "mag", joint));
     return {
       joint,
-      cells: [
+      cells: ver002 ? servoFields.map(([key]) => ({
+        key, value: key === "err" ? (cmd != null && corr != null ? corr - cmd : null) : at(row,key,joint)
+      })) : [
         { key: "cmd", value: at(row, "cmd", joint) },
         { key: "raw", value: at(row, "raw", joint) },
         { key: "unwrap", value: at(row, "unwrap", joint) },
@@ -171,7 +179,10 @@ export const SampleInspector = memo(function SampleInspector({
     };
   });
 
-  const sysFields: Array<[string, unknown]> = [
+  const sysFields: Array<[string, unknown]> = ver002
+    ? ["seq","mode","period_us","sense_us","rx_gaps","crc_errors","header_errors","bus_failures","tx_drops",
+       "control_ms","peak_control_ms","stop_ms","fault_detail"].map(key => [key,row[key]])
+    : [
     ["seq", row.seq],
     ["period_us", row.period_us],
     ["loop_us", row.loop_us],
@@ -255,6 +266,7 @@ export const SampleInspector = memo(function SampleInspector({
           <thead>
             <tr>
               <th>{L.colJoint}</th>
+              {ver002 ? servoFields.map(([key,label]) => <th key={key}>{label}</th>) : <>
               <th>{L.colCmd}</th>
               <th>{L.colRaw}</th>
               <th>{L.colUnwrap}</th>
@@ -268,7 +280,7 @@ export const SampleInspector = memo(function SampleInspector({
               <th>{L.colAmp}</th>
               <th>{L.colWatt}</th>
               <th>{L.colIna}</th>
-              <th>{L.colOut}</th>
+              <th>{L.colOut}</th></>}
             </tr>
           </thead>
           <tbody>
@@ -285,7 +297,7 @@ export const SampleInspector = memo(function SampleInspector({
                   const className = [cellTone ? `lab-cell-${cellTone}` : "", missing ? "lab-cell-missing" : ""]
                     .filter(Boolean)
                     .join(" ");
-                  const degrees = cell.key === "cmd" || cell.key === "raw" || cell.key === "unwrap" || cell.key === "corr" || cell.key === "err";
+                  const degrees = cell.key === "target" || cell.key === "cmd" || cell.key === "raw" || cell.key === "unwrap" || cell.key === "corr" || cell.key === "err";
                   return (
                     <td key={cell.key} className={className || undefined} title={missing ? undefined : String(cell.value)}>
                       {degrees && typeof cell.value === "number"
@@ -373,7 +385,7 @@ export const SampleInspector = memo(function SampleInspector({
         {showRaw ? (
           <>
             <p className="lab-muted lab-small">{L.rawJson}</p>
-            <pre className="lab-raw-json">{prettyRow(row)}</pre>
+            <pre className="lab-raw-json">{ver002 ? sample.raw_line : prettyRow(row)}</pre>
           </>
         ) : null}
       </div>
@@ -616,6 +628,12 @@ function FootPad({ label, payload, rated }: { label: string; payload: unknown; r
         <strong>{label}</strong> {L.footOk} {ok ? "OK" : "NG"}
         <br />
         {L.total} {ok ? cellText(foot.force_kg, 3) : L.missing} {L.kg}
+        {ok && foot.saturated_mask != null && <>
+          <br />左上から時計回り
+          <br />{loads.map(v => v == null ? "—" : Math.round(v * 1000)).join(" / ")} g
+          <br />{["tl","tr","br","bl"].map(k => foot[k + "_mv"] ?? "—").join(" / ")} mV
+          {Number(foot.saturated_mask) > 0 && <strong> · 飽和あり</strong>}
+        </>}
         {mask != null ? ` \u00b7 ${L.fitted} 0b${mask.toString(2).padStart(4, "0")}` : ""}
       </figcaption>
     </figure>

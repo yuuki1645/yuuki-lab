@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Read core_take_v1 and core_take_v2 folders. The NAS files stay the record.
+"""Read finalized ver002_take_v1 experiments and existing archived takes.
 
 Layout (see schema.md inside each take):
 
@@ -21,7 +21,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from take_view.config import lab_experiments_root
+from take_view.config import lab_experiments_root, _archive_from_storage
+from take_view import ver002
 from take_view.schemas import (
     LabDay,
     LabDaysResponse,
@@ -38,7 +39,7 @@ from take_view.schemas import (
 
 # v2 adds policy/ and context.json. Sensor rows stay readable by the v1 parser.
 # sim_play_v1 is an Isaac Lab playback. It lives under sim/ and has no sensor file.
-SUPPORTED_FORMATS = frozenset({"core_take_v1", "core_take_v2", "sim_play_v1"})
+SUPPORTED_FORMATS = frozenset({ver002.FORMAT, "core_take_v1", "core_take_v2", "sim_play_v1"})
 FORMAT_ID = "core_take_v1"
 JOINT_COUNT = 10
 
@@ -57,13 +58,13 @@ JOINT_NAMES: tuple[str, ...] = (
 )
 
 # Per-sample arrays indexed by joint. Global fields do not need a joint.
-PER_JOINT_FIELDS = frozenset({"cmd", "corr", "raw", "unwrap", "amp", "watt", "volt"})
+PER_JOINT_FIELDS = frozenset({*ver002.JOINT, "cmd", "corr", "raw", "unwrap", "amp", "watt", "volt"})
 GLOBAL_FIELDS = frozenset({"foot_force_kg", "foot_left_force_kg"})
 SERIES_FIELDS = PER_JOINT_FIELDS | GLOBAL_FIELDS
 
 _DAY_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 # 004_120252 after numbering, or 095959 from before numbering started.
-_TAKE_RE = re.compile(r"^(?:\d{3}_\d{6}|\d{6})$")
+_TAKE_RE = re.compile(r"^(?:\d{3,}_\d{6}|\d{6})$")
 _PART_RE = re.compile(r"part-(\d+)")
 _EVENT_RE = re.compile(r"^(\S+)\s{2,}(.*)$")
 
@@ -128,7 +129,14 @@ def list_takes(day: str) -> LabTakesResponse:
     takes: list[LabTakeMeta] = []
     for folder in folders:
         for path in _iter_take_dirs(folder):
-            takes.append(_load_meta(day, path))
+            try:
+                takes.append(_load_meta(day, path))
+            except (LabError, ValueError, TypeError, AttributeError, OverflowError):
+                if path.parents[3].name != "experiments":
+                    raise
+                # One incomplete cloud sync must not block other experiments.
+                takes.append(LabTakeMeta(day=day, take_id=path.name, supported=False,
+                                         notes="メタデータを読めません。同期状態を確認してください。"))
     takes.sort(key=lambda item: (item.started_unix is not None, item.started_unix or 0.0), reverse=True)
     return LabTakesResponse(day=day, takes=takes)
 
@@ -172,7 +180,7 @@ def get_series(
         if isinstance(sample.get("t"), (int, float)) and not isinstance(sample.get("t"), bool)
     ]
     reduced, downsampled = _downsample(rows, max_points)
-    origin = reduced[0]["t"] if reduced else 0.0
+    origin = meta.started_unix if meta.format_id == ver002.FORMAT else (reduced[0]["t"] if reduced else 0.0)
     points = [
         LabSeriesPoint(
             t=float(row["t"]),
@@ -247,10 +255,17 @@ def _root() -> Path:
         from take_view.public_catalog import CACHE_ROOT
 
         return CACHE_ROOT.resolve()
+    if _source() == "ssd":
+        root = _archive_from_storage(True)
+        if root is None:
+            raise LabError(404, ERR_NOT_FOUND)
+        return root.resolve()
     return lab_experiments_root().resolve()
 
 
 def _iter_day_dirs(root: Path) -> Iterator[tuple[str, Path]]:
+    if not root.is_dir():
+        return
     for year in root.iterdir():
         if not year.is_dir() or not _digits(year.name, 4):
             continue
@@ -274,6 +289,14 @@ def _is_take(path: Path) -> bool:
     """A take folder. Playbacks may have context.json and policy/ before meta.json exists."""
     if not path.is_dir() or not _TAKE_RE.match(path.name):
         return False
+    if path.parents[3].name == "experiments":
+        try:
+            ver002.check_tree(path / "meta.json")
+            ver002.check_tree(path / "manifest.json")
+        except (ValueError, OSError):
+            return False
+        if not (path / "manifest.json").is_file():
+            return False
     if (path / "meta.json").is_file():
         return True
     return (path / "context.json").is_file() and (path / "policy").is_dir()
@@ -282,6 +305,10 @@ def _is_take(path: Path) -> bool:
 def _storage_roots(root: Path) -> list[Path]:
     """Lab root, plus root/sim when that archive is present."""
     roots = [root]
+    experiments = root / "experiments"
+    if _source() != "public" and experiments.is_dir():
+        _jail(root, experiments.resolve())
+        roots.append(experiments)
     sim = root / "sim"
     if sim.is_dir():
         roots.append(sim)
@@ -375,7 +402,7 @@ def _load_meta(day: str, take_dir: Path) -> LabTakeMeta:
             meta.take_id = take_dir.name
         # The directory decides robot vs sim. A playback copied under sim/ stays sim.
         meta.side = side
-        if not meta.name:
+        if not meta.name and meta.format_id != ver002.FORMAT:
             meta.name = _experiment_of(take_dir)
         if side == "sim" and not meta.notes and meta.name:
             meta.notes = meta.name
@@ -386,12 +413,24 @@ def _load_meta(day: str, take_dir: Path) -> LabTakeMeta:
 def _meta_from_file(day: str, path: Path, folder_name: str) -> LabTakeMeta:
     raw = _read_json_object(path)
     format_id = _text(raw.get("format_id"))
+    if format_id == ver002.FORMAT:
+        if not isinstance(raw.get("counts"), dict) or type(raw.get("duration_ns")) is not int:
+            raise LabError(422, "記録件数または時間を確認できません")
+        started = parse_iso(_text(raw.get("started_at")) or "")
+        ended = parse_iso(_text(raw.get("ended_at")) or "")
+        raw.update(started_unix=started.timestamp() if started else None,
+                   ended_unix=ended.timestamp() if ended else None,
+                   day_index=int(folder_name.split("_")[0]),
+                   sample_count=(raw.get("counts") or {}).get("telemetry"),
+                   stop_reason=raw.get("reason"),
+                   duration_sec=raw.get("duration_ns", 0) / 1e9)
     open_parts = raw.get("open_parts")
     parts = [str(item) for item in open_parts] if isinstance(open_parts, list) else []
     return LabTakeMeta(
         day=day,
         take_id=folder_name,
         format_id=format_id,
+        experiment_id=_text(raw.get("experiment_id")), dropped=_int_or_none(raw.get("dropped")),
         side=_side_text(raw.get("side")),
         name=_text(raw.get("name")),
         day_index=_int_or_none(raw.get("day_index")),
@@ -530,7 +569,9 @@ def _summarize(take_dir: Path) -> dict[str, Any]:
     sensors = take_dir / "sensors"
     paths = part_paths(sensors, ".jsonl") if sensors.is_dir() else []
     parts_read = len(paths)
-    for sample in _iter_rows(paths):
+    if _new_format(take_dir):
+        parts_read = 1
+    for sample in _iter_sensor_rows(take_dir):
         sample_count += 1
         if sample.get("overrun") is True:
             overrun_count += 1
@@ -698,6 +739,11 @@ def _clean_fields(fields: list[str]) -> list[str]:
 
 
 def _iter_sensor_rows(take_dir: Path) -> Iterator[dict[str, Any]]:
+    if _new_format(take_dir):
+        columns = _verified(take_dir)
+        for _, _, seconds, data in ver002.records(take_dir, "telemetry"):
+            yield ver002.project(data, columns.t0 + seconds)
+        return
     sensors = take_dir / "sensors"
     if not sensors.is_dir():
         return
@@ -705,6 +751,12 @@ def _iter_sensor_rows(take_dir: Path) -> Iterator[dict[str, Any]]:
 
 
 def iter_event_lines(take_dir: Path) -> Iterator[str]:
+    if _new_format(take_dir):
+        columns = _verified(take_dir)
+        for _, _, seconds, data in ver002.records(take_dir, "events"):
+            stamp = datetime.fromtimestamp(columns.t0 + seconds, timezone.utc).isoformat()
+            yield stamp + "  " + (data.get("message") or json.dumps(data, ensure_ascii=False))
+        return
     events = take_dir / "events"
     if not events.is_dir():
         return
@@ -840,3 +892,16 @@ def _as_float_or_none(value: Any) -> float | None:
     if isinstance(value, float):
         return value
     return None
+
+
+def _new_format(folder):
+    meta = _read_json_optional(folder / "meta.json")
+    return bool(meta and meta.get("format_id") == ver002.FORMAT)
+
+
+def _verified(folder):
+    from take_view.lab_columns import load_columns
+    try:
+        return load_columns(folder, [], ver002_format=True)
+    except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, OverflowError) as exc:
+        raise LabError(422, "実験ファイルの検証に失敗しました。同期完了後に再読込するかSSD原本を確認してください。") from exc

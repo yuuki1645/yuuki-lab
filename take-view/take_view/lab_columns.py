@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Columnar, cached view of one take's sensor rows.
 
-The jsonl parts on the NAS stay the record. Parsing ~40 MB of JSON on every
+The archived jsonl parts stay the record. Parsing ~40 MB of JSON on every
 chart request would be slow, so each take is parsed once into compact typed
 arrays (``array.array``) and kept in a small LRU keyed by the part files'
 size and mtime. A take that is still recording gets re-parsed as soon as a
@@ -194,6 +194,7 @@ def parse_channel(channel: str) -> tuple[str, int | None, str]:
     the take has no policy file. Those channels then come back as gaps,
     so a v1 take does not 400 on a v2 chart request.
     """
+    from take_view.ver002 import JOINT, SYSTEM, FOOT
     match = _CHANNEL_RE.match(channel)
     if not match:
         raise ChannelError(channel)
@@ -201,7 +202,7 @@ def parse_channel(channel: str) -> tuple[str, int | None, str]:
     if joint_text is not None:
         joint = int(joint_text)
         allowed = JOINT_FLOAT_FIELDS + JOINT_FLAG_FIELDS + JOINT_INT_FIELDS + JOINT_DERIVED_FIELDS
-        if joint >= JOINT_COUNT or field not in allowed:
+        if joint >= JOINT_COUNT or field not in allowed + JOINT:
             raise ChannelError(channel)
         return "joint", joint, field
     if policy_text is not None:
@@ -210,7 +211,7 @@ def parse_channel(channel: str) -> tuple[str, int | None, str]:
             raise ChannelError(channel)
         return "p", joint, field
     if sys_scope is not None:
-        if field not in SYS_FLOAT_FIELDS + SYS_OTHER_FIELDS:
+        if field not in SYS_FLOAT_FIELDS + SYS_OTHER_FIELDS + SYSTEM:
             raise ChannelError(channel)
         return "sys", None, field
     if pad_scope is not None:
@@ -229,7 +230,7 @@ def parse_channel(channel: str) -> tuple[str, int | None, str]:
         if field not in PF_FIELDS:
             raise ChannelError(channel)
         return "pf", None, field
-    if field not in FOOT_FIELDS:
+    if field not in FOOT_FIELDS + FOOT:
         raise ChannelError(channel)
     return str(foot_scope), None, field
 
@@ -309,6 +310,7 @@ class TakeColumns:
         self.part_prefix = "sensors"
         # True when the rows below were adopted from policy/ and the chart
         # axis is cumulative t_period_us, not wall-clock gaps.
+        self.origin = self.end_offset = None
         self.sim_clock = False
         self._sim_off: array | None = None
         # Row identity and where it came from on disk.
@@ -379,6 +381,8 @@ class TakeColumns:
     @property
     def t0(self) -> float:
         """UNIX seconds of the first row. Every offset is relative to this."""
+        if self.origin is not None:
+            return self.origin
         return self.t[0] if self.t else 0.0
 
     @property
@@ -408,11 +412,15 @@ class TakeColumns:
     @property
     def duration(self) -> float:
         offsets = self.t_off
+        if self.end_offset is not None:
+            return self.end_offset
         return offsets[-1] if offsets else 0.0
 
     def location(self, index: int) -> tuple[str, int]:
         """(``sensors/part-NNN.jsonl``, 1-based line number) of a row."""
         path = self.paths[self.part[index]]
+        if not self.part_prefix:
+            return path.name, int(self.line[index])
         return f"{self.part_prefix}/{path.name}", int(self.line[index])
 
     def read_line(self, index: int) -> str | None:
@@ -445,6 +453,10 @@ class TakeColumns:
         if cached is not None:
             return cached
         scope, joint, field = parse_channel(channel)
+        from take_view.ver002 import JOINT, SYSTEM, FOOT
+        if self.origin is None and ((scope == "joint" and field in JOINT) or
+                (scope == "sys" and field in SYSTEM) or (scope in FEET and field in FOOT)):
+            return array("d", [NAN]) * self.n
         if scope == "joint":
             assert joint is not None
             out = self._joint_values(joint, field)
@@ -474,6 +486,8 @@ class TakeColumns:
             cmd = self.joint_float["cmd"][joint]
             corr = self.joint_float["corr"][joint]
             return array("d", (c - m if not (math.isnan(c) or math.isnan(m)) else NAN for c, m in zip(corr, cmd)))
+        if field == "out" and self.origin is not None:
+            return self.values(f"j{joint}.torque")
         if field == "out":
             # Is the PWM for this axis enabled in this cycle.
             bit = 1 << joint
@@ -516,6 +530,8 @@ class TakeColumns:
         if field == "seq_gap":
             # Firmware cycles lost between two received rows. 0 is healthy,
             # negative means the counter went backwards (restart).
+            if self.origin is not None:
+                return _diff(self.seq, lambda a, b: float(b - a - 1 + (2**32 if a - b > 2**31 else 0)))
             return _diff(self.seq, lambda a, b: float(b - a - 1))
         # dt_ms: receive interval on the PC.
         out = array("d", [NAN] if self.t else [])
@@ -835,14 +851,15 @@ def _part_signature(kind: str, folder: Path) -> list[tuple[Any, ...]]:
     return signature
 
 
-def load_columns(take_dir: Path, part_paths: list[Path]) -> TakeColumns:
+def load_columns(take_dir: Path, part_paths: list[Path], *, ver002_format=False) -> TakeColumns:
     """Parsed columns for a take, reusing the cache while files are unchanged.
 
     ``part_paths`` is the sensor list the caller already resolved. The
     signature also covers ``gamepad/``, so a pad file that appears while
     a take is still recording is parsed on the next request.
     """
-    signature = _part_signature("sensors", take_dir / "sensors")
+    from take_view import ver002
+    signature = ver002.signature(take_dir) if ver002_format else _part_signature("sensors", take_dir / "sensors")
     # Prefer the caller's list when the sensors directory listing raced,
     # but still key off the files that will actually be read.
     if not signature:
@@ -871,7 +888,7 @@ def load_columns(take_dir: Path, part_paths: list[Path]) -> TakeColumns:
             return hit[1]
         # Parsing under the lock keeps two tabs from parsing the same take
         # twice. Other takes wait a few seconds at most.
-        columns = _parse(part_paths, take_dir / "sensors")
+        columns = ver002.load(take_dir) if ver002_format else _parse(part_paths, take_dir / "sensors")
         _CACHE[key] = (sig, columns)
         _CACHE.move_to_end(key)
         while len(_CACHE) > _CACHE_MAX:

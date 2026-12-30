@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Lab experiment reads. Files stay on the NAS; this API does not write them."""
+"""Lab experiment reads. Files stay in the archive; this API does not write them."""
 
 from collections.abc import AsyncIterator
 from typing import Any, NoReturn
@@ -7,7 +7,7 @@ from typing import Any, NoReturn
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from take_view.config import storage_configured
+from take_view.config import storage_configured, _archive_from_storage
 from take_view.schemas import (
     LabDaysResponse,
     LabEventsResponse,
@@ -27,8 +27,10 @@ async def bind_source(source: str = Query("local")) -> AsyncIterator[None]:
     one worker thread and reset it in another.
     Omitted source stays local, which is what the existing tests call.
     """
-    if source not in ("local", "public"):
-        raise HTTPException(status_code=400, detail="source は public か local です")
+    if source == "ssd" and _archive_from_storage(True) is None:
+        raise HTTPException(status_code=404, detail="SSD保存先が未設定です")
+    if source not in ("local", "public", "ssd"):
+        raise HTTPException(status_code=400, detail="source は public / local / ssd です")
     token = set_current(source)
     try:
         yield
@@ -61,7 +63,8 @@ def _json(payload: dict[str, Any]) -> JSONResponse:
 def read_sources() -> dict[str, bool | str]:
     """Whether this PC may read the private archive, and which tab opens first."""
     local = storage_configured()
-    return {"public": True, "local": local, "default": "local" if local else "public"}
+    ssd = _archive_from_storage(True) if local else None
+    return {"public": True, "local": local, "ssd": bool(ssd and ssd != _archive_from_storage()), "default": "local" if local else "public"}
 
 
 @router.get("/days", response_model=LabDaysResponse)

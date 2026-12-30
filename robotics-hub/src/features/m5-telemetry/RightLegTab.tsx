@@ -204,7 +204,7 @@ export function RightLegTab({
                     liveHardware={physical && sweepLive}
                     feedback={frame?.rs485_nodes?.find(n => n.kind === "servo" && n.ch === j.ch)}
                     routeLabel={`${min}° … ${max}°${status}`}
-                    cmd={physicalEnabled ? physicalControl?.targets[j.ch] ?? frame?.cmd?.[j.ch] : frame?.cmd?.[j.ch]}
+                    cmd={physicalEnabled ? physicalControl?.targets[j.ch] : frame?.cmd?.[j.ch]}
                     corr={frame?.corr?.[j.ch]}
                     historyCmd={history.map(h => h.cmd[j.ch])}
                     historyCorr={history.map(h => h.corr[j.ch])}
@@ -220,9 +220,15 @@ export function RightLegTab({
                     inactive={!live}
                     policyOwned={remoteOwned && live}
                     corrLabel={corrLabel}
-                    disabled={!(physicalEnabled || enabled) || !live}
+                    disabled={!live || (physical ? !physicalEnabled || torque !== 1 : !enabled)}
                     onSelect={() => setSelected(j.id)}
-                    onCommand={(deg) => { if (physicalEnabled) physicalControl?.onTarget(j.ch,deg); else if (enabled) send({ op: "joint", model: MANUAL_MODEL, ch: j.ch, deg }); }}
+                    onCommand={(deg) => {
+                      if (physical) {
+                        if (physicalEnabled && torque === 1) physicalControl?.onTarget(j.ch, deg);
+                      } else if (enabled) {
+                        send({ op: "joint", model: MANUAL_MODEL, ch: j.ch, deg });
+                      }
+                    }}
                   />
                 );
               })}

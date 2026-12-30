@@ -195,7 +195,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       <button type="button" className="m5__btn" disabled={!canMove || !single(activeMask)} onClick={()=>{clearTargets();sendAction({op:"plus"});}}>＋約2°</button>
       <button type="button" className="m5__btn m5-right-test__stop" onClick={stop}>停止・トルクOFF{drive?.mode==="fault"&&!drive.unconfirmed?" / 異常解除":""}</button>
     </div>
-    <p className="m5__meta">トルクON後、選択した関節の指令バーをドラッグできます（移動中も更新可）。最大約6°/s · トルク制限設定25% · 指令バーは最終目標、グラフは実際の中間指令。通信断・画面離脱で停止を試みます。</p>
+    <p className="m5__meta">トルクON後、選択した関節の指令バーを左右に相対ドラッグ（10pxで1°、タップでは動かない・移動中も更新可）。最大約6°/s · トルク制限設定25% · 指令バーは最終目標、グラフは実際の中間指令。通信断・画面離脱で停止を試みます。</p>
     {drive?.fault && drive.fault!=="none" && <div className="m5__error">{drive.fault_ch!=null?jointList(1 << drive.fault_ch) + " · ":""}{faultMessage(drive)}</div>}
     {drive?.unconfirmed ? <div className="m5__error" role="alert">トルクOFF未確認 — 電源を遮断してください。{jointList(drive.unconfirmed)}</div> : null}
     {!state.streaming && <div className="m5__error">駆動状態未確認 — 電源遮断手段を使用してください。</div>}

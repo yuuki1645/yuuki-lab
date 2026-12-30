@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Sparkline, type SparkSeries } from "./Sparkline";
 import {
   BAR_PAD_DEG,
@@ -12,6 +12,7 @@ import {
 } from "./rightLeg";
 
 import type { Ver002Node } from "./ver002Types";
+import { relativeDragTarget, type RelativeDrag } from "./relativeDrag";
 
 type Props = {
   physical?: boolean;
@@ -141,6 +142,25 @@ export function JointTripleBar({
   const trackRef = useRef<HTMLDivElement>(null);
   const dragging = useRef<number | null>(null);
   const moved = useRef(false);
+  const relative = useRef<RelativeDrag | null>(null);
+  const clearDrag = useCallback(() => {
+    const pointerId = dragging.current;
+    dragging.current = null;
+    relative.current = null;
+    moved.current = false;
+    setDrag(null);
+    const el = trackRef.current;
+    if (pointerId !== null && el?.hasPointerCapture(pointerId)) {
+      el.releasePointerCapture(pointerId);
+    }
+  }, []);
+
+  // A drag must never resume when a disabled/hidden bar is re-enabled.
+  // Layout cleanup also runs when the live/replay source changes.
+  useLayoutEffect(() => {
+    if (lockCmd || !hasCmd || !barOn.cmd) clearDrag();
+    return clearDrag;
+  }, [lockCmd, hasCmd, barOn.cmd, liveHardware, clearDrag]);
 
   const thumbX = useCallback(
     (deg: number): number | null => {
@@ -229,11 +249,22 @@ export function JointTripleBar({
             <div
               ref={trackRef}
               className={"m5-bar m5-bar--cmd" + (lockCmd && !policyOwned ? " m5-bar--off" : "")}
+              title={liveHardware ? "相対ドラッグ：10pxで1°、タップのみでは動きません" : undefined}
               onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
                 if (lockCmd || shownCmd == null || dragging.current !== null || !e.isPrimary || e.button !== 0) return;
-                const tx = thumbX(shownCmd);
-                if (tx == null || Math.abs(e.clientX - tx) > THUMB_HIT_PX) return;
+                if (liveHardware) {
+                  // The entire command track is a relative drag surface.
+                  // Start from the current final target, never the touch location.
+                  if (!Number.isFinite(e.clientX)) return;
+                  relative.current = {
+                    pointerId: e.pointerId, startX: e.clientX,
+                    startDeg: shownCmd, lastDeg: shownCmd,
+                  };
+                } else {
+                  const tx = thumbX(shownCmd);
+                  if (tx == null || Math.abs(e.clientX - tx) > THUMB_HIT_PX) return;
+                }
                 e.currentTarget.setPointerCapture(e.pointerId);
                 e.preventDefault();
                 dragging.current = e.pointerId;
@@ -243,24 +274,33 @@ export function JointTripleBar({
               }}
               onPointerMove={(e) => {
                 if (lockCmd || dragging.current !== e.pointerId) return;
-                moved.current = true;
-                applyX(e.clientX);
+                if (liveHardware) {
+                  const session = relative.current;
+                  if (!session || session.pointerId !== e.pointerId) return;
+                  const deg = relativeDragTarget(session, e.clientX, angleMin, angleMax);
+                  if (deg == null) return;
+                  session.lastDeg = deg;
+                  setDrag(deg);
+                  onCommand(deg);
+                } else {
+                  moved.current = true;
+                  applyX(e.clientX);
+                }
               }}
               onPointerUp={(e) => {
                 if (dragging.current !== e.pointerId) return;
-                if (!lockCmd && moved.current) applyX(e.clientX);
-                dragging.current = null;
-                setDrag(null);
+                // Releasing a real robot bar keeps the last submitted target.
+                // Do not send another target from a pointer-up coordinate.
+                if (!liveHardware && !lockCmd && moved.current) applyX(e.clientX);
+                clearDrag();
               }}
               onPointerCancel={(e) => {
                 if (dragging.current !== e.pointerId) return;
-                dragging.current = null;
-                setDrag(null);
+                clearDrag();
               }}
               onLostPointerCapture={(e) => {
                 if (dragging.current !== e.pointerId) return;
-                dragging.current = null;
-                setDrag(null);
+                clearDrag();
               }}
             >
               <i

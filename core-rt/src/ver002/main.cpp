@@ -1,5 +1,5 @@
 /**
- * Ver_002 CoreS3 direct RS485 commissioning, USB v19 (default) or opt-in v20.
+ * Ver_002 CoreS3 direct RS485 commissioning, USB v20.
  * PORT.B U094: UART1 RX=G8, TX=G9. Loop owns RS485; USB task owns Serial.
  * Only the RS485 loop may control servo SRAM; no EEPROM or CAN.
  */
@@ -14,17 +14,11 @@
 
 namespace u = ver002_usb;
 static HardwareSerial gBus(1);
-#ifdef VER002_USB_V20
 #include "v20_transport.hpp"
 namespace wire = transport20;
 static wire::MeasuredBus gFt;
 static wire::Timing gTiming{};
-static joint_control::Inbox<wire::verified> gInbox;
-#else
-namespace wire = ver002_usb;
-static FtBus gFt;
-static right_test::Inbox gInbox;
-#endif
+static joint_control::Inbox gInbox;
 static u::BusState gBusState = u::BusState::GroveError;
 static uint32_t gBootId;
 static constexpr int kRxPin = 8;
@@ -35,20 +29,13 @@ static bool gHasSample = false;
 static portMUX_TYPE gControlLock = portMUX_INITIALIZER_UNLOCKED;
 static bool leaseValid();
 static uint32_t clockMs() { return millis(); }
-#ifdef VER002_USB_V20
-static joint_control::Controller<wire::MeasuredBus,decltype(&leaseValid),decltype(&clockMs),
-                                 wire::verified> gDrive(gFt,leaseValid,clockMs);
-#else
-static right_test::Controller<FtBus,decltype(&leaseValid),decltype(&clockMs)> gDrive(gFt,leaseValid,clockMs);
-#endif
+static joint_control::Controller<wire::MeasuredBus,decltype(&leaseValid),decltype(&clockMs)> gDrive(gFt,leaseValid,clockMs);
 
 static bool leaseValid() {
     portENTER_CRITICAL(&gControlLock);
     bool valid = gInbox.valid(millis());
-#ifdef VER002_USB_V20
     if (gInbox.pending && gInbox.command.op==uint8_t(u::Op::Stop))
         gDrive.stopRequested(gInbox.stopAt);
-#endif
     portEXIT_CRITICAL(&gControlLock);
     return valid;
 }
@@ -135,16 +122,12 @@ static void usbTask(void*) {
             }
         if (active) {
             wire::Snapshot snap{};
-#ifdef VER002_USB_V20
             wire::Timing timing{};
-#endif
             bool hasSample;
             portENTER_CRITICAL(&gSnapshotLock);
             hasSample = gHasSample;
             if (hasSample) snap = gSnapshot;
-#ifdef VER002_USB_V20
             timing = gTiming;
-#endif
             portEXIT_CRITICAL(&gSnapshotLock);
             if (hasSample && uint32_t(now - snap.uptime_ms) < u::kHeartbeatTimeoutMs &&
                 (!sent || snap.seq != lastSeq)) {
@@ -155,9 +138,7 @@ static void usbTask(void*) {
                 lastSeq = snap.seq;
                 sent = true;
                 if (!sendUsb(u::kSnapshot, &snap, sizeof(snap))) ++drops;
-#ifdef VER002_USB_V20
                 else sendUsb(wire::kTiming,&timing,sizeof(timing));
-#endif
             }
         }
         vTaskDelay(pdMS_TO_TICKS(2));
@@ -201,13 +182,10 @@ void loop() {
     snap.period_us = havePrevious ? uint32_t(start - previous) : 0;
     previous = start;
     havePrevious = true;
-#ifdef VER002_USB_V20
     uint32_t sampled[ver002::kJointCount]{};
-#endif
     const auto activeMask = gDrive.pollMask();
     for (size_t i = 0; i < ver002::kNodeCount; ++i) {
         const auto& node = ver002::kNodes[i];
-#ifdef VER002_USB_V20
         // Safety reads precede telemetry. Check lease and service due steps
         // between lower-priority transactions, including the two foot reads.
         ver002::ProbeResult result(ver002::ProbeStatus::InvalidReply);
@@ -216,22 +194,8 @@ void loop() {
         } else if (!gDrive.cached(i,result,sampled[i])) {
             result=ver002::probe(gFt,node);
             sampled[i]=millis();
-            if (wire::verified) gDrive.observeIdle(i,result);
+            gDrive.observeIdle(i,result);
         }
-#else
-        if (activeMask && node.kind == ver002::Kind::Servo && i >= 5) {
-            snap.nodes[i].id = node.id;
-            snap.nodes[i].status = uint8_t(u::NodeStatus::NotPolled);
-            snap.nodes[i].raw = u::kNoPosition;
-            continue;
-        }
-        const auto result = node.kind == ver002::Kind::Foot
-            ? ver002::probeFoot(gFt, node, snap.feet[node.channel], [] { gDrive.service(); })
-            : ver002::probe(gFt, node);
-        // During an active sweep the controller also checks its own fresh
-        // feedback. Keep left servos out of the active sweep; feet are read-only.
-        if (i < 5 && !(activeMask & (1u << i))) gDrive.observeIdle(i, result);
-#endif
         const auto status = nodeStatus(result.status);
         auto& sample = snap.nodes[i];
         sample.id = node.id;
@@ -250,12 +214,8 @@ void loop() {
             sample.moving = result.moving;
             sample.servo_status = result.servo_status;
         }
-#ifdef VER002_USB_V20
         if (i>=ver002::kJointCount || !(activeMask & (1u<<i))) gDrive.step();
         else gDrive.service();
-#else
-        gDrive.service();
-#endif
         yield();
     }
     snap.drive = gDrive.state;
@@ -263,14 +223,12 @@ void loop() {
     snap.scan_us = uint32_t(micros() - start);
     portENTER_CRITICAL(&gSnapshotLock);
     gSnapshot = snap;
-#ifdef VER002_USB_V20
     gTiming={wire::kVersion,gBootId,snap.seq,gDrive.periodMs,gDrive.peakPeriodMs,
-             gFt.failures,gFt.maxUs,gDrive.stopMs,wire::verified,{}};
+             gFt.failures,gFt.maxUs,gDrive.stopMs,0,{}};
     for (size_t i=0;i<ver002::kJointCount;++i) {
         const auto age=uint32_t(snap.uptime_ms-sampled[i]);
         gTiming.ageMs[i]=age>65535 ? 65535 : uint16_t(age);
     }
-#endif
     gHasSample = true;
     portEXIT_CRITICAL(&gSnapshotLock);
     delay(activeMask ? 5 : 50);

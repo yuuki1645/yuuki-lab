@@ -13,7 +13,7 @@
 
 - **モーションエディタ** — タイムライン・キーフレーム編集。再生先は MuJoCo（旧スタンドアロン `motion-editor-react-ts` 系から統合）
 - **ポーズエディタ** — メモ風スケッチで脚関節をドラッグし、論理角を MuJoCo へ送る
-- **実機テレメトリ（M5）** — CoreS3 の [USB ver 19](../docs/ver002_usb.md) を :8794 へ中継。従来の脚部モニター、10軸の角度と電源、左右足圧、通信診断、記録・再生、カメラを使用。
+- **実機テレメトリ（M5）** — CoreS3 の [USB ver 20](../docs/ver002_usb.md) を :8794 へ中継。従来の脚部モニター、10軸の角度と電源、左右足圧、通信診断、記録・再生、カメラを使用。
 - **学習テレメトリ** — mujoco_rl_sim 学習プロセスの Socket.IO（`/training-telemetry`、既定 :8791）
 - **データビュワー** — CSV + 動画の同期表示（`/data-viewer`）。YouTube 紹介用・既存形式。**変更は最小限**
 - **ラボデータビュワー** — robot-recorder の実験／take を `format_id` 別サブビュワーで表示（`/lab-data-viewer`）
@@ -21,9 +21,9 @@
 - **Isaac 学習進捗** — [isaac-lab](../isaac-lab/) の RSL-RL TensorBoard ログ（`/isaac-rl-log`、API 既定 :8792）
 - **実機カメラ** — メインPCの [robot-recorder](../robot-recorder/)（MJPEG ライブ + 実験フォルダへの記録、既定 :8766）（`/live-capture`）
 
-## 現行 Ver_002 実機（USB ver 19・通常は読み取り専用）
+## 現行 Ver_002 実機（USB ver 20・両脚10軸）
 
-[USB ver 19 の仕様・実機起動手順](../docs/ver002_usb.md)。CoreS3 に新しい `ver002` を書き込み、旧自動USB監視、シリアルモニタ、既存ブリッジ を終了してから起動します。
+[USB ver 20 の仕様・実機起動手順](../docs/ver002_usb.md)。CoreS3 に新しい `ver002` を書き込み、旧自動USB監視、シリアルモニタ、既存ブリッジ を終了してから起動します。
 
 ```powershell
 # robotics-hub で実行（初回は npm ci と link/host/requirements.txt）
@@ -31,7 +31,7 @@ $env:VER002_SERIAL_PORT = "COM10" # pio device list の CoreS3 に置換
 npm run dev:ver002
 ```
 
-[実機テレメトリ（M5） Ver_002](http://localhost:5173/m5-telemetry?source=ver002) に12機器の応答、10軸の論理角・電圧・電流・温度、左右足圧4点の推定kg・合計・圧力中心と通信診断を表示。記録／再生とカメラも利用できます。Isaac は source=isaac。右脚動作確認は `VER002_ENABLE_RIGHT_TEST=1` で明示的に有効化できる（[手順と制限](../docs/ver002_usb.md#右脚の初期動作確認任意)）。左脚駆動・IMU は未実装。
+[実機テレメトリ（M5） Ver_002](http://localhost:5173/m5-telemetry?source=ver002) に12機器の応答、10軸の論理角・電圧・電流・温度、左右足圧4点の推定kg・合計・圧力中心と通信診断を表示。記録／再生とカメラも利用できます。Isaac は source=isaac。「脚」から両脚10軸を選択できます（[手順と制限](../docs/ver002_joint_control_v20.md)）。IMU は未実装。
 
 ## 前提
 
@@ -91,7 +91,7 @@ npx vite --host 0.0.0.0 --port 5173
 
 別端末のブラウザでは、起動ログに出る **Network** の URL（例: `http://192.168.x.x:5173`）を開くか、開発 PC の LAN IP を確認して `http://<そのIP>:5173` でアクセスします。
 
-**テレメトリについて:** 実機は **実機テレメトリ（M5）**（`/m5-telemetry`、CoreS3 の USB を [link/host/ver002_bridge.py](../link/host/ver002_bridge.py) が :8794 で中継）です。足裏は識別状態のみ表示します。学習は **学習テレメトリ**（`/training-telemetry`）です。M5 画面は iPad から **Windows PC の LAN IP:5173** で開きます。学習ストリームの接続先は `getTrainingTelemetrySocketUrl()`（`src/shared/constants.ts`）。既定は **`http://<ブラウザの hostname>:8791`**（各 exp の `train.py` / `config.TELEMETRY_PORT`）。別マシンで学習するときは **`VITE_TELEMETRY_SOCKET_URL`**（旧: `VITE_RL_TELEMETRY_SOCKET_URL`）を指定してください。旧 URL **`/rl-telemetry`** は学習へリダイレクトされます。
+**テレメトリについて:** 実機は **実機テレメトリ（M5）**（`/m5-telemetry`、CoreS3 の USB を [link/host/ver002_bridge.py](../link/host/ver002_bridge.py) が :8794 で中継）です。左右の足圧も表示します。学習は **学習テレメトリ**（`/training-telemetry`）です。M5 画面は iPad から **Windows PC の LAN IP:5173** で開きます。学習ストリームの接続先は `getTrainingTelemetrySocketUrl()`（`src/shared/constants.ts`）。既定は **`http://<ブラウザの hostname>:8791`**（各 exp の `train.py` / `config.TELEMETRY_PORT`）。別マシンで学習するときは **`VITE_TELEMETRY_SOCKET_URL`**（旧: `VITE_RL_TELEMETRY_SOCKET_URL`）を指定してください。旧 URL **`/rl-telemetry`** は学習へリダイレクトされます。
 
 以前のラズパイ制御と Pico の足圧は、いまのファイルからは外してある。コードが要るときは git の履歴を見る。
 

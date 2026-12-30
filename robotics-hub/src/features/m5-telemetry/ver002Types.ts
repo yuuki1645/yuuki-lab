@@ -32,13 +32,13 @@ export type Ver002Drive = {
   fault_ch: number | null;
   targets: Array<number | null>;
 };
-export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; confirmed?: boolean; ch?: number; deg?: number };
+export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; ch?: number; deg?: number };
 export type DriveReply = { ok: boolean; error?: string };
 
 export type Ver002Timing = {
   boot_id: number; seq: number; control_ms: number; peak_control_ms: number;
   bus_failures: number; peak_transaction_us: number; stop_ms: number | null;
-  verified: number; age_ms: number[];
+  age_ms: number[];
 };
 
 export type Ver002State = {

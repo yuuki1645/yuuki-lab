@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""CoreS3 USB v19/v20 bridge -> Robotics Hub, Socket.IO :8794.
+"""CoreS3 USB v20 bridge -> Robotics Hub, Socket.IO :8794.
 
-This is the only process opening the selected COM port. Right-leg commissioning is opt-in, with direct access from a private LAN. Recording commands act on PC disk only.
+This is the only process opening the selected COM port. Joint selection is local to the Hub on a private LAN. Recording commands act on PC disk only.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def control_origin_allowed(peer, origin):
 class Session:
     """USB session state machine, independent of pyserial and Socket.IO."""
 
-    def __init__(self, port, clock=time.monotonic, control_enabled=False, *, use_v20=False):
+    def __init__(self, port, clock=time.monotonic, control_enabled=False, *, use_v20=True):
         self.wire = v20 if use_v20 else proto
         self.limits = v20.LIMITS if use_v20 else RIGHT_LIMITS
         self.port = port
@@ -128,15 +128,6 @@ class Session:
                 now - self.sample_at < 1.0 and self.last_ack is not None and
                 now - self.last_ack < STALE_SECONDS)
 
-    def _v20_ready(self, mask, now):
-        if (not self.can_drive or not self.timing or self.timing["seq"] != self.sample["seq"]
-                or type(mask) is not int or not 0 < mask <= v20.ALL
-                or mask & ~self.timing["verified"]):
-            return False
-        elapsed_ms = 1000 * (now - self.sample_at)
-        return all(age + elapsed_ms < v20.MAX_AGE_MS
-                   for i, age in enumerate(self.timing["age_ms"]) if mask & (1 << i))
-
     def request_control(self, sid, body):
         """Validated, single-owner, no offline/queued motion. Caller holds lock."""
         now = self.clock()
@@ -155,17 +146,13 @@ class Session:
             self._stop_drive()
             return {"ok": False, "error": "操作リース失効"}
         drive = self.sample["drive"]
-        if op == "arm" and self.wire is v20:
-            mask = body.get("mask")
-            if not self._v20_ready(mask, now):
-                return {"ok": False, "error": "実機で許可された軸と最新の監視情報が必要です"}
         if op == "arm":
             mask = body.get("mask")
             if self.wire is v20 and any(n["status"] == "ok" and n["torque"]
                                         for n in self.sample["nodes"][:10]):
                 return {"ok": False, "error": "トルクONを検出しました"}
             if (type(mask) is not int or (self.wire is proto and mask not in (1,2,4,8,16,31)) or
-                body.get("confirmed") is not True or self.owner or self.control_queue or
+                (self.wire is v20 and not 0 < mask <= v20.ALL) or self.owner or self.control_queue or
                 self.control_pending or self.stop_id is not None or
                 drive["mode"] != "idle" or drive["unconfirmed"]):
                 return {"ok": False, "error": "駆動開始条件を満たしていません"}
@@ -226,9 +213,6 @@ class Session:
         if self.owner and (now - self.owner_at >= 0.65 or not self._drive_fresh(now) or
                            (self.control_pending and now - self.control_pending[1] >= 1.5)):
             self._stop_drive()
-        if (self.wire is v20 and self.control_queue and self.control_queue[0] == "arm"
-                and not self._v20_ready(self.control_queue[1], now)):
-            self._stop_drive()
         # Stop is highest priority and never waits for a command ACK.
         if self.control_queue and (self.control_queue[0] == "stop" or not self.control_pending):
             op, mask, target = self.control_queue
@@ -273,6 +257,13 @@ class Session:
         now = self.clock()
         for msg, payload in self.parser.feed(data, now):
             try:
+                if (self.wire is v20 and msg in (proto.HELLO, proto.ACK)
+                        and payload and payload[0] == proto.VERSION):
+                    if self.boot is not None:
+                        self._reset_link()
+                    self.error = "USB v19 を検出しました。CoreS3 を最新の ver002 に更新してください"
+                    self.last_sent = now  # keep the normal HELLO retry interval
+                    continue
                 if msg == proto.HELLO:
                     h = self.wire.decode_hello(payload)
                     if self.pending != (proto.HELLO_REQUEST, h["request_id"]):
@@ -284,7 +275,7 @@ class Session:
                     self.last_ack = now
                     self.rtt_ms = (now - self.last_sent) * 1000
                     self.pending = None
-                    self.error = None
+                    self.error = None if self.can_drive else "CoreS3 を最新の ver002 に更新してください"
                     self.event("HELLO: CoreS3 RS485 " + self.bus_state)
                 elif msg == proto.ACK:
                     ack = self.wire.decode_ack(payload)
@@ -441,13 +432,8 @@ def main():
     except ImportError:
         parser.error("Install dependencies: python -m pip install -r link/host/requirements.txt")
 
-    use_v20 = os.environ.get("VER002_USB_VERSION", "19")
-    if use_v20 not in ("19", "20"):
-        parser.error("VER002_USB_VERSION must be 19 or 20")
-    use_v20 = use_v20 == "20"
-    key = "VER002_ENABLE_JOINT_CONTROL" if use_v20 else "VER002_ENABLE_RIGHT_TEST"
-    enabled = not args.console and os.environ.get(key) == "1"
-    session = Session(args.port, control_enabled=enabled, use_v20=use_v20)
+    enabled = not args.console
+    session = Session(args.port, control_enabled=enabled)
     lock = threading.Lock()
     stop = threading.Event()
 

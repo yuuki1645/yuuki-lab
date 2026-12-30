@@ -14,7 +14,7 @@ static bool live=true;
 static uint32_t now=0;
 static bool guard(){return live;}
 static uint32_t ticks(){return now;}
-using Drive=joint_control::Controller<Fake,decltype(&guard),decltype(&ticks),all>;
+using Drive=joint_control::Controller<Fake,decltype(&guard),decltype(&ticks)>;
 struct Bus : Fake {
     Bus() {
         for(unsigned i=0;i<10;++i) { raw[i]=2048; response[i]=true; temp[i]=35; }
@@ -31,7 +31,7 @@ static v::Command cmd(Op op,unsigned mask=0,unsigned id=1) {
 static void masks() {
     Bus locked;
     joint_control::Controller<Fake,decltype(&guard),decltype(&ticks)> safe(locked,guard,ticks);
-    safe.execute(cmd(Op::Arm,all));
+    safe.execute(cmd(Op::Arm,all+1));
     assert(!safe.active() && locked.writes.empty());
     for(unsigned m=0;m<=65535;++m)
         assert(ver002::validMask(m)==(m>0 && m<=all));
@@ -91,7 +91,7 @@ struct TimedBus : Bus {
 };
 static void timing() {
     TimedBus f;
-    joint_control::Controller<TimedBus,decltype(&guard),decltype(&ticks),all> d(f,guard,ticks);
+    joint_control::Controller<TimedBus,decltype(&guard),decltype(&ticks)> d(f,guard,ticks);
     d.execute(cmd(Op::Arm,all));
     assert(d.active());
     auto move=cmd(Op::Target,512);
@@ -148,9 +148,18 @@ int main() {
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    namespace usb = ver002_usb;
+    const auto hello = [](uint8_t type, const void* data, size_t bytes) {
+        assert(type==usb::kHello && bytes==sizeof(usb::Hello));
+        const auto& h=*static_cast<const usb::Hello*>(data);
+        assert(h.version==20 && h.capabilities==58 && h.joints==10 && h.nodes==12);
+        return true;
+    };
+    assert(transport20::dispatch(usb::kHelloRequest,{20,1},42,usb::BusState::Ready,hello,123));
+    assert(!transport20::dispatch(usb::kHelloRequest,{19,1},42,usb::BusState::Ready,hello,123));
     masks(); faults(); timing();
     auto arm=receive(25), batch=receive(43), target=receive(25);
-    joint_control::Inbox<all> box;
+    joint_control::Inbox box;
     box.hello(123); box.cancelled=false;
     assert(!box.accept(arm,41,0));
     assert(box.accept(arm,42,0));

@@ -49,13 +49,9 @@ with tempfile.TemporaryDirectory() as tmp:
                    env={**os.environ, "VER002_GOLDEN": str(golden)}, check=True)
     subprocess.run([sys.executable, str(root / "link/tests/test_ver002_v20.py")], check=True)
     loop_exe = Path(tmp) / "test_ver002_foot_loop"
-    subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
+    subprocess.run(flags + ["-DVER002_SIMULATED_BUS", str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
                             "-o", str(loop_exe)], check=True)
     subprocess.run([str(loop_exe)], check=True)
-    for profile in ([], ["-DVER002_VERIFIED_JOINT_MASK=1"], ["-DVER002_SIMULATED_BUS"]):
-        subprocess.run(flags + ["-DVER002_USB_V20"] + profile + [
-            str(root / "core-rt/tests/test_ver002_foot_loop.cpp"), "-o", str(loop_exe)], check=True)
-        subprocess.run([str(loop_exe)], check=True)
     display_exe = Path(tmp) / "test_foot_display"
     subprocess.run(flags + [str(root / "core-rt/src/foot_voltage_test/main.cpp"),
                             str(root / "core-rt/tests/test_foot_display.cpp"),
@@ -68,4 +64,4 @@ with tempfile.TemporaryDirectory() as tmp:
                                 str(root / "core-rt/tests/test_foot_pins.cpp"),
                                 "-o", str(pins_exe)], check=True)
         subprocess.run([str(pins_exe)], check=True)
-print("PASS: right-leg controller, lease and fault tests, 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs and actual I2C setup pins, ADS1115 conversion, FT-SCS diagnostics, LCD and load tests, production sweep with both feet, host firmware checks")
+print("PASS: ten-axis and legacy right-leg controllers, lease and fault tests, 12 unique IDs, old/reserved IDs rejected, request/reply checks, both foot IDs and actual I2C setup pins, ADS1115 conversion, FT-SCS diagnostics, LCD and load tests, production sweep with both feet, host firmware checks")

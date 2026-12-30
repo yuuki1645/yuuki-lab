@@ -2,13 +2,13 @@
 #include "ver002_usb.hpp"
 #include "ver002_joints.hpp"
 
-// Staged wire contract. No v20 handler is registered on the live v19 port.
+// CoreS3 ten-axis wire contract.
 namespace ver002_v20 {
 using namespace ver002;
 namespace legacy = ver002_usb;
 constexpr uint8_t kVersion = 20;
 constexpr uint8_t kControl = 0xA6, kTargets = 0xA7;
-constexpr uint8_t kJointControl = 16;
+constexpr uint8_t kJointControl = 16, kUnifiedControl = 32; // all ten axes selectable at runtime
 constexpr uint8_t kCapabilities = legacy::kFullFeedback | legacy::kFootFeedback; // read only
 constexpr uint8_t kBatchOp = 8;
 #pragma pack(push,1)

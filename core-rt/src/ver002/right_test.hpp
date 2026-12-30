@@ -2,6 +2,7 @@
 #include <math.h>
 #include "probe.hpp"
 #include "ver002_usb.hpp"
+#include "ver002_joints.hpp"
 
 // Only this class can issue motion writes. A single RS485 owner calls it;
 // input is deliberately not a generic servo/register passthrough.
@@ -20,25 +21,36 @@ constexpr double kRampAcc = 100.0; // counts/s^2
 constexpr unsigned kMaxStep = 4; // max 50ms increment, rounded
 constexpr uint16_t kJog = 22; // ~1.93 degrees
 constexpr uint8_t kModeReg = 33; // SMS position mode = 0 (read only)
-// Rounded INWARD from the centered URDF's right-side revolute limits.
-constexpr uint16_t kMin[] = {1821, 797, 2048, 1821, 1707};
-constexpr uint16_t kMax[] = {2560, 2389, 3527, 3072, 2275};
 inline bool selection(uint8_t mask) {
     return mask && !(mask & ~kRight) && (mask == kRight || !(mask & (mask - 1)));
 }
 inline bool single(uint8_t mask) { return selection(mask) && mask != kRight; }
 inline bool within(unsigned ch, uint16_t raw) {
-    return ch < 5 && raw >= kMin[ch] && raw <= kMax[ch];
+    return ch < 5 && ver002::inRange(ch,raw);
 }
 inline unsigned distance(uint16_t a, uint16_t b) { return a > b ? a-b : b-a; }
+
+// Production profile stays limited to the v19 right-leg command set.
+struct RightProfile {
+    using Request = u::ControlRequest;
+    using State = u::ControlState;
+    using Mask = uint8_t;
+    static constexpr unsigned count = 5;
+    static bool validRequest(const Request& r) { return r.version==u::kVersion; }
+    static bool allowed(Mask m) { return selection(m); }
+    static bool batch(const Request&) { return false; }
+    static void apply(const Request&, State&) {}
+};
 
 // Owned under a critical section by the USB and bus tasks. A new HELLO or
 // STOP invalidates the lease and any pending start. Expiration cannot be
 // reversed by a late lease frame. One mailbox, never a motion queue.
-struct Inbox {
+template<class Profile>
+struct Mailbox {
+    using Request = typename Profile::Request;
     uint32_t session = 0, last = 0, lease = 0;
     bool connected = false, seen = false, live = false, pending = false, cancelled = false;
-    u::ControlRequest command{};
+    Request command{};
     void hello(uint32_t id) {
         session = id; connected = true; seen = false; live = false;
         pending = false; cancelled = true;
@@ -49,8 +61,8 @@ struct Inbox {
         }
         return live && !cancelled;
     }
-    bool accept(const u::ControlRequest& r, uint32_t boot, uint32_t now) {
-        if (!connected || r.version != u::kVersion || r.boot_id != boot || r.session != session ||
+    bool accept(const Request& r, uint32_t boot, uint32_t now) {
+        if (!connected || !Profile::validRequest(r) || r.boot_id != boot || r.session != session ||
             (seen && (uint32_t(r.request_id - last) == 0 || uint32_t(r.request_id - last) >= 0x80000000u)))
             return false;
         valid(now);
@@ -58,11 +70,13 @@ struct Inbox {
         if (op != u::Op::Target && r.target != 0) return false;
         if (op == u::Op::Stop && r.mask == 0) {
             live = false; cancelled = true; command = r; pending = true;
-        } else if (op == u::Op::Arm && !pending && !live && !cancelled && selection(r.mask)) {
+        } else if (op == u::Op::Arm && !pending && !live && !cancelled && Profile::allowed(r.mask)) {
             live = true; lease = now; command = r; pending = true;
         } else if (op == u::Op::Lease && r.mask == 0 && valid(now)) {
             lease = now;
-        } else if (op == u::Op::Target && single(r.mask) && r.target <= 4095 && !pending && valid(now)) {
+        } else if (op == u::Op::Target && Profile::allowed(r.mask) && ver002::singleJoint(r.mask) && r.target <= 4095 && !pending && valid(now)) {
+            command = r; pending = true;
+        } else if (Profile::batch(r) && !pending && valid(now)) {
             command = r; pending = true;
         } else if ((op == u::Op::Zero || op == u::Op::Plus || op == u::Op::Minus) &&
                    r.mask == 0 && !pending && valid(now)) {
@@ -73,21 +87,29 @@ struct Inbox {
     }
 };
 
-template<class Bus, class Guard, class Clock>
+using Inbox = Mailbox<RightProfile>;
+
+template<class Bus, class Guard, class Clock, class Profile=RightProfile>
 class Controller {
+    using Request = typename Profile::Request;
+    using Mask = typename Profile::Mask;
+    static constexpr unsigned count = Profile::count;
+    static bool within(unsigned ch,uint16_t raw) {
+        return ch<count && ver002::inRange(ch,raw);
+    }
 public:
     Controller(Bus& bus, Guard guard, Clock clock) : bus_(bus), guard_(guard), clock_(clock) {
         state.fault_ch = 255;
         clearTargets();
     }
-    u::ControlState state{};
+    typename Profile::State state{};
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving); }
-    uint8_t pollMask() const { return active() ? state.mask : 0; }
+    Mask pollMask() const { return active() ? state.mask : 0; }
     // A CoreS3 reboot may leave a servo holding its last goal. Never adopt
     // that old motion. If idle feedback reports energized torque, turn it off
     // and latch a fault. Unknown/missing devices cannot be guaranteed off.
     void observeIdle(unsigned ch,const ver002::ProbeResult& p) {
-        if (ch<5 && (!active() || !selected(ch)) && p.status==ver002::ProbeStatus::Ok && p.torque) {
+        if (ch<count && (!active() || !selected(ch)) && p.status==ver002::ProbeStatus::Ok && p.torque) {
             state.unconfirmed |= 1u<<ch;
             fail(u::Fault::Feedback,ch);
         }
@@ -96,7 +118,8 @@ public:
         if (active() && !guard_()) fail(u::Fault::Lease);
         if (state.unconfirmed && uint32_t(clock_()-lastOff_) >= 250) off();
     }
-    void execute(const u::ControlRequest& r) {
+    void execute(const Request& r) {
+        if (!Profile::validRequest(r)) return;
         state.request_id = r.request_id;
         auto op = static_cast<u::Op>(r.op);
         if (op == u::Op::Stop) {
@@ -108,25 +131,29 @@ public:
         }
         if (!guard_()) { if (active()) fail(u::Fault::Lease); return; }
         if (op == u::Op::Arm) {
-            if (state.mode != 0 || state.unconfirmed || !selection(r.mask)) return;
+            if (state.mode != 0 || state.unconfirmed || !Profile::allowed(r.mask)) return;
             arm(r.mask);
             return;
         }
         if (!active()) return;
-        if (op == u::Op::Target) {
-            // No arbitrary servo IDs, no unchecked counts, no left-leg writes.
-            if (!single(r.mask) || !(state.mask & r.mask)) return;
-            for (unsigned ch=0; ch<5; ++ch) if (r.mask & (1u<<ch)) {
+        if (Profile::batch(r)) {
+            // Validate the entire set before changing any endpoint.
+            if ((state.mask & r.mask) != r.mask) return;
+            Profile::apply(r,state);
+        } else if (op == u::Op::Target) {
+            if (!ver002::singleJoint(r.mask) || !(state.mask & r.mask)) return;
+            for (unsigned ch=0; ch<count; ++ch) if (r.mask & (1u<<ch)) {
                 if (!within(ch,r.target)) return;
                 state.targets[ch]=r.target;
             }
         } else {
             if (op != u::Op::Zero && op != u::Op::Plus && op != u::Op::Minus) return;
-            if (op != u::Op::Zero && state.mask == kRight) return;
-            for (unsigned ch=0; ch<5; ++ch) if (selected(ch)) {
+            if (op != u::Op::Zero && !ver002::singleJoint(state.mask)) return;
+            for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
                 int target = op == u::Op::Zero ? 2048 :
                     int(state.targets[ch]) + (op == u::Op::Plus ? kJog : -int(kJog));
-                state.targets[ch] = uint16_t(fmax(kMin[ch],fmin(kMax[ch],target)));
+                state.targets[ch] = uint16_t(fmax(ver002::kLegRanges[ch%5].low,
+                    fmin(ver002::kLegRanges[ch%5].high,target)));
             }
         }
         // Retarget during motion without re-arming or resetting the current ramp.
@@ -140,15 +167,15 @@ public:
         if (dt < 25) return;
         lastStep_=now;
         // Check ALL selected feedback before any new motion write.
-        uint16_t actual[5]{};
-        for (unsigned ch=0; ch<5; ++ch) if (selected(ch)) {
+        uint16_t actual[count]{};
+        for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
             auto p = read(ch);
             if (!check(ch,p,true)) return;
             actual[ch]=p.rawPosition;
         }
         const double seconds=fmin(dt,50u)/1000.0;
         bool moving=false;
-        for (unsigned ch=0; ch<5; ++ch) if (selected(ch)) {
+        for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
             const unsigned lag=distance(actual[ch],goal_[ch]);
             if (lag > kPause) {
                 // Do not accumulate a larger position error against a stuck joint.
@@ -188,12 +215,12 @@ private:
     Bus& bus_;
     Guard guard_;
     Clock clock_;
-    uint16_t goal_[5]{};
-    double position_[5]{}, velocity_[5]{};
-    uint32_t lastOff_=0,lastStep_=0,lagSince_[5]{};
-    bool lagging_[5]{};
+    uint16_t goal_[count]{};
+    double position_[count]{}, velocity_[count]{};
+    uint32_t lastOff_=0,lastStep_=0,lagSince_[count]{};
+    bool lagging_[count]{};
     void clearTargets() {
-        for (unsigned ch=0;ch<5;++ch) { state.targets[ch]=u::kNoPosition; velocity_[ch]=0; lagging_[ch]=false; }
+        for (unsigned ch=0;ch<count;++ch) { state.targets[ch]=u::kNoPosition; velocity_[ch]=0; lagging_[ch]=false; }
     }
     bool selected(unsigned ch) const { return state.mask & (1u<<ch); }
     ver002::ProbeResult read(unsigned ch) { return ver002::probe(bus_,ver002::kNodes[ch]); }
@@ -204,7 +231,7 @@ private:
             (size==1?reply.data[0]:ftU16Le(reply.data))==value;
     }
     bool write(unsigned ch,uint8_t addr,uint16_t value,uint8_t size,bool stopping=false) {
-        if (ch>=5 || (!stopping && !guard_())) return false;
+        if (ch>=count || (!stopping && !guard_())) return false;
         uint8_t params[]={addr,uint8_t(value),uint8_t(value>>8)}; FtPacket reply{};
         return bus_.transact(ver002::jointId(ch),kFtWrite,params,1+size,&reply) &&
             reply.id==ver002::jointId(ch) && reply.inst==0 && reply.len==0;
@@ -221,17 +248,17 @@ private:
         }
         return true;
     }
-    void arm(uint8_t mask) {
+    void arm(Mask mask) {
         state.mask=mask;
         // All axes preflight before any write. Require torque off, position mode,
         // valid range and near-stationary feedback. No EEPROM or direction changes.
-        for(unsigned ch=0;ch<5;++ch) if(selected(ch)) {
+        for(unsigned ch=0;ch<count;++ch) if(selected(ch)) {
             auto p=read(ch);
             if(!check(ch,p,false)) return;
             if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
             if(!reg(ch,kModeReg,0,1)) { fail(u::Fault::Register,ch); return; }
         }
-        for(unsigned ch=0;ch<5;++ch) if(selected(ch)) {
+        for(unsigned ch=0;ch<count;++ch) if(selected(ch)) {
             // Mark before writing: lost ACK may still have changed the device.
             state.unconfirmed |= 1u<<ch;
             if(!write(ch,kFtRegTorqueLimit,kTorque,2) || !reg(ch,kFtRegTorqueLimit,kTorque,2) ||
@@ -252,7 +279,7 @@ private:
         energized_=state.unconfirmed; state.unconfirmed=0;
         state.mode=uint8_t(u::DriveMode::Holding); lastStep_=clock_();
     }
-    uint8_t energized_=0;
+    Mask energized_=0;
     void fail(u::Fault reason,unsigned ch=255) {
         state.mode=uint8_t(u::DriveMode::Fault);
         state.fault=uint8_t(reason); state.fault_ch=ch;
@@ -262,7 +289,7 @@ private:
         state.unconfirmed |= energized_; energized_=0;
         clearTargets();
         lastOff_=clock_();
-        for(unsigned ch=0;ch<5;++ch) if(state.unconfirmed&(1u<<ch)) {
+        for(unsigned ch=0;ch<count;++ch) if(state.unconfirmed&(1u<<ch)) {
             // No guard for torque-off; readback is stronger evidence than ACK.
             write(ch,kFtRegTorque,0,1,true);
             if(reg(ch,kFtRegTorque,0,1)) state.unconfirmed &= ~(1u<<ch);

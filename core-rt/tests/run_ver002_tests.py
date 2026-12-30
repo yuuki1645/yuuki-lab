@@ -26,6 +26,11 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(flags + [str(root / "core-rt/tests/test_right_test.cpp"),
                             "-o", str(drive_exe)], check=True)
     subprocess.run([str(drive_exe)], check=True)
+    joint_exe = Path(tmp) / "test_joint_control"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_joint_control.cpp"),
+                            "-o", str(joint_exe)], check=True)
+    subprocess.run([sys.executable, str(root / "link/tests/check_v20.py"), str(joint_exe)],
+                   check=True)
     foot_exe = Path(tmp) / "test_foot_voltage"
     subprocess.run(flags + [str(root / "core-rt/tests/test_foot_voltage.cpp"),
                             "-o", str(foot_exe)], check=True)

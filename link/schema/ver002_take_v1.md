@@ -1,0 +1,37 @@
+# ver002_take_v1
+
+1実験は同じ起動IDの実機1セッション。文字列は UTF-8。meta.json の started_at / ended_at は
+UTCオフセット付きPC時刻、duration_ns は単調時計の経過時間。experiment_id が一意キー。
+counts はストリーム別行数、dropped は記録側の欠落数。name と notes は任意、reason は記録終了理由。
+manifest.json は最後に確定し、各ファイルの bytes と sha256 を収録する。同期先では全ファイルを照合する。
+context.json に USB 版、boot_id、Gitコミット、ファーム識別子、controls（制御設定）、
+joints（ID・ch・機種・指令 command_deg・保持 hold_deg・実測 feedback_deg の上下限）、foot_ids を保存する。
+未取得値は null。設定値と実測値は区別する。
+
+## 時系列
+
+各 JSONL 行は {"t_ns":0,"data":{}}。t_ns は記録開始を0とするPC単調時計の受信・観測時刻（ns）。
+PC時刻と機体 uptime_ms は直接引き算しない。以下は data の内容。発生していない種別は空ファイル。
+
+- telemetry.jsonl はUSB v20の有効なスナップショット単位。seq、uptime_ms、period_us（走査周期）、
+  scan_us（走査時間）、tx_drops（機体側送信欠落累計）、drive、joints、feet。
+  drive は request_id、mode、mask（bit=ch）、unconfirmed（OFF未確認）、fault、fault_ch、
+  targets（ch順の最終位置カウント。保持開始時は保持値）。seq は32bitで周回する。
+- commands.jsonl は op、source、request_id、mask、対象と指令値。要求と受理は別の事象。
+- events.jsonl は source、reason、関連 request_id、対象軸 ch、観測値 value、閾値 threshold、unit 等。
+  停止要求、受理、OFF確認は別に記録する。観測できない停止原因は UNKNOWN。
+- diagnostics.jsonl は通信・記録の状態。機体の0x23は boot_id と seq が一致する行だけを関連付ける。
+  control_ms、peak_control_ms、bus_failures、peak_transaction_us、stop_ms、age_ms（ch順）、
+  fault_detail を含む。未受信を正常と解釈しない。
+
+## センサー
+
+joints は右5軸、左5軸の順。id、ch、status、error、servo_status（内部状態）、torque（通電）、moving（移動中）。
+raw は内蔵位置、goal_raw は目標レジスタ。角度[°]=(count−2048)×360/4096。
+target_deg は最終目標、goal_deg は通電中の中間指令、actual_deg は実測。
+追従誤差[°]=actual_deg−goal_deg。目標までの残差と混同しない。
+speed_raw、load_raw は未換算。負荷を実トルク[N·m]とみなさない。
+volt[V]、current_raw、amp[A]（現行換算 0.0065 A/count）、temp_c[℃]。推定電力[W]=volt×amp。
+未応答の軸は status を確認し、欠測を集計から除外する。
+feet は右19・左29。id、status、error、foot_mv[mV]、foot_grams[g]、foot_saturated_mask（bit=入力番号）。
+各4点の順はHub表示の左上、右上、右下、左下。飽和時の荷重は正確な実測値として扱わない。

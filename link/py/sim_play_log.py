@@ -2,7 +2,7 @@
 Isaac Lab の再生が、方策の 1 周期をローカル SSD へ書く。
 
 実機の core_take_v2 には混ぜない。フォルダは data_root/sim/年/月/日/連番_時分秒/。
-開いている断片は NAS へ送らない。閉じた断片、schema.md、context.json だけを
+開いている断片は Dropbox へ送らない。閉じた断片、schema.md、context.json だけを
 archive_root の同じ相対パスへコピーする。失敗した分は印を残し、次の再生で再送する。
 
 storage.yaml が無いときは、リポジトリの link/data/policy_traces/sim/ へ書く。
@@ -42,7 +42,7 @@ SIM_DIR = "sim"
 PLAY_TASK = "YuukiLab-BipedWalk-Play-v0"
 # 実験中の正本は SSD。落ちて失うのは直前のこの秒数だけにする。
 FLUSH_SEC = 1.5
-# 閉じた断片を NAS へ出せる間隔。開いたままのファイルは対象にしない。
+# 閉じた断片を Dropbox へ出せる間隔。開いたままのファイルは対象にしない。
 ROTATE_SEC = 60.0
 # Hub の id。年月日_連番_時分秒。スラッシュは入れない。
 _TAKE_ID = re.compile(r"^(\d{4})(\d{2})(\d{2})_(\d+_\d{6})$")
@@ -82,7 +82,7 @@ class _PlayTake:
 
 
 class SimPlayLog:
-    """再生プロセスに 1 つ。方策ステップは待たせず、NAS へのコピーは別スレッド。"""
+    """再生プロセスに 1 つ。方策ステップは待たせず、Dropbox へのコピーは別スレッド。"""
 
     def __init__(
         self,
@@ -153,7 +153,7 @@ class SimPlayLog:
             self._after_write_locked(take)
 
     def close(self, reason: str = "再生終了") -> None:
-        """開いている断片を閉じ、コピー待ちを 1 回だけ送る。NAS が無くても再生は終わる。"""
+        """開いている断片を閉じ、コピー待ちを 1 回だけ送る。Dropbox が無くても再生は終わる。"""
         pending: list[Path] = []
         with self._lock:
             self._finish_locked(reason)
@@ -242,7 +242,7 @@ class SimPlayLog:
         return directory, index
 
     def _next_day_index(self, now: datetime) -> int:
-        """ローカルと NAS の、その日の sim 連番の最大に 1 を足す。"""
+        """ローカルと Dropbox の、その日の sim 連番の最大に 1 を足す。"""
         assert self.local_root is not None
         explicit, legacy = _real._peek_issued(_real._day_dir(self.local_root / SIM_DIR, now))
         archive_root = self.archive_root
@@ -438,7 +438,7 @@ class SimPlayLog:
             if src is None:
                 return
             if not self._copy_one(src):
-                # 印は残っている。NAS が戻ってから同じファイルを再送する。
+                # 印は残っている。Dropbox が戻ってから同じファイルを再送する。
                 time.sleep(5.0)
                 if src.is_file():
                     self._q.put(src)
@@ -533,7 +533,7 @@ def build_sim_context(experiment: str) -> dict[str, Any]:
 
 
 def sim_roots() -> list[Path]:
-    """Hub が読むローカルの sim 根。NAS は含めない。"""
+    """Hub が読むローカルの sim 根。Dropbox は含めない。"""
     roots: list[Path] = []
     storage = _real.load_storage()
     if storage is not None:

@@ -1,10 +1,5 @@
-# 実験記録の保存先サンプル。このファイルはプログラムが読まない。
-# 各 PC で次の場所へコピーし、パスだけ書き換える:
-#   C:\Users\<ユーザー名>\.yuuki-lab\storage.yaml
-#
-# data_root     実験中に書くローカル SSD
-# archive_root  閉じたファイルをあとから置く NAS 上の親フォルダ
-#               NAS のホスト名やパスワードは書かない。割り当て済みドライブにする。
-
-data_root: "D:/yuuki-lab-data"
-archive_root: "Z:/lab-experiments"
+# %USERPROFILE%/.yuuki-lab/storage.yaml にコピーし、各PCの実際の配置に合わせる。
+# UTF-8、1行1項目。Windowsでも / を使用。Dropbox の同期外に原本を置く。
+local_root: "~/YuukiLab_Data"
+dropbox_root: "~/Dropbox/Private_YuukiLab_Data"
+# コピーを無効にする場合は dropbox_root: "" に変更。公開先は指定しない。

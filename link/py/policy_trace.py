@@ -9,7 +9,7 @@
 実機のファイルは本記録フォルダの policy_trace.jsonl。
 シミュの再生は storage.yaml の sim/ 以下（形式 sim_play_v1）。
 storage.yaml が無いときと、以前の再生は link/data/policy_traces/sim/。
-画面はどちらもローカル側だけを読む。NAS の写しは見ない。
+画面はどちらもローカル側だけを読む。Dropbox の写しは見ない。
 """
 
 from __future__ import annotations
@@ -170,7 +170,7 @@ def _trace_path_real(rec_id: str) -> Path | None:
 
 
 def _trace_path_sim(rec_id: str) -> Path | None:
-    """以前の 1 ファイルか、sim_play_v1 の take フォルダ。保管先の NAS は見ない。"""
+    """以前の 1 ファイルか、sim_play_v1 の take フォルダ。保管先の Dropbox は見ない。"""
     safe = _safe_id(rec_id)
     if safe is None:
         return None
@@ -452,7 +452,7 @@ _sim_lock = threading.Lock()
 
 
 def sim_log() -> Any:
-    """再生プロセスの中で 1 つ。ローカルへ書き、閉じた断片を NAS へ送る。"""
+    """再生プロセスの中で 1 つ。ローカルへ書き、閉じた断片を Dropbox へ送る。"""
     global _sim_log
     with _sim_lock:
         if _sim_log is None:

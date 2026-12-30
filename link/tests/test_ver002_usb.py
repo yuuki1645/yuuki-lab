@@ -239,9 +239,17 @@ class USBTests(unittest.TestCase):
             low, high = (round(math.degrees(float(limit[k]))) for k in ("lower", "upper"))
             expected.append((math.ceil(2048 + low*4096/360),math.floor(2048 + high*4096/360)))
         self.assertEqual(tuple(expected), RIGHT_LIMITS)
-        text = (ROOT/"core-rt/src/ver002/right_test.hpp").read_text()
-        values = [tuple(map(int, re.findall(r"\d+", re.search(rf"{key}\[\] = \{{([^}}]+)\}}",text)[1]))) for key in ("kMin","kMax")]
-        self.assertEqual(tuple(zip(*values)),RIGHT_LIMITS)
+        import ver002_usb_v20 as v20
+        text = (ROOT/"link/include/ver002_joints.hpp").read_text()
+        ranges = text.split("kLegRanges[] = {")[1].split("};")[0]
+        values = tuple((int(a), int(b)) for a,b in re.findall(r"\{(\d+),\s*(\d+)\}", ranges))
+        self.assertEqual(values, RIGHT_LIMITS)
+        self.assertEqual(values * 2, v20.LIMITS)
+        for i, name in enumerate(p.JOINT_NAMES):
+            limit = limits["left_" + name]
+            low, high = (round(math.degrees(float(limit[k]))) for k in ("lower", "upper"))
+            self.assertEqual((math.ceil(2048 + low*4096/360), math.floor(2048 + high*4096/360)),
+                             v20.LIMITS[5+i])
 
     def test_control_session_ownership_and_stop(self):
         self.session.control_enabled = True

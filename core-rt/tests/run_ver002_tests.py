@@ -47,10 +47,15 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([str(usb_exe), "--golden"], stdout=out, check=True)
     subprocess.run([sys.executable, str(root / "link/tests/test_ver002_usb.py")],
                    env={**os.environ, "VER002_GOLDEN": str(golden)}, check=True)
+    subprocess.run([sys.executable, str(root / "link/tests/test_ver002_v20.py")], check=True)
     loop_exe = Path(tmp) / "test_ver002_foot_loop"
     subprocess.run(flags + [str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
                             "-o", str(loop_exe)], check=True)
     subprocess.run([str(loop_exe)], check=True)
+    for profile in ([], ["-DVER002_SIMULATED_BUS"]):
+        subprocess.run(flags + ["-DVER002_USB_V20"] + profile + [
+            str(root / "core-rt/tests/test_ver002_foot_loop.cpp"), "-o", str(loop_exe)], check=True)
+        subprocess.run([str(loop_exe)], check=True)
     display_exe = Path(tmp) / "test_foot_display"
     subprocess.run(flags + [str(root / "core-rt/src/foot_voltage_test/main.cpp"),
                             str(root / "core-rt/tests/test_foot_display.cpp"),

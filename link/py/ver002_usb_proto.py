@@ -58,7 +58,8 @@ def control_frame(request_id, boot, session, op, mask=0, target=0):
 class FrameParser:
     """Bounded streaming parser. Resync within the same read on bad CRC/length."""
 
-    def __init__(self):
+    def __init__(self, sizes=RESPONSE_SIZES):
+        self.sizes = sizes
         self.buffer = bytearray()
         self.last_byte = None
         self.dropped_bytes = 0
@@ -91,7 +92,7 @@ class FrameParser:
                     break
                 msg = self.buffer[2]
                 size = self.buffer[3] | self.buffer[4] << 8
-                if RESPONSE_SIZES.get(msg) != size:
+                if self.sizes.get(msg) != size:
                     self.header_errors += 1
                     self._discard(1)
                     continue
@@ -131,10 +132,26 @@ def unknown_nodes():
                  servo_status=None) for i, k, c, n in NODES]
 
 
+def _decode_drive(payload):
+    request_id, mode, mask, unconfirmed, fault, ch, *targets = DRIVE_STRUCT.unpack_from(payload, DRIVE_OFFSET)
+    if (mode >= len(DRIVE_MODES) or mask not in (0,1,2,4,8,16,31) or
+            unconfirmed & ~31 or fault >= len(FAULTS) or ch not in (0,1,2,3,4,255) or
+            any(v != NO_POSITION and v > 4095 for v in targets)):
+
+        raise ValueError("Invalid right-leg state")
+    return dict(request_id=request_id, mode=DRIVE_MODES[mode], mask=mask,
+                 unconfirmed=unconfirmed, fault=FAULTS[fault], fault_ch=None if ch == 255 else ch,
+                 targets=[None if v == NO_POSITION else v for v in targets])
+
+
 def decode_snapshot(payload):
+    return decode_samples(payload, VERSION, DRIVE_STRUCT.size, _decode_drive)
+
+
+def decode_samples(payload, expected_version, drive_size, decode_drive):
     version, boot, seq, uptime, period, scan, drops = SNAP_HEADER.unpack_from(payload)
-    if version != VERSION or len(payload) != SNAP_SIZE:
-        raise ValueError("Incompatible v19 snapshot")
+    if version != expected_version or len(payload) != DRIVE_OFFSET + drive_size + 2 * FOOT_STRUCT.size:
+        raise ValueError("Incompatible snapshot")
     nodes = unknown_nodes()
     for idx, (expected, kind, ch, name) in enumerate(NODES):
         (node_id, status, error, raw, goal, volt, curr, speed, load,
@@ -161,18 +178,10 @@ def decode_snapshot(payload):
                         torque=torque, moving=moving, servo_status=servo_status)
         elif raw != NO_POSITION or any((goal, volt, curr, speed, load, temp, torque, moving, servo_status)):
             raise ValueError("Unexpected feedback for missing/foot node")
-    request_id, mode, mask, unconfirmed, fault, ch, *targets = DRIVE_STRUCT.unpack_from(payload, DRIVE_OFFSET)
-    if (mode >= len(DRIVE_MODES) or mask not in (0,1,2,4,8,16,31) or
-            unconfirmed & ~31 or fault >= len(FAULTS) or ch not in (0,1,2,3,4,255) or
-            any(v != NO_POSITION and v > 4095 for v in targets)):
-
-        raise ValueError("Invalid right-leg state")
-    drive = dict(request_id=request_id, mode=DRIVE_MODES[mode], mask=mask,
-                 unconfirmed=unconfirmed, fault=FAULTS[fault], fault_ch=None if ch == 255 else ch,
-                 targets=[None if v == NO_POSITION else v for v in targets])
+    drive = decode_drive(payload)
     for side in range(2):
         node = nodes[10 + side]
-        *values, saturated = FOOT_STRUCT.unpack_from(payload, DRIVE_OFFSET + DRIVE_STRUCT.size + side * FOOT_STRUCT.size)
+        *values, saturated = FOOT_STRUCT.unpack_from(payload, DRIVE_OFFSET + drive_size + side * FOOT_STRUCT.size)
         mv, grams = values[:4], values[4:]
         if node["status"] != "ok":
             if any(values) or saturated:

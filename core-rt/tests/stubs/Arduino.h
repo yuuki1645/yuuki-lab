@@ -35,7 +35,15 @@ public:
 };
 extern HardwareSerial Serial;
 void neopixelWrite(uint8_t pin, uint8_t red, uint8_t green, uint8_t blue);
-inline uint32_t millis() { static uint32_t now = 0; return ++now; }
+inline uint32_t millis() {
+    static uint32_t now = 0;
+#ifdef VER002_SIMULATED_BUS
+    // Multiple clock reads per transaction in the 10-axis loop fixture.
+    return ++now / 10;
+#else
+    return ++now;
+#endif
+}
 inline void delayMicroseconds(unsigned) {}
 inline void delay(unsigned) {}
 inline void yield() {}

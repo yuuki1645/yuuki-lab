@@ -105,6 +105,7 @@ public:
         clearTargets();
     }
     typename Profile::State state{};
+    uint32_t faultDetail=0; // frozen raw reading or increment
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving); }
     Mask pollMask() const { return active() ? state.mask : 0; }
     // A CoreS3 reboot may leave a servo holding its last goal. Never adopt
@@ -144,7 +145,7 @@ public:
             if (active()) { state.mode = uint8_t(u::DriveMode::Idle); state.fault = 0; state.fault_ch = 255; }
             else if (!state.unconfirmed) { state.mode = 0; state.fault = 0; state.fault_ch = 255; }
             off();
-            if (!state.unconfirmed && !state.fault) state.mask = 0;
+            if (!state.unconfirmed && !state.fault) { state.mask = 0; faultDetail=0; }
             return;
         }
         if (!guard_()) { if (active()) fail(u::Fault::Lease); return; }
@@ -170,8 +171,12 @@ public:
             for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
                 int target = op == u::Op::Zero ? 2048 :
                     int(state.targets[ch]) + (op == u::Op::Plus ? kJog : -int(kJog));
-                state.targets[ch] = uint16_t(fmax(ver002::kLegRanges[ch%5].low,
-                    fmin(ver002::kLegRanges[ch%5].high,target)));
+                // Jog away from an out-of-command hold is a no-op.
+                if (op != u::Op::Zero && !within(ch,state.targets[ch]) &&
+                    ((state.targets[ch]<2048 && op==u::Op::Minus) ||
+                     (state.targets[ch]>2048 && op==u::Op::Plus))) return;
+                state.targets[ch] = uint16_t(fmax(ver002::kCommandRanges[ch%5].low,
+                    fmin(ver002::kCommandRanges[ch%5].high,target)));
             }
         }
         // Retarget during motion without re-arming or resetting the current ramp.
@@ -221,7 +226,12 @@ public:
             position_[ch]+=increment;
             if (fabs(target-position_[ch])<1e-6) { position_[ch]=target; velocity_[ch]=0; }
             const uint16_t next=uint16_t(lround(position_[ch]));
-            if (!within(ch,next) || distance(next,goal_[ch])>kMaxStep) { fail(u::Fault::Range,ch); return; }
+            if (!ver002::validStep(ch,goal_[ch],next)) {
+                fail(u::Fault::RampRange,ch,next); return;
+            }
+            if (distance(next,goal_[ch])>kMaxStep) {
+                fail(u::Fault::StepSize,ch,distance(next,goal_[ch])); return;
+            }
             if (next!=goal_[ch]) {
                 if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
                 if (!write(ch,kFtRegGoal,next,2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
@@ -309,7 +319,12 @@ private:
             p.voltage_dv>130 || p.temp_c>55 || p.current_raw>230 || p.torque!=unsigned(enabled)) {
             fail(u::Fault::Feedback,ch); return false;
         }
-        if (!within(ch,p.rawPosition)) { fail(u::Fault::Range,ch); return false; }
+        if (Profile::deadlineMs) {
+            if (enabled ? !ver002::validFeedback(ch,p.rawPosition) : !ver002::canHold(ch,p.rawPosition)) {
+                fail(enabled ? u::Fault::FeedbackRange : u::Fault::HoldRange,ch,p.rawPosition);
+                return false;
+            }
+        } else if (!within(ch,p.rawPosition)) { fail(u::Fault::Range,ch); return false; }
         if (enabled && (p.goal!=goal_[ch] || distance(p.rawPosition,goal_[ch])>kFollow)) {
             fail(u::Fault::Following,ch); return false;
         }
@@ -352,7 +367,9 @@ private:
         state.mode=uint8_t(u::DriveMode::Holding); lastStep_=clock_();
     }
     Mask energized_=0;
-    void fail(u::Fault reason,unsigned ch=255) {
+    void fail(u::Fault reason,unsigned ch=255,uint32_t detail=0) {
+        if (state.mode==uint8_t(u::DriveMode::Fault)) { off(); return; }
+        faultDetail=detail;
         state.mode=uint8_t(u::DriveMode::Fault);
         state.fault=uint8_t(reason); state.fault_ch=ch;
         off();

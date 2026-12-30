@@ -9,6 +9,7 @@ namespace legacy = ver002_usb;
 constexpr uint8_t kVersion = 20;
 constexpr uint8_t kControl = 0xA6, kTargets = 0xA7;
 constexpr uint8_t kJointControl = 16, kUnifiedControl = 32; // all ten axes selectable at runtime
+constexpr uint8_t kSplitLimits = 64;
 constexpr uint8_t kCapabilities = legacy::kFullFeedback | legacy::kFootFeedback; // read only
 constexpr uint8_t kBatchOp = 8;
 #pragma pack(push,1)

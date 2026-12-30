@@ -11,7 +11,7 @@ constexpr uint8_t kTiming = 0x23;
 #pragma pack(push,1)
 struct Timing {
     uint8_t version;
-    uint32_t boot, seq, period, peak, failures, maxTransactionUs, stopMs, reserved;
+    uint32_t boot, seq, period, peak, failures, maxTransactionUs, stopMs, faultDetail;
     uint16_t ageMs[ver002::kJointCount];
 };
 #pragma pack(pop)
@@ -22,7 +22,7 @@ bool dispatch(uint8_t type, const old::Request& r, uint32_t boot, old::BusState 
               Send send, uint32_t session) {
     if (r.version!=kVersion) return false;
     if (type==old::kHelloRequest) {
-        constexpr uint8_t caps = v::kCapabilities | v::kJointControl | v::kUnifiedControl;
+        constexpr uint8_t caps = v::kCapabilities | v::kJointControl | v::kUnifiedControl | v::kSplitLimits;
         old::Hello h{kVersion,caps,uint8_t(state),ver002::kNodeCount,ver002::kJointCount,
                      boot,r.request_id,session};
         return send(old::kHello,&h,sizeof(h));

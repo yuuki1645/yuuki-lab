@@ -224,7 +224,7 @@ void loop() {
     portENTER_CRITICAL(&gSnapshotLock);
     gSnapshot = snap;
     gTiming={wire::kVersion,gBootId,snap.seq,gDrive.periodMs,gDrive.peakPeriodMs,
-             gFt.failures,gFt.maxUs,gDrive.stopMs,0,{}};
+             gFt.failures,gFt.maxUs,gDrive.stopMs,gDrive.faultDetail,{}};
     for (size_t i=0;i<ver002::kJointCount;++i) {
         const auto age=uint32_t(snap.uptime_ms-sampled[i]);
         gTiming.ageMs[i]=age>65535 ? 65535 : uint16_t(age);

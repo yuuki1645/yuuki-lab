@@ -29,11 +29,12 @@ export type Ver002Drive = {
   mask: number;
   unconfirmed: number;
   fault: string;
+  detail?: number;
   fault_ch: number | null;
   targets: Array<number | null>;
 };
 export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; mask?: number; ch?: number; deg?: number };
-export type DriveReply = { ok: boolean; error?: string };
+export type DriveReply = { ok: boolean; error?: string; rejected?: boolean };
 
 export type Ver002Timing = {
   boot_id: number; seq: number; control_ms: number; peak_control_ms: number;

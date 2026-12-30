@@ -78,6 +78,7 @@ class Session:
 
     def _reset_link(self):
         self.timing = None
+        self.last_detail = None
         self.can_drive = self.wire is proto
         self.boot = None
         self.hello_id = None
@@ -157,9 +158,15 @@ class Session:
                 drive["mode"] != "idle" or drive["unconfirmed"]):
                 return {"ok": False, "error": "駆動開始条件を満たしていません"}
             for n in self.sample["nodes"][:len(self.limits)]:
-                low, high = self.limits[n["ch"]]
+                ch = n["ch"]
+                low, high = (v20.HOLD if self.wire is v20 else self.limits)[ch]
+                if (self.wire is v20 and mask & (1 << ch) and n["raw"] is not None
+                        and not low <= n["raw"] <= high):
+                    a, b = v20.HOLD_DEG[ch]
+                    return {"ok": False, "error": f'ID {n["id"]} 保持範囲外 · 実測 {n["delta_deg"]:.2f}° / {a}〜{b}°'}
                 if mask & (1 << n["ch"]) and (n["status"] != "ok" or n["torque"] != 0 or
-                        n["moving"] != 0 or n["servo_status"] != 0 or n["raw"] is None or not low <= n["raw"] <= high or
+                        n["moving"] != 0 or (self.wire is v20 and n["speed_raw"] & 0x7fff) or
+                        n["servo_status"] != 0 or n["raw"] is None or not low <= n["raw"] <= high or
                         not (10 <= n["volt"] <= 13) or n["temp_c"] > 55 or n["current_raw"] > 230):
                     return {"ok": False, "error": f'ID {n["id"]} フィードバック異常'}
             self.owner, self.owner_at = sid, now
@@ -187,6 +194,10 @@ class Session:
                         or type(deg) not in (int,float) or not -180 <= deg <= 180 or not math.isfinite(deg)):
                     return {"ok":False,"error":"指令対象または角度が不正です"}
                 lo, hi = self.limits[ch]
+                if self.wire is v20:
+                    a, b = v20.COMMAND_DEG[ch]
+                    if not a <= deg <= b:
+                        return {"ok":False, "error":f'ID {self.sample["nodes"][ch]["id"]} 指令 {deg:.2f}° / 許容 {a}〜{b}°'}
                 raw = round(2048 + deg*4096/360)
                 if raw < lo-1 or raw > hi+1:
                     return {"ok":False,"error":"設計可動範囲外"}
@@ -200,6 +211,13 @@ class Session:
         if (op not in ("zero", "plus", "minus") or self.control_queue or self.control_pending or
                 (op != "zero" and (not drive["mask"] or drive["mask"] & (drive["mask"] - 1)))):
             return {"ok": False, "error": "現在の状態では移動できません"}
+        if self.wire is v20:
+            for ch, value in enumerate(drive["targets"]):
+                if value is None:
+                    continue
+                lo, hi = self.limits[ch]
+                if (op == "minus" and value < lo) or (op == "plus" and value > hi):
+                    return {"ok": False, "error": "保持範囲から外側への移動はできません", "rejected": True}
         self.control_queue = (op, 0, 0)
         return {"ok": True}
 
@@ -293,8 +311,16 @@ class Session:
                     t = v20.decode_timing(payload)
                     if self.sample and t["boot_id"] == self.boot and t["seq"] == self.sample["seq"]:
                         self.timing = t
+                        drive = self.sample["drive"]
+                        if self.can_drive and drive["mode"] == "fault":
+                            drive["detail"] = t["fault_detail"]
+                            key = (self.boot, drive["request_id"], drive["fault"], drive["detail"])
+                            if key != self.last_detail:
+                                self.event(f'Fault {drive["fault"]} ch={drive["fault_ch"]} detail={drive["detail"]}')
+                                self.last_detail = key
                 elif msg == proto.SNAPSHOT:
-                    s = self.wire.decode_snapshot(payload)
+                    s = (v20.decode_snapshot(payload, legacy=not self.can_drive)
+                         if self.wire is v20 else proto.decode_snapshot(payload))
                     if self.boot is None:
                         continue
                     if s["boot_id"] != self.boot:
@@ -314,6 +340,10 @@ class Session:
                             self.event(f'RS485 ID {n["id"]}: {n["status"]} error={n["error"]}')
                     drive = s["drive"]
                     previous_drive = self.sample["drive"] if self.sample else None
+                    # Keep a latched reading even if the next timing packet is lost.
+                    if (previous_drive and drive["mode"] == "fault" and "detail" in previous_drive
+                            and all(previous_drive[k] == drive[k] for k in ("mode","fault","fault_ch","request_id"))):
+                        drive["detail"] = previous_drive["detail"]
                     if (not previous_drive or any(drive[k] != previous_drive[k]
                             for k in ("mode","fault","fault_ch","unconfirmed"))):
                         label = "Joint control" if self.wire is v20 else "Right test"

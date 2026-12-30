@@ -40,7 +40,8 @@ template<unsigned N> struct FakeBus {
             else if(addr==kFtRegSpeed) speed[ch]=v;
             else if(addr==kFtRegGoal) {
                 assert(limit[ch]==right_test::kTorque && acc[ch]==right_test::kAcc && speed[ch]==right_test::kSpeed);
-                assert(ver002::inRange(ch,v)); goal[ch]=v; torque[ch]=1;
+                assert(torque[ch] ? ver002::validStep(ch,goal[ch],v) :
+                       (ver002::canHold(ch,v) && v==raw[ch])); goal[ch]=v; torque[ch]=1;
                 if(!stuck) raw[ch]=v+residual;
                 if(lossOnGoal || int(ch)==failGoalCh) return false; // write applied, ACK lost
             } else assert(false);

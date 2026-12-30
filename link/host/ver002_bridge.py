@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CoreS3 USB v19 bridge -> Robotics Hub, Socket.IO :8794.
+"""CoreS3 USB v19/v20 bridge -> Robotics Hub, Socket.IO :8794.
 
 This is the only process opening the selected COM port. Right-leg commissioning is opt-in, with direct access from a private LAN. Recording commands act on PC disk only.
 """
@@ -21,6 +21,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py"))
 import ver002_usb_proto as proto
+import ver002_usb_v20 as v20
 
 # Inward-rounded centered URDF limits; cross-checked with firmware in tests.
 RIGHT_LIMITS = ((1821,2560),(797,2389),(2048,3527),(1821,3072),(1707,2275))
@@ -52,7 +53,9 @@ def control_origin_allowed(peer, origin):
 class Session:
     """USB session state machine, independent of pyserial and Socket.IO."""
 
-    def __init__(self, port, clock=time.monotonic, control_enabled=False):
+    def __init__(self, port, clock=time.monotonic, control_enabled=False, *, use_v20=False):
+        self.wire = v20 if use_v20 else proto
+        self.limits = v20.LIMITS if use_v20 else RIGHT_LIMITS
         self.port = port
         self.control_enabled = control_enabled
         self.clock = clock
@@ -60,7 +63,7 @@ class Session:
         self.epoch = 0
         self.next_id = secrets.randbits(32)
         self.usb_open = False
-        self.parser = proto.FrameParser()
+        self.parser = self.wire.FrameParser()
         self.invalid_payloads = 0
         self.duplicates = 0
         self.gaps = 0
@@ -74,6 +77,8 @@ class Session:
         self.events.append(time.strftime("%H:%M:%S") + " " + message)
 
     def _reset_link(self):
+        self.timing = None
+        self.can_drive = self.wire is proto
         self.boot = None
         self.hello_id = None
         self.owner = None
@@ -99,7 +104,7 @@ class Session:
             self.event("USB open" if opened else "USB closed: " + str(error or "stopped"))
         self.usb_open = opened
         self.error = error
-        self.parser = proto.FrameParser()
+        self.parser = self.wire.FrameParser()
         self.invalid_payloads = 0
         self._reset_link()
 
@@ -123,10 +128,19 @@ class Session:
                 now - self.sample_at < 1.0 and self.last_ack is not None and
                 now - self.last_ack < STALE_SECONDS)
 
+    def _v20_ready(self, mask, now):
+        if (not self.can_drive or not self.timing or self.timing["seq"] != self.sample["seq"]
+                or type(mask) is not int or not 0 < mask <= v20.ALL
+                or mask & ~self.timing["verified"]):
+            return False
+        elapsed_ms = 1000 * (now - self.sample_at)
+        return all(age + elapsed_ms < v20.MAX_AGE_MS
+                   for i, age in enumerate(self.timing["age_ms"]) if mask & (1 << i))
+
     def request_control(self, sid, body):
         """Validated, single-owner, no offline/queued motion. Caller holds lock."""
         now = self.clock()
-        if not self.control_enabled or not isinstance(body, dict):
+        if not self.control_enabled or not self.can_drive or not isinstance(body, dict):
             return {"ok": False, "error": "制御無効"}
         op = body.get("op")
         if not isinstance(op, str):
@@ -141,15 +155,22 @@ class Session:
             self._stop_drive()
             return {"ok": False, "error": "操作リース失効"}
         drive = self.sample["drive"]
+        if op == "arm" and self.wire is v20:
+            mask = body.get("mask")
+            if not self._v20_ready(mask, now):
+                return {"ok": False, "error": "実機で許可された軸と最新の監視情報が必要です"}
         if op == "arm":
             mask = body.get("mask")
-            if (type(mask) is not int or mask not in (1,2,4,8,16,31) or
+            if self.wire is v20 and any(n["status"] == "ok" and n["torque"]
+                                        for n in self.sample["nodes"][:10]):
+                return {"ok": False, "error": "トルクONを検出しました"}
+            if (type(mask) is not int or (self.wire is proto and mask not in (1,2,4,8,16,31)) or
                 body.get("confirmed") is not True or self.owner or self.control_queue or
                 self.control_pending or self.stop_id is not None or
                 drive["mode"] != "idle" or drive["unconfirmed"]):
                 return {"ok": False, "error": "駆動開始条件を満たしていません"}
-            for n in self.sample["nodes"][:5]:
-                low, high = RIGHT_LIMITS[n["ch"]]
+            for n in self.sample["nodes"][:len(self.limits)]:
+                low, high = self.limits[n["ch"]]
                 if mask & (1 << n["ch"]) and (n["status"] != "ok" or n["torque"] != 0 or
                         n["moving"] != 0 or n["servo_status"] != 0 or n["raw"] is None or not low <= n["raw"] <= high or
                         not (10 <= n["volt"] <= 13) or n["temp_c"] > 55 or n["current_raw"] > 230):
@@ -164,26 +185,33 @@ class Session:
             return {"ok": True}
         if drive["mode"] not in ("holding", "moving"):
             return {"ok": False, "error": "現在の状態では移動できません"}
-        if op == "target":
-            ch, deg = body.get("ch"), body.get("deg")
-            if (type(ch) is not int or not 0 <= ch < 5 or not drive["mask"] & (1<<ch)
-                    or type(deg) not in (int,float) or not -180 <= deg <= 180 or not math.isfinite(deg)):
-                return {"ok":False,"error":"指令対象または角度が不正です"}
-            lo,hi=RIGHT_LIMITS[ch]
-            # GUI limits are degrees; round inward for sub-count edge difference.
-            raw=round(2048+deg*4096/360)
-            if raw < lo-1 or raw > hi+1:
-                return {"ok":False,"error":"設計可動範囲外"}
-            target=max(lo,min(hi,raw))
-            mask=1<<ch
-            if self.control_queue and self.control_queue[:2] != ("target",mask):
+        if op == "target" or (self.wire is v20 and op == "targets"):
+            items = [body] if op == "target" else body.get("joints")
+            if not isinstance(items, list) or not 1 <= len(items) <= len(self.limits):
+                return {"ok": False, "error": "指令対象が不正です"}
+            values = {}
+            mask = 0
+            for item in items:
+                if not isinstance(item, dict):
+                    return {"ok": False, "error": "不正な関節指定"}
+                ch, deg = item.get("ch"), item.get("deg")
+                if (type(ch) is not int or not 0 <= ch < len(self.limits) or ch in values
+                        or not drive["mask"] & (1 << ch)
+                        or type(deg) not in (int,float) or not -180 <= deg <= 180 or not math.isfinite(deg)):
+                    return {"ok":False,"error":"指令対象または角度が不正です"}
+                lo, hi = self.limits[ch]
+                raw = round(2048 + deg*4096/360)
+                if raw < lo-1 or raw > hi+1:
+                    return {"ok":False,"error":"設計可動範囲外"}
+                mask |= 1 << ch
+                values[ch] = max(lo, min(hi,raw))
+            if self.control_queue and self.control_queue[:2] != (op,mask):
                 return {"ok":False,"error":"別の指令を処理中"}
-            # At most one pending latest target, not a queue of old drag samples.
-            self.control_queue=(op,mask,target)
-            self.owner_at=now  # a valid live target also renews the browser lease
+            self.control_queue = (op, mask, values if op == "targets" else values[ch])
+            self.owner_at = now
             return {"ok":True}
         if (op not in ("zero", "plus", "minus") or self.control_queue or self.control_pending or
-                (op != "zero" and drive["mask"] == 31)):
+                (op != "zero" and (not drive["mask"] or drive["mask"] & (drive["mask"] - 1)))):
             return {"ok": False, "error": "現在の状態では移動できません"}
         self.control_queue = (op, 0, 0)
         return {"ok": True}
@@ -193,10 +221,13 @@ class Session:
             self._stop_drive()
 
     def _drive_tick(self, now):
-        if not self.control_enabled or self.boot is None or self.hello_id is None:
+        if not self.control_enabled or not self.can_drive or self.boot is None or self.hello_id is None:
             return None
         if self.owner and (now - self.owner_at >= 0.65 or not self._drive_fresh(now) or
                            (self.control_pending and now - self.control_pending[1] >= 1.5)):
+            self._stop_drive()
+        if (self.wire is v20 and self.control_queue and self.control_queue[0] == "arm"
+                and not self._v20_ready(self.control_queue[1], now)):
             self._stop_drive()
         # Stop is highest priority and never waits for a command ACK.
         if self.control_queue and (self.control_queue[0] == "stop" or not self.control_pending):
@@ -208,10 +239,12 @@ class Session:
             else:
                 self.control_pending = (req, now)
                 if op == "arm": self.last_lease = now
-            return proto.control_frame(req, self.boot, self.hello_id, op, mask, target)
+            if op == "targets":
+                return v20.targets_frame(req, self.boot, self.hello_id, target)
+            return self.wire.control_frame(req, self.boot, self.hello_id, op, mask, target)
         if self.owner and (self.last_lease is None or now - self.last_lease >= 0.2):
             self.last_lease = now
-            return proto.control_frame(self._new_id(), self.boot, self.hello_id, "lease")
+            return self.wire.control_frame(self._new_id(), self.boot, self.hello_id, "lease")
         return None
 
     def tick(self):
@@ -230,7 +263,7 @@ class Session:
         command = proto.HELLO_REQUEST if self.boot is None else proto.PING
         self.pending = (command, self.next_id)
         self.last_sent = now
-        return proto.request_frame(command, self.next_id)
+        return self.wire.request_frame(command, self.next_id)
 
     def should_reopen(self):
         return (self.usb_open and self.boot is None and
@@ -241,19 +274,20 @@ class Session:
         for msg, payload in self.parser.feed(data, now):
             try:
                 if msg == proto.HELLO:
-                    h = proto.decode_hello(payload)
+                    h = self.wire.decode_hello(payload)
                     if self.pending != (proto.HELLO_REQUEST, h["request_id"]):
                         continue  # stale/unrequested HELLO
                     self.epoch += 1
                     self.boot, self.bus_state = h["boot_id"], h["bus_state"]
                     self.hello_id = h["session"]
+                    self.can_drive = h.get("control", True)
                     self.last_ack = now
                     self.rtt_ms = (now - self.last_sent) * 1000
                     self.pending = None
                     self.error = None
                     self.event("HELLO: CoreS3 RS485 " + self.bus_state)
                 elif msg == proto.ACK:
-                    ack = proto.decode_ack(payload)
+                    ack = self.wire.decode_ack(payload)
                     if self.pending != (ack["command"], ack["request_id"]):
                         continue
                     if ack["result"] != 0:
@@ -264,8 +298,12 @@ class Session:
                         self.pending = None
                     elif self.boot is not None and self.boot != ack["boot_id"]:
                         self._lose("CoreS3 restarted; handshaking again")
+                elif self.wire is v20 and msg == v20.TIMING:
+                    t = v20.decode_timing(payload)
+                    if self.sample and t["boot_id"] == self.boot and t["seq"] == self.sample["seq"]:
+                        self.timing = t
                 elif msg == proto.SNAPSHOT:
-                    s = proto.decode_snapshot(payload)
+                    s = self.wire.decode_snapshot(payload)
                     if self.boot is None:
                         continue
                     if s["boot_id"] != self.boot:
@@ -287,7 +325,8 @@ class Session:
                     previous_drive = self.sample["drive"] if self.sample else None
                     if (not previous_drive or any(drive[k] != previous_drive[k]
                             for k in ("mode","fault","fault_ch","unconfirmed"))):
-                        self.event(f'Right test: {drive["mode"]} mask={drive["mask"]} '
+                        label = "Joint control" if self.wire is v20 else "Right test"
+                        self.event(f'{label}: {drive["mode"]} mask={drive["mask"]} '
                                    f'fault={drive["fault"]} ch={drive["fault_ch"]} off_unconfirmed={drive["unconfirmed"]}')
                     self.sample, self.sample_at = s, now
                     if self.control_pending and drive["request_id"] == self.control_pending[0]:
@@ -303,6 +342,12 @@ class Session:
             except (ValueError, struct_error):
                 self.invalid_payloads += 1
 
+    @property
+    def mode(self):
+        if not self.control_enabled or not self.can_drive:
+            return "read_only"
+        return "joint_control" if self.wire is v20 else "right_test"
+
     def snapshot(self):
         now = self.clock()
         linked = (self.usb_open and self.last_ack is not None
@@ -310,7 +355,7 @@ class Session:
         fresh = (linked and self.sample_at is not None
                  and now - self.sample_at < STALE_SECONDS)
         sample = self.sample if fresh else None
-        state = dict(protocol=proto.VERSION, mode="right_test" if self.control_enabled else "read_only", port=self.port,
+        state = dict(protocol=self.wire.VERSION, mode=self.mode, port=self.port,
                     session=f"{self.bridge_id}:{self.epoch}", usb_open=self.usb_open,
                     linked=linked, streaming=fresh,
                     bus_state=self.bus_state if linked else None,
@@ -330,7 +375,10 @@ class Session:
                     expected=len(proto.NODES),
                     nodes=sample["nodes"] if sample else proto.unknown_nodes(),
                     error=self.error, events={"seq": self.event_seq, "lines": list(self.events)})
-        state.update(control_enabled=self.control_enabled, control_owner=self.owner,
+        if self.wire is v20:
+            state["timing"] = (self.timing if sample and self.timing
+                               and self.timing["seq"] == sample["seq"] else None)
+        state.update(control_enabled=self.control_enabled and self.can_drive, control_owner=self.owner,
                      drive=sample["drive"] if sample else None,
                      control_pending=(self.control_queue is not None or self.control_pending is not None or
                                       self.stop_id is not None))
@@ -358,7 +406,7 @@ def read_usb(session, lock, stop):
                         request = session.tick()
                         reopen = session.should_reopen()
                     if reopen:
-                        raise serial.SerialException("No v19 handshake; reopening COM")
+                        raise serial.SerialException(f"No v{session.wire.VERSION} handshake; reopening COM")
                     if request is not None and device.write(request) != len(request):
                         raise serial.SerialException("Partial USB request write")
                     data = device.read(min(max(device.in_waiting, 1), 1024))
@@ -393,8 +441,13 @@ def main():
     except ImportError:
         parser.error("Install dependencies: python -m pip install -r link/host/requirements.txt")
 
-    enabled = not args.console and os.environ.get("VER002_ENABLE_RIGHT_TEST") == "1"
-    session = Session(args.port, control_enabled=enabled)
+    use_v20 = os.environ.get("VER002_USB_VERSION", "19")
+    if use_v20 not in ("19", "20"):
+        parser.error("VER002_USB_VERSION must be 19 or 20")
+    use_v20 = use_v20 == "20"
+    key = "VER002_ENABLE_JOINT_CONTROL" if use_v20 else "VER002_ENABLE_RIGHT_TEST"
+    enabled = not args.console and os.environ.get(key) == "1"
+    session = Session(args.port, control_enabled=enabled, use_v20=use_v20)
     lock = threading.Lock()
     stop = threading.Event()
 
@@ -427,7 +480,7 @@ def main():
                 record_error = None
                 row = store.start(name=body.get("name", ""), notes=body.get("notes", ""),
                                   port=args.port, atom_name="CoreS3", mode=state["mode"],
-                                  hello="USB v19 servo and foot feedback")
+                                  hello=f"USB v{session.wire.VERSION} servo and foot feedback")
                 record_session = state["session"]
                 return row
         def stop_record():
@@ -493,7 +546,7 @@ def main():
 
     worker = threading.Thread(target=read_usb, args=(session, lock, stop), daemon=True)
     worker.start()
-    print(f"Ver_002 USB v19, {'right-leg test enabled' if enabled else 'read-only'}, {args.port}", flush=True)
+    print(f"Ver_002 USB v{session.wire.VERSION}, {session.mode}, {args.port}", flush=True)
     try:
         if args.console:
             last = None

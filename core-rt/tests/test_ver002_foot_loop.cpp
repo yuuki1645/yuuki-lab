@@ -3,6 +3,11 @@
 #include <vector>
 #include "ver002/main.cpp"
 
+#ifdef VER002_SIMULATED_BUS
+#include "fake_joint_bus.hpp"
+static FakeBus<10> fullBus;
+static bool allAxes=false;
+#endif
 HardwareSerial Serial(0);
 TwoWire Wire1, Wire;
 static bool rightOnline = true, leftOnline = false, rightAdc = true;
@@ -18,6 +23,14 @@ static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
     const auto* node = ver002::findNode(packet.id);
     assert(node);
     uint8_t data[32]{}, len = 0, error = 0;
+#ifdef VER002_SIMULATED_BUS
+    if (allAxes && node->kind==ver002::Kind::Servo) {
+        FtPacket reply{};
+        assert(fullBus.transact(packet.id,packet.inst,packet.data,packet.len,&reply));
+        uart.inject(buf,ftBuild(buf,packet.id,reply.inst,reply.data,reply.len));
+        return;
+    }
+#endif
     if (packet.inst == kFtWrite) {
         // Only the explicit right-axis arm/stop below can generate writes.
         assert(allowDrive && packet.id == 11);
@@ -83,7 +96,7 @@ int main() {
     assert(gBusState == u::BusState::Ready);
     HardwareSerial::uart1()->onWrite = respond;
     loop();
-    assert(gHasSample && gSnapshot.version == u::kVersion);
+    assert(gHasSample && gSnapshot.version == wire::kVersion);
     assert(readIds == (std::vector<unsigned>{11,12,13,14,15,21,22,23,24,25,19,19,29}));
     assert(readRegs[10] == 0 && readRegs[11] == 0x10 && readRegs[12] == 0);
     assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Ok));
@@ -110,16 +123,59 @@ int main() {
     allowDrive = true;
     gInbox.hello(456);
     loop(); // idle clears cancellation from HELLO
+#ifdef VER002_USB_V20
+    wire::ControlRequest arm{};
+    arm.version=20; arm.request_id=1; arm.boot_id=gBootId; arm.session=456;
+    arm.op=uint8_t(u::Op::Arm); arm.mask=1;
+    if (!wire::verified) {
+        assert(!gInbox.accept(arm,gBootId,millis()));
+        assert(!torque && !gTiming.verifiedMask);
+        return 0;
+    }
+    assert(gInbox.accept(arm,gBootId,millis()));
+#else
     assert(gInbox.accept({u::kVersion,1,gBootId,456,uint8_t(u::Op::Arm),1,0},gBootId,millis()));
+#endif
     readIds.clear();
     loop();
     assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Holding) && torque == 1);
+#ifdef VER002_USB_V20
+    for (unsigned i=0;i<10;++i) assert(gSnapshot.nodes[i].status==uint8_t(u::NodeStatus::Ok));
+    assert(gTiming.seq==gSnapshot.seq && gTiming.failures>=2);
+#else
     for (unsigned i=5;i<10;++i) assert(gSnapshot.nodes[i].status == uint8_t(u::NodeStatus::NotPolled));
+#endif
     assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Ok));
     assert(gSnapshot.nodes[11].status == uint8_t(u::NodeStatus::Ok));
     assert(gSnapshot.feet[0].grams[0] == 70 && gSnapshot.feet[1].grams[3] == 2000);
+#ifdef VER002_USB_V20
+    arm.request_id=2; arm.op=uint8_t(u::Op::Stop); arm.mask=0;
+    assert(gInbox.accept(arm,gBootId,millis()));
+#else
     for (auto id : readIds) assert(id < 21 || id == 29);
     assert(gInbox.accept({u::kVersion,2,gBootId,456,uint8_t(u::Op::Stop),0,0},gBootId,millis()));
+#endif
     loop();
     assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Idle) && torque == 0);
+#ifdef VER002_SIMULATED_BUS
+    allAxes=true;
+    for(unsigned i=0;i<10;++i) {
+        fullBus.response[i]=true;
+        fullBus.raw[i]=2048;
+        fullBus.temp[i]=35;
+    }
+    loop();
+    arm.request_id=3; arm.op=uint8_t(u::Op::Arm); arm.mask=1023;
+    assert(gInbox.accept(arm,gBootId,millis()));
+    loop();
+    for (unsigned i=0;i<12;++i) {
+        assert(gSnapshot.nodes[i].status==uint8_t(u::NodeStatus::Ok));
+        if (i<10) assert(gSnapshot.nodes[i].torque==1);
+    }
+    assert(gSnapshot.drive.mask==1023 && gDrive.active());
+    fullBus.current[9]=231;
+    for(unsigned i=0;i<8 && gDrive.active();++i) loop();
+    assert(!gDrive.active() && gSnapshot.drive.fault_ch==9);
+    for(auto on:fullBus.torque) assert(!on);
+#endif
 }

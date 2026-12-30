@@ -1,5 +1,5 @@
 #include "fake_joint_bus.hpp"
-#include "ver002/joint_control.hpp"
+#include "ver002/v20_transport.hpp"
 #include <cstdio>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -82,12 +82,55 @@ static void faults() {
     assert(d.state.mode==3 && d.state.fault_ch==9); f.stopped();
 }
 
+// Synthetic 5 ms full read, 2 ms register transaction, plus background load.
+struct TimedBus : Bus {
+    bool transact(uint8_t id,uint8_t op,const uint8_t* data,uint8_t n,FtPacket* reply) {
+        now += (op==kFtRead && data[1]==31) ? 5 : 2;
+        return Bus::transact(id,op,data,n,reply);
+    }
+};
+static void timing() {
+    TimedBus f;
+    joint_control::Controller<TimedBus,decltype(&guard),decltype(&ticks),all> d(f,guard,ticks);
+    d.execute(cmd(Op::Arm,all));
+    assert(d.active());
+    auto move=cmd(Op::Target,512);
+    move.target=2100;
+    d.execute(move);
+    for (unsigned i=0;i<30;++i) {
+        now+=25;
+        d.step();
+        assert(d.active());
+    }
+    assert(d.peakPeriodMs>=75 && f.raw[9]==2100);
+    d.stopRequested(now); now+=10;
+    d.execute(cmd(Op::Stop)); f.stopped();
+    assert(d.stopMs==50);
+    d.execute(cmd(Op::Arm,all)); assert(d.active());
+    now+=125;
+    d.step();
+    assert(!d.active() && d.state.fault==uint8_t(ver002_usb::Fault::Timeout));
+    f.stopped();
+}
+
 static v::Command receive(size_t n) {
     uint8_t frame[64]{};
     assert(fread(frame,1,n,stdin)==n);
     v::Command c{};
     assert(!v::decode(frame,n-1,c));
     assert(v::decode(frame,n,c));
+    transport20::CommandReader parser;
+    int delivered=0;
+    auto feed=[&](uint8_t byte,uint32_t t) {
+        parser.feed(byte,t,[](uint8_t,const ver002_usb::Request&){assert(false);},
+                    [&](const v::Command& r){assert(r.mask==c.mask); ++delivered;});
+    };
+    for(size_t i=0;i<7;++i) feed(frame[i],0);
+    for(size_t i=7;i<n;++i) feed(frame[i],201);
+    for(size_t i=0;i<n;++i) feed(i==6?uint8_t(frame[i]^1):frame[i],202);
+    assert(!delivered);
+    for(size_t i=0;i<n;++i) feed(frame[i],203);
+    assert(delivered==1);
     ver002_usb::CommandReader old;
     for(size_t i=0;i<n;++i)
         old.feed(frame[i],0,[](uint8_t,const ver002_usb::Request&){assert(false);},
@@ -105,7 +148,7 @@ int main() {
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
-    masks(); faults();
+    masks(); faults(); timing();
     auto arm=receive(25), batch=receive(43), target=receive(25);
     joint_control::Inbox<all> box;
     box.hello(123); box.cancelled=false;

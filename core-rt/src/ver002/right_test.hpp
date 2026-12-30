@@ -36,6 +36,7 @@ struct RightProfile {
     using State = u::ControlState;
     using Mask = uint8_t;
     static constexpr unsigned count = 5;
+    static constexpr uint32_t deadlineMs = 0;
     static bool validRequest(const Request& r) { return r.version==u::kVersion; }
     static bool allowed(Mask m) { return selection(m); }
     static bool batch(const Request&) { return false; }
@@ -48,7 +49,7 @@ struct RightProfile {
 template<class Profile>
 struct Mailbox {
     using Request = typename Profile::Request;
-    uint32_t session = 0, last = 0, lease = 0;
+    uint32_t session = 0, last = 0, lease = 0, stopAt = 0;
     bool connected = false, seen = false, live = false, pending = false, cancelled = false;
     Request command{};
     void hello(uint32_t id) {
@@ -69,6 +70,7 @@ struct Mailbox {
         const auto op = static_cast<u::Op>(r.op);
         if (op != u::Op::Target && r.target != 0) return false;
         if (op == u::Op::Stop && r.mask == 0) {
+            if (!pending || command.op!=r.op) stopAt=now;
             live = false; cancelled = true; command = r; pending = true;
         } else if (op == u::Op::Arm && !pending && !live && !cancelled && Profile::allowed(r.mask)) {
             live = true; lease = now; command = r; pending = true;
@@ -114,8 +116,24 @@ public:
             fail(u::Fault::Feedback,ch);
         }
     }
+    uint32_t periodMs=0, peakPeriodMs=0;
+    uint32_t stopMs=0xffffffffu;
+    void stopRequested(uint32_t at) {
+        if (!stopping_ && active()) {
+            stopping_=true;
+            stopStart_=at;
+            stopMs=0xffffffffu;
+        }
+    }
+    // Only reuse a successful sample from a still-active selected axis.
+    bool cached(unsigned ch,ver002::ProbeResult& out,uint32_t& at) const {
+        if (ch>=count || !active() || !selected(ch) || !seen_[ch] ||
+            uint32_t(clock_()-readAt_[ch])>=Profile::deadlineMs) return false;
+        at=readAt_[ch]; out=cache_[ch]; return true;
+    }
     void service() {
         if (active() && !guard_()) fail(u::Fault::Lease);
+        if (Profile::deadlineMs && active() && overdue()) fail(u::Fault::Timeout);
         if (state.unconfirmed && uint32_t(clock_()-lastOff_) >= 250) off();
     }
     void execute(const Request& r) {
@@ -165,14 +183,18 @@ public:
         const auto now = clock_();
         uint32_t dt = now-lastStep_;
         if (dt < 25) return;
+        periodMs=dt;
+        if (dt>peakPeriodMs) peakPeriodMs=dt;
         lastStep_=now;
         // Check ALL selected feedback before any new motion write.
         uint16_t actual[count]{};
         for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
+            if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
             auto p = read(ch);
             if (!check(ch,p,true)) return;
             actual[ch]=p.rawPosition;
         }
+        if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout); return; }
         const double seconds=fmin(dt,50u)/1000.0;
         bool moving=false;
         for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
@@ -201,6 +223,7 @@ public:
             const uint16_t next=uint16_t(lround(position_[ch]));
             if (!within(ch,next) || distance(next,goal_[ch])>kMaxStep) { fail(u::Fault::Range,ch); return; }
             if (next!=goal_[ch]) {
+                if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
                 if (!write(ch,kFtRegGoal,next,2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
                 goal_[ch]=next;
             }
@@ -223,7 +246,51 @@ private:
         for (unsigned ch=0;ch<count;++ch) { state.targets[ch]=u::kNoPosition; velocity_[ch]=0; lagging_[ch]=false; }
     }
     bool selected(unsigned ch) const { return state.mask & (1u<<ch); }
-    ver002::ProbeResult read(unsigned ch) { return ver002::probe(bus_,ver002::kNodes[ch]); }
+    struct Sample : ver002::ProbeResult {
+        Sample(): ver002::ProbeResult(ver002::ProbeStatus::InvalidReply) {}
+    };
+    Sample cache_[count];
+    uint32_t readAt_[count]{}, stopStart_=0;
+    bool seen_[count]{}, stopping_=false;
+    // A long ARM includes register readbacks. Recheck axes already
+    // energized before setting up the next one, without advancing goals.
+    bool refreshArmed(unsigned next) {
+        for (unsigned i=0;i<next;++i) if (selected(i)) {
+            const uint32_t previous=readAt_[i];
+            const uint32_t age=clock_()-previous;
+            if (age>=Profile::deadlineMs) { fail(u::Fault::Timeout,i); return false; }
+            if (age<Profile::deadlineMs/2) continue;
+            if (!check(i,read(i),true)) return false;
+            if (uint32_t(readAt_[i]-previous)>=Profile::deadlineMs) {
+                fail(u::Fault::Timeout,i); return false;
+            }
+        }
+        return true;
+    }
+    bool armLate(unsigned next) const {
+        const uint32_t now=clock_();
+        for (unsigned i=0;i<next;++i)
+            if (selected(i) && uint32_t(now-readAt_[i])>=Profile::deadlineMs) return true;
+        return false;
+    }
+    bool overdue() const {
+        const uint32_t now=clock_();
+        for (unsigned i=0;i<count;++i)
+            if (selected(i) && seen_[i] && uint32_t(now-readAt_[i])>=Profile::deadlineMs) return true;
+        return false;
+    }
+    ver002::ProbeResult read(unsigned ch) {
+        const auto p=ver002::probe(bus_,ver002::kNodes[ch]);
+        if (Profile::deadlineMs && p.status==ver002::ProbeStatus::Ok) {
+            const uint32_t now=clock_();
+            if (active() && seen_[ch] && uint32_t(now-readAt_[ch])>=Profile::deadlineMs)
+                return {ver002::ProbeStatus::Timeout};
+            static_cast<ver002::ProbeResult&>(cache_[ch])=p;
+            seen_[ch]=true;
+            readAt_[ch]=now;
+        }
+        return p;
+    }
     bool reg(unsigned ch,uint8_t addr,uint16_t value,uint8_t size) {
         uint8_t params[]={addr,size}; FtPacket reply{};
         return bus_.transact(ver002::jointId(ch),kFtRead,params,2,&reply) &&
@@ -250,6 +317,8 @@ private:
     }
     void arm(Mask mask) {
         state.mask=mask;
+        periodMs=0;
+        for(unsigned ch=0;ch<count;++ch) seen_[ch]=false;
         // All axes preflight before any write. Require torque off, position mode,
         // valid range and near-stationary feedback. No EEPROM or direction changes.
         for(unsigned ch=0;ch<count;++ch) if(selected(ch)) {
@@ -259,6 +328,7 @@ private:
             if(!reg(ch,kModeReg,0,1)) { fail(u::Fault::Register,ch); return; }
         }
         for(unsigned ch=0;ch<count;++ch) if(selected(ch)) {
+            if (Profile::deadlineMs && !refreshArmed(ch)) return;
             // Mark before writing: lost ACK may still have changed the device.
             state.unconfirmed |= 1u<<ch;
             if(!write(ch,kFtRegTorqueLimit,kTorque,2) || !reg(ch,kFtRegTorqueLimit,kTorque,2) ||
@@ -269,12 +339,14 @@ private:
             auto p=read(ch);
             if(!check(ch,p,false)) return;
             if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
+            if (Profile::deadlineMs && armLate(ch)) { fail(u::Fault::Timeout,ch); return; }
             goal_[ch]=p.rawPosition;
             state.targets[ch]=p.rawPosition; position_[ch]=p.rawPosition; velocity_[ch]=0; lagging_[ch]=false;
             if(!write(ch,kFtRegGoal,goal_[ch],2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
             // On this servo the goal write energizes torque. Verify both.
             if(!check(ch,read(ch),true)) return;
         }
+        if (Profile::deadlineMs && !refreshArmed(count)) return;
         // unconfirmed is only published for stopping, not while intentionally on.
         energized_=state.unconfirmed; state.unconfirmed=0;
         state.mode=uint8_t(u::DriveMode::Holding); lastStep_=clock_();
@@ -289,10 +361,17 @@ private:
         state.unconfirmed |= energized_; energized_=0;
         clearTargets();
         lastOff_=clock_();
+        if (state.unconfirmed && !stopping_) {
+            stopping_=true; stopStart_=lastOff_; stopMs=0xffffffffu;
+        }
         for(unsigned ch=0;ch<count;++ch) if(state.unconfirmed&(1u<<ch)) {
             // No guard for torque-off; readback is stronger evidence than ACK.
             write(ch,kFtRegTorque,0,1,true);
             if(reg(ch,kFtRegTorque,0,1)) state.unconfirmed &= ~(1u<<ch);
+        }
+        if (!state.unconfirmed && stopping_) {
+            stopping_=false;
+            stopMs=uint32_t(clock_()-stopStart_);
         }
         if(state.unconfirmed) {
             state.mode=uint8_t(u::DriveMode::Fault);

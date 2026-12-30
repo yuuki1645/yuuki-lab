@@ -1,4 +1,4 @@
-"""Staged v20 wire codec. No serial I/O or automatic protocol negotiation."""
+"""Opt-in v20 wire codec. No serial I/O or automatic protocol negotiation."""
 import struct
 
 from usb_frame import encode_frame
@@ -8,6 +8,7 @@ VERSION = 20
 CONTROL, TARGETS = 0xA6, 0xA7
 OPS = dict(v19.OPS, targets=8)
 ALL = 0x3FF
+MAX_AGE_MS = 125  # mirrors joint_control::Profile::deadlineMs
 LIMITS = ((1821, 2560), (797, 2389), (2048, 3527), (1821, 3072), (1707, 2275)) * 2
 CONTROL_STRUCT = struct.Struct("<BIIIBHH")
 TARGETS_STRUCT = struct.Struct("<BIIIBH10H")
@@ -58,5 +59,61 @@ def decode_drive(snapshot):
     if ((mask | pending) & ~ALL or mode >= len(v19.DRIVE_MODES)
             or fault >= len(v19.FAULTS) or (ch >= 10 and ch != 255)):
         raise ValueError("invalid drive state")
+    active = mode in (1, 2)
+    if active and (not mask or pending or fault):
+        raise ValueError("inconsistent active state")
+    for i,value in enumerate(targets):
+        if active and mask & (1 << i):
+            _check(i,value)
+        elif value != v19.NO_POSITION:
+            raise ValueError("unexpected target")
     return dict(request_id=req, mode=v19.DRIVE_MODES[mode], mask=mask,
-                unconfirmed=pending, fault=v19.FAULTS[fault], fault_ch=ch, targets=targets)
+                unconfirmed=pending, fault=v19.FAULTS[fault], fault_ch=None if ch == 255 else ch,
+                targets=[None if x == v19.NO_POSITION else x for x in targets])
+
+
+BASE_CAPS = v19.FULL_FEEDBACK | v19.FOOT_FEEDBACK
+JOINT_CONTROL = 16
+TIMING = 0x23
+TIMING_STRUCT = struct.Struct("<B8I10H")
+SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size}
+
+
+class FrameParser(v19.FrameParser):
+    def __init__(self):
+        super().__init__(SIZES)
+
+
+def request_frame(command, request_id):
+    if command not in (v19.HELLO_REQUEST, v19.PING):
+        raise ValueError("unknown request")
+    return encode_frame(command, v19.REQUEST_STRUCT.pack(VERSION, request_id))
+
+
+def decode_hello(payload):
+    version, caps, state, count, joints, boot, req, session = v19.HELLO_STRUCT.unpack(payload)
+    if (version != VERSION or caps not in (BASE_CAPS, BASE_CAPS | JOINT_CONTROL)
+            or state >= len(v19.BUS_STATES) or count != len(v19.NODES) or joints != 10):
+        raise ValueError("incompatible v20 HELLO")
+    return dict(boot_id=boot, request_id=req, session=session, bus_state=v19.BUS_STATES[state],
+                control=bool(caps & JOINT_CONTROL))
+
+
+def decode_ack(payload):
+    version, command, result, boot, req = v19.ACK_STRUCT.unpack(payload)
+    if version != VERSION or result > 2:
+        raise ValueError("invalid v20 ACK")
+    return dict(command=command, result=result, boot_id=boot, request_id=req)
+
+
+def decode_snapshot(payload):
+    return v19.decode_samples(payload, VERSION, DRIVE_STRUCT.size, decode_drive)
+
+
+def decode_timing(payload):
+    version, boot, seq, period, peak, timeouts, latency, stop, verified, *ages = TIMING_STRUCT.unpack(payload)
+    if version != VERSION or verified & ~ALL:
+        raise ValueError("invalid timing")
+    return dict(boot_id=boot, seq=seq, control_ms=period, peak_control_ms=peak,
+                bus_failures=timeouts, peak_transaction_us=latency,
+                stop_ms=None if stop == 0xffffffff else stop, verified=verified, age_ms=ages)

@@ -219,7 +219,25 @@ export type LabCommand = {
   vx?: number;
 };
 
+export type StopTrace = {
+  t: number; request_id?: number | null; source?: string; reason?: string;
+  mode?: string; pending?: number | null; observed?: number; dispatch?: number;
+  off?: number[]; fault?: string; ch?: number | null; report?: string;
+};
+
+export type LabReview = {
+  traces: StopTrace[]; trace_count: number;
+  all_missing: number; first_loss: number | null;
+  first_reply: number | null; loss_after_reply: number | null;
+  crc: {t: number; count: number}[]; crc_count: number;
+  nodes: {
+    id: number; counts: Record<string, number>; first_error: number | null;
+    peak?: number; rise?: number; peak_time?: number;
+  }[];
+};
+
 export type LabAnalysis = {
+  review?: LabReview;
   day: string;
   take_id: string;
   meta: LabTakeMeta;

@@ -26,7 +26,7 @@ import { DataTable, RangeStats } from "./DataViews";
 import { FindingsPanel, laneName } from "./FindingsPanel";
 import { HealthMap } from "./HealthMap";
 import {
-  COMPARE_METRICS,
+  COMPARE_METRICS, SM_METRICS,
   JOINT_PANEL_CHOICES,
   SERVO_PANELS,
   comparePanels,
@@ -53,6 +53,7 @@ import {
 } from "./plotMath";
 import { SampleInspector } from "./SampleInspector";
 import { uprightDegOf } from "./screenAngle";
+import { ReviewPanel } from "./ReviewPanel";
 import { EventLog, JointTable, SystemCard } from "./Summaries";
 import { TimePlot, type PlotBand, type PlotMarker } from "./TimePlot";
 import { useRangeStats, useRows, useSample, useWindowData, type SampleRequest } from "./useLabData";
@@ -74,6 +75,9 @@ const KIND_PANEL: Record<string, PanelId> = {
   jump: "angle",
   tracking: "err",
   track_offset: "err",
+  hot_servo: "temp_c",
+  rs485_loss: "bus",
+  usb_crc: "counters",
   overcurrent: "amp",
   undervolt: "volt",
   seq_drop: "counters",
@@ -210,10 +214,12 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
   const th = analysis.thresholds;
   const meta = analysis.meta;
   const ver002 = meta.format_id === "ver002_take_v1";
-  const metrics = COMPARE_METRICS.filter(item => !ver002 || !["raw","agc"].includes(item.id));
+  const metrics = ver002 ? [...COMPARE_METRICS.filter(item => !["raw","agc"].includes(item.id)), ...SM_METRICS] : COMPARE_METRICS;
   const choices = ver002 ? [
     ...JOINT_PANEL_CHOICES.filter(item => item.id !== "agc").map(item =>
       item.id === "counters" ? {...item, label:"USB欠落・CRC"} : item), ...SERVO_PANELS,
+    { id: "balance" as const, label: "左右荷重比" },
+    { id: "bus" as const, label: "RS485" },
   ] : JOINT_PANEL_CHOICES;
   const side = meta.side === "sim" || meta.side === "robot" ? meta.side : null;
 
@@ -831,6 +837,20 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           onFocusJoint={focusJoint}
         />
       </section>
+
+      {ver002 && analysis.review && (
+        <ReviewPanel review={analysis.review} analysis={analysis} jump={(t, panel, axis) => {
+          setMode("joint");
+          if (axis != null) focusJoint(axis);
+          setPanelsOn(prev => new Set([...prev, panel, "status", "torque", "angle", "counters"]));
+          setHidden(new Set());
+          setSelectedId(null);
+          setActiveInterval(null);
+          setView({ from: t - 3, to: t + 3 });
+          pickTime(t);
+          plotsRef.current?.scrollIntoView({ block: "start" });
+        }} />
+      )}
 
       <div className="lab-main">
         <aside className="card lab-side">

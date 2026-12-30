@@ -1307,3 +1307,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.lab-review { margin-top: 1rem; }
+.lab-review details { border-top: 1px solid var(--border); margin-top: .65rem; padding-top: .65rem; }
+.lab-review summary { cursor: pointer; font-weight: 600; }
+.lab-review-list { max-height: 16rem; overflow: auto; }
+.lab-review-list > div { display: flex; align-items: baseline; gap: .7rem; padding: .4rem 0; overflow-wrap: anywhere; }
+.lab-review .lab-table { white-space: nowrap; }
+.lab-review .lab-joint-chip { flex: none; font-variant-numeric: tabular-nums; color: var(--accent); }
+.lab-review .lab-joint-chip:hover { border-color: var(--accent); }

@@ -16,6 +16,6 @@
 
 - `py/ver002_take.py` はUSB v20のデコード済みデータを受け取り、SSDで1実験を確定する。
 - `py/ver002_archive.py` は確定済み実験の検証、日別索引、非公開Dropboxフォルダへのコピーを担当する。
-- 既存のHubの「本記録」は引き続き手動。別途 `py/ver002_auto.py` が実機接続ごとに自動記録。take-viewの新形式対応はPhase 23以降。
+- 既存のHubの「本記録」は引き続き手動。別途 `py/ver002_auto.py` が実機接続ごとに自動記録。確定した記録は [take-view](../take-view/README.md) で開き、比較・診断・ChatGPT用ZIPの保存ができます。
 - 旧記録を変換・削除しない。公開カタログへの登録も行わない。
 - [シミュレーション](schema/sim_play_v1.md) は引き続き sim/ 以下に分離する。

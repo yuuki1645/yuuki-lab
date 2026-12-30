@@ -6,6 +6,9 @@ from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
+
+from take_view.analysis_export import prepare_export
 
 from take_view.config import storage_configured, _archive_from_storage
 from take_view.schemas import (
@@ -238,4 +241,19 @@ def read_export(
         lines,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/takes/{day}/{take_id}/analysis.zip")
+def read_analysis_zip(day: str, take_id: str) -> StreamingResponse:
+    try:
+        output = prepare_export(day, take_id)
+    except LabError as exc:
+        _raise_domain(exc)
+    return StreamingResponse(
+        iter(lambda: output.read(128 * 1024), b""),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="Ver002_{day}_{take_id}.zip"',
+                 "Cache-Control": "private, no-store"},
+        background=BackgroundTask(output.close),
     )

@@ -152,18 +152,25 @@ export const labApi = {
     side?: string | null,
   ) {
     const q = query({ channels: channels.join(","), from, to, side });
-    const res = await fetch(withSource(`${takeBase(day, takeId)}/export.csv?${q}`));
-    if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
-    const disposition = res.headers.get("Content-Disposition") || "";
-    const match = /filename="([^"]+)"/.exec(disposition);
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = match?.[1] ?? `${takeId}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    await downloadFile(`${takeBase(day, takeId)}/export.csv?${q}`, `${takeId}.csv`);
+  },
+  downloadAnalysis(day: string, takeId: string) {
+    return downloadFile(`${takeBase(day, takeId)}/analysis.zip`, `${takeId}.zip`);
   },
 };
+
+async function downloadFile(path: string, fallback: string) {
+  const res = await fetch(withSource(path));
+  if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+  const disposition = res.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = match?.[1] ?? fallback;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+}

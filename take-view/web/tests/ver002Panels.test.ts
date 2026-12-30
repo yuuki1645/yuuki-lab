@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { comparePanels, jointPanels, SM_METRICS } from "../src/features/lab/analysis/panels";
+import { comparePanels, jointPanels, SM_COMPARE_METRICS, SM_METRICS } from "../src/features/lab/analysis/panels";
 
 const names = Array.from({ length: 10 }, (_, i) => "axis" + i);
 
@@ -17,4 +17,10 @@ it("keeps new sensor channels out of existing non-Ver_002 plots", () => {
     expect(panels.flatMap(p => p.lines.map(l => l.key))).not.toContain("sys.load_kg");
     expect(panels.some(p => ["torqueMap", "balance", "bus"].includes(p.id))).toBe(false);
   }
+});
+
+it("uses the measured angle label for SM105BL only", () => {
+  expect(SM_COMPARE_METRICS.find(item => item.id === "corr")?.label).toBe("実測角");
+  expect(comparePanels("corr", {}, names, true)[0].title).toBe("実測角");
+  expect(comparePanels("corr", {}, names)[0].title).toBe("校正角");
 });

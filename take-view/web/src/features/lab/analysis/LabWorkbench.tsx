@@ -26,7 +26,7 @@ import { DataTable, RangeStats } from "./DataViews";
 import { FindingsPanel, laneName } from "./FindingsPanel";
 import { HealthMap } from "./HealthMap";
 import {
-  COMPARE_METRICS, SM_METRICS,
+  COMPARE_METRICS, SM_COMPARE_METRICS,
   JOINT_PANEL_CHOICES,
   SERVO_PANELS,
   comparePanels,
@@ -177,6 +177,7 @@ function worstJoint(analysis: LabAnalysis): number {
 export default function LabWorkbench({ day, takeId }: { day: string; takeId: string }) {
   const [params] = useSearchParams();
   const side = params.get("side");
+  const source = getLabSource();
   const [analysis, setAnalysis] = useState<LabAnalysis | null>(null);
   const [error, setError] = useState("");
 
@@ -191,7 +192,7 @@ export default function LabWorkbench({ day, takeId }: { day: string; takeId: str
         if (!isAbort(err)) setError(errorText(err));
       });
     return () => ctrl.abort();
-  }, [day, takeId, side]);
+  }, [day, takeId, side, source]);
 
   if (error) return <p className="lab-error">{error}</p>;
   if (!analysis) {
@@ -203,7 +204,7 @@ export default function LabWorkbench({ day, takeId }: { day: string; takeId: str
     );
   }
   // Keyed so switching takes starts from a clean state.
-  return <Workbench key={`${day}/${takeId}/${side ?? ""}`} day={day} takeId={takeId} analysis={analysis} />;
+  return <Workbench key={`${source}/${day}/${takeId}/${side ?? ""}`} day={day} takeId={takeId} analysis={analysis} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -214,7 +215,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
   const th = analysis.thresholds;
   const meta = analysis.meta;
   const ver002 = meta.format_id === "ver002_take_v1";
-  const metrics = ver002 ? [...COMPARE_METRICS.filter(item => !["raw","agc"].includes(item.id)), ...SM_METRICS] : COMPARE_METRICS;
+  const metrics = ver002 ? SM_COMPARE_METRICS : COMPARE_METRICS;
   const choices = ver002 ? [
     ...JOINT_PANEL_CHOICES.filter(item => item.id !== "agc").map(item =>
       item.id === "counters" ? {...item, label:"USB欠落・CRC"} : item), ...SERVO_PANELS,
@@ -256,6 +257,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
   const [activeInterval, setActiveInterval] = useState<{ id: string; index: number } | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState("");
   const [tableStart, setTableStart] = useState<number | null>(null);
 
@@ -586,6 +588,18 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
     }
   }, [buildParams, flashToast]);
 
+  const downloadAnalysis = async () => {
+    setExporting(true);
+    try {
+      await labApi.downloadAnalysis(day, takeId);
+      flashToast("ZIPのダウンロードを開始しました。分析を依頼するときにChatGPTに添付してください。");
+    } catch (err) {
+      flashToast(errorText(err));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const downloadCsv = useCallback(
     async (whole: boolean) => {
       try {
@@ -743,6 +757,12 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           <button type="button" className="btn btn-sm" onClick={() => downloadCsv(true)}>
             {L.csvAll}
           </button>
+          {ver002 && getLabSource() !== "public" && (
+            <button type="button" className="btn btn-sm" disabled={exporting} onClick={downloadAnalysis}
+              title="実験全体の要約と時系列を保存します。外部には送信しません。">
+              {exporting ? "ZIP作成中…" : "ChatGPT用ZIP"}
+            </button>
+          )}
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowHelp(true)}>
             {L.help} (?)
           </button>

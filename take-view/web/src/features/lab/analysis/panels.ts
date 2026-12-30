@@ -118,6 +118,12 @@ export const COMPARE_METRICS: ReadonlyArray<{ id: CompareMetric; label: string; 
   { id: "agc", label: L.mAgc, unit: "", digits: 0 },
 ];
 
+export const SM_COMPARE_METRICS = [
+  ...COMPARE_METRICS.filter(item => item.id !== "raw" && item.id !== "agc")
+    .map(item => item.id === "corr" ? { ...item, label: "実測角" } : item),
+  ...SM_METRICS,
+];
+
 /** Panels the user can toggle in joint mode, with the default visibility. */
 export const SERVO_PANELS = [
   {id:"watt", label:"推定電力", unit:"W", digits:2, color:"#ffbc66"},
@@ -321,7 +327,7 @@ export function jointPanels(
         ? [
             { key: `${j}.sev`, label: L.stVerdict, worst: "max" as const, color: sevColor },
             { key: `${j}.as_ok`, label: L.stServo, worst: "min" as const, color: flagColor, gate: `${j}.sev` },
-            { key: `${j}.out`, label: L.stOut, worst: "max" as const, color: outColor },
+            { key: `${j}.out`, label: ver002 ? "トルクON" : L.stOut, worst: "max" as const, color: outColor },
           ]
         : [
             { key: `${j}.sev`, label: L.stVerdict, worst: "max" as const, color: sevColor },
@@ -424,7 +430,7 @@ export function comparePanels(
   jointNames: readonly string[],
   ver002 = false
 ): PanelSpec[] {
-  const info = [...COMPARE_METRICS, ...SM_METRICS].find((item) => item.id === metric) ?? COMPARE_METRICS[0];
+  const info = (ver002 ? SM_COMPARE_METRICS : COMPARE_METRICS).find((item) => item.id === metric) ?? COMPARE_METRICS[0];
   const lanes = Array.from({ length: 10 }, (_, joint) => `j${joint}`);
   const [link, counters] = systemPanels(th, ver002);
   return [

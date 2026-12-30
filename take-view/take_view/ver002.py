@@ -92,7 +92,7 @@ def load(folder):
     from take_view.lab_policy import TakeContext
     from take_view.lab_analysis import MAX_EVENTS, MAX_COMMANDS
 
-    verify(folder)
+    manifest = verify(folder)
     meta = read_json(folder / "meta.json")
     ctx = read_json(folder / "context.json")
     if (meta["format_id"] != FORMAT or ctx["format_id"] != FORMAT or ctx["usb_version"] != 20 or ctx["foot_ids"] != [19, 29]
@@ -100,6 +100,7 @@ def load(folder):
             or any(j["ch"] != i or j["servo"] != "SM105BL" for i, j in enumerate(ctx["joints"]))):
         raise ValueError("Not a Ver_002 context")
     columns = TakeColumns([folder / "telemetry.jsonl"], folder)
+    columns.memo["verified_manifest"] = manifest
     columns.part_prefix = ""
     columns.context = TakeContext()
     columns.context.present = True

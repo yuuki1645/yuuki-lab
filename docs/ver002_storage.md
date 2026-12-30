@@ -53,7 +53,7 @@ Public_YuukiLab_Data への発行は別途内容を確認して手動で行う�
 - .copied は同期フォルダへのコピー完了を示す。クラウド反映や他PCへの配布完了は保証しない。
   別PCでは同期後に verify で確認する。コピー後に消したデータを再転送する場合はSSD側の該当 .copied を外す。
 - 日別 index.csv で実験ID・開始時刻・件数を調べ、対象の context.json、schema.md、各ログを読む。
-  ChatGPT に依頼するときは対象日・症状と非公開のフォルダパスを指定する。自動要約は後続の機能。
+  ChatGPT に依頼するときは対象日・症状と非公開のフォルダパスを指定するか、[take-view](../take-view/README.md) で「ChatGPT用ZIP」を保存して添付する。ZIPの生成に外部送信は伴わない。
 
 ## 呼び出し例
 

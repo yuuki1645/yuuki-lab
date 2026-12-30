@@ -173,6 +173,14 @@ ERR_EMPTY = "\u3053\u306e take \u306b\u306f\u30bb\u30f3\u30b5\u30fc\u884c\u304c\
 # ---------------------------------------------------------------------------
 
 
+SERVO_TEMP_REFERENCE_C = 55
+
+
+def ver002_thresholds():
+    relevant = {k: v for k, v in THRESHOLDS.items() if not k.startswith(("i2c", "policy_"))}
+    return {**relevant, "servo_temp_reference_c": SERVO_TEMP_REFERENCE_C}
+
+
 def get_analysis(day: str, take_id: str, *, buckets: int = DEFAULT_BUCKETS, side: str | None = None) -> dict[str, Any]:
     """Everything the workbench needs on open: health map, findings, stats.
 
@@ -198,7 +206,7 @@ def get_analysis(day: str, take_id: str, *, buckets: int = DEFAULT_BUCKETS, side
         "duration_sec": columns.duration,
         "sample_count": columns.n,
         "parts_read": len(columns.paths),
-        "thresholds": {k: v for k, v in THRESHOLDS.items() if columns.origin is None or not k.startswith("i2c")},
+        "thresholds": ver002_thresholds() if columns.origin is not None else THRESHOLDS,
         "kinds": list(KINDS),
         "lanes": list(LANES),
         "joint_names": _joint_names(columns),
@@ -429,24 +437,27 @@ def export_csv(
     offsets = columns.t_off
     lo = bisect_left(offsets, t_from)
     hi = bisect_right(offsets, t_to)
+    filename = f"{take_id}_{t_from:.1f}-{t_to:.1f}s.csv"
+    return filename, csv_lines(columns, take_dir, meta, names, lo, hi)
+
+
+def csv_lines(columns, take_dir, meta, names, lo, hi) -> Iterator[str]:
+    """Use the same loaded columns for a download and its summary."""
+    offsets = columns.t_off
     arrays = [_channel(columns, take_dir, meta, name) for name in names]
     stamps = columns.t
 
-    def lines() -> Iterator[str]:
-        yield "index,t_unix,t_offset_sec," + ",".join(names) + "\n"
-        chunk: list[str] = []
-        for row in range(lo, hi):
-            cells = [str(row), f"{stamps[row]:.6f}", f"{offsets[row]:.6f}"]
-            cells.extend("" if values[row] != values[row] else format(values[row], ".10g") for values in arrays)
-            chunk.append(",".join(cells))
-            if len(chunk) >= 500:
-                yield "\n".join(chunk) + "\n"
-                chunk = []
-        if chunk:
+    yield "index,t_unix,t_offset_sec," + ",".join(names) + "\n"
+    chunk: list[str] = []
+    for row in range(lo, hi):
+        cells = [str(row), f"{stamps[row]:.6f}", f"{offsets[row]:.6f}"]
+        cells.extend("" if values[row] != values[row] else format(values[row], ".10g") for values in arrays)
+        chunk.append(",".join(cells))
+        if len(chunk) >= 500:
             yield "\n".join(chunk) + "\n"
-
-    filename = f"{take_id}_{t_from:.1f}-{t_to:.1f}s.csv"
-    return filename, lines()
+            chunk = []
+    if chunk:
+        yield "\n".join(chunk) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -1106,7 +1117,7 @@ def _detect_ver002(columns: TakeColumns, flags: _Flags) -> None:
     # Diagnostic reference only, from the bridge's arm precheck.
     for joint in range(JOINT_COUNT):
         for i, temp in enumerate(columns.values(f"j{joint}.temp_c")):
-            if temp > 55:
+            if temp > SERVO_TEMP_REFERENCE_C:
                 flags.add("hot_servo", f"j{joint}", i, 2, temp)
 
 

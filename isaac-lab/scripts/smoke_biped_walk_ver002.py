@@ -22,7 +22,7 @@ import gymnasium as gym
 import yuuki_isaac_lab.tasks  # noqa: F401
 from isaaclab.managers import SceneEntityCfg
 
-from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import FOOT_NAMES, JOINT_NAMES
+from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import FOOT_NAMES, JOINT_NAMES, MODEL
 from yuuki_isaac_lab.tasks.manager_based.biped_walk.biped_walk_ver002_env_cfg import BipedWalkVer002EnvCfg
 from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.rewards import feet_lateral_gap_m
 
@@ -95,7 +95,7 @@ def main() -> None:
         root_z = float(robot.data.root_pos_w.torch[:, 2].mean())
         if args.steps >= 20:
             assert abs(root_z - (cfg.scene.robot.init_state.pos[2] - .01)) < .05, root_z
-        report = (f"Ver_002 smoke OK: feet={sorted(feet)} gap={float(gap.mean()):.4f} m "
+        report = (f"Ver_002 smoke OK: model={MODEL} feet={sorted(feet)} gap={float(gap.mean()):.4f} m "
                   f"root_z={root_z:.4f} m peak_load={peak_kg:.3f} kg")
         Path(os.environ.get("TEMP", "."), "smoke_biped_walk_ver002.txt").write_text(report + "\n", encoding="utf-8")
         print(report, flush=True)

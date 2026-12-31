@@ -2,9 +2,9 @@
 
 [ylab で一括起動・状態確認・停止](../ylab/README.md)
 
-## Hub から関節を動かす（PR1_centered）
+## Hub から関節を動かす（BipedAssembly2_v14）
 
-Ver_002 の PR1_centered を初期状態では腰で固定して使います。学習用の設定は変更しません。
+Ver_002 の BipedAssembly2_v14 を初期状態では腰で固定して使います。学習用の設定は変更しません。
 プロジェクト直下から PowerShell を3つ開いて順に実行します。
 
 1. Hub
@@ -35,7 +35,7 @@ if ($LASTEXITCODE -eq 0) {
 このURLは 8795 だけに接続します。通常のURLで実機に接続したときは脚バーを操作できません。
 ブリッジは全10軸の角度と機体名を確認してから操作を受け付けます。実機のトルク操作や ID 設定は含みません。
 
-- DAE がないリンクは簡易形状の衝突 STL を表示します。表示用の派生 URDF と USD は robot_description/.usd_centered/ に作り、元データは変更しません。
+- DAE がないリンクは簡易形状の衝突 STL を表示します。表示用の派生 URDF と USD は robot_description/.usd_centered/BipedAssembly2_v14/ に作り、元データは変更しません。
 - 腰固定時は直立時の足裏を床上 20 cm に置きます。固定して空中で動かすため足圧値は送信しません。
 - 指令と実測は全軸 0° 基準です。関節範囲は [関節表](../docs/joint_angles.md) を参照してください。
 - 自動テストは NumPy と Flask-SocketIO のある Python で `python isaac-sim/tests/test_centered_hub.py` を実行します。

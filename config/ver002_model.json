@@ -1,0 +1,6 @@
+{
+  "model_id": "BipedAssembly2_v14",
+  "urdf": "fusion-urdf-export/Ver_002/BipedAssembly2_v14/BipedAssembly2_description/urdf/BipedAssembly2.urdf",
+  "expected_mass_kg": 5.040997,
+  "experiment_name": "yuuki_biped_walk_ver002_v14"
+}

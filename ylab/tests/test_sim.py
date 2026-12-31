@@ -74,11 +74,12 @@ class SimTests(unittest.TestCase):
         hub.write_text("<title>Robotics Hub</title>", encoding="utf8")
         fake = sim.STATE / "fake.py"
         fake.write_text(
+            f"MODEL_ID = {sim.MODEL_ID!r}\n"
             """
 import sys,socket,time,json
 if '--self-check' not in sys.argv:
     with socket.create_connection(('127.0.0.1',8796)) as conn:
-        conn.sendall((json.dumps(dict(op='joints',model='PR1_centered',rad=[0]*10))+'\\n').encode())
+        conn.sendall((json.dumps(dict(op='joints',model=MODEL_ID,rad=[0]*10))+'\\n').encode())
         time.sleep(45)
 """,
             encoding="utf8",

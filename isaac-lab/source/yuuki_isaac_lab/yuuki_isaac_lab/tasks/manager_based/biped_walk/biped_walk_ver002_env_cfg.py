@@ -19,6 +19,8 @@ from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import (
     EFFORT_NM,
     FOOT_NAMES,
     JOINT_NAMES,
+    MODEL,
+    SOURCE_URDF,
     PACKAGE_NAME,
     VELOCITY_RAD_S,
     prepare_asset,
@@ -40,6 +42,7 @@ class BipedWalkVer002EnvCfg(BipedWalkEnvCfg):
 
         asset = prepare_asset()
         geometry = asset.geometry
+        print(f"[Ver_002] {MODEL} mass={geometry.mass_kg:.6f} kg source={SOURCE_URDF}", flush=True)
         robot = copy.deepcopy(FUSION_LEGS_CFG)
         robot.spawn.asset_path = str(asset.urdf)
         robot.spawn.usd_dir = str(asset.usd_dir)

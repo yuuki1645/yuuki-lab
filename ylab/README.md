@@ -35,7 +35,7 @@ Bridge は ylab の Python を使います。Isaac Sim は既定で C:\isaacsim\
 | `ylab sim logs bridge` | 指定対象の ylab 起動ログの末尾80行と保存先を表示 |
 
 一括 start / restart に --no-browser を付けるとブラウザを開きません。単体起動では依存サービスを起動しません。Bridge なしの isaac 単体起動は接続待ちのまま戻ります。
-10軸接続は Bridge が PR1_centered の手動フレームを受け取った状態です。画面側の接続や物理演算の進行は別途確認してください。
+10軸接続は Bridge が BipedAssembly2_v14 の手動フレームを受け取った状態です。画面側の接続や物理演算の進行は別途確認してください。
 
 ## 困ったとき
 

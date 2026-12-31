@@ -2,7 +2,7 @@
 from collections import deque
 import numpy as np
 
-from hub_link import joint_names
+from hub_link import MODEL, joint_names
 
 
 class Panel:
@@ -16,7 +16,7 @@ class Panel:
 
         with self.window.frame:
             with ui.VStack(spacing=6, height=0):
-                self.mode = ui.Label("PR1_centered  /  Starting", height=22)
+                self.mode = ui.Label(f"{MODEL}  /  Starting", height=22)
                 with ui.HStack(height=32, spacing=5):
                     button("Play / Pause", "pause")
                     button("Reset", "reset")

@@ -1,0 +1,12 @@
+link,parent_joint,joint_type,rule,original_roll_deg,original_pitch_deg,original_yaw_deg,post_roll_deg,post_pitch_deg,post_yaw_deg,role
+L_Ankle,left_ankle_pitch,revolute,auto,90.000000,-90.000000,0.000000,-90.000000,0.000000,0.000000,revolute_axis_z
+L_Foot,left_ankle_roll,revolute,auto,0.000000,0.000000,-90.000000,90.000000,0.000000,90.000000,revolute_axis_z
+L_Hip,left_hip_roll,revolute,auto,0.000000,0.000000,0.000000,90.000000,0.000000,90.000000,revolute_axis_z
+L_Shin,left_knee_pitch,revolute,auto,0.000000,-90.000000,0.000000,-90.000000,0.000000,0.000000,revolute_axis_z
+L_Thigh,left_hip_pitch,revolute,auto,0.000000,90.000000,0.000000,-90.000000,0.000000,0.000000,revolute_axis_z
+R_Ankle,right_ankle_pitch,revolute,auto,90.000000,-90.000000,0.000000,-90.000000,0.000000,0.000000,revolute_axis_z
+R_Foot,right_ankle_roll,revolute,auto,0.000000,0.000000,-90.000000,-90.000000,0.000000,90.000000,revolute_axis_z
+R_Hip,right_hip_roll,revolute,auto,0.000000,0.000000,0.000000,-90.000000,0.000000,90.000000,revolute_axis_z
+R_Shin,right_knee_pitch,revolute,auto,0.000000,-90.000000,0.000000,-90.000000,0.000000,0.000000,revolute_axis_z
+R_Thigh,right_hip_pitch,revolute,auto,0.000000,90.000000,0.000000,-90.000000,0.000000,0.000000,revolute_axis_z
+base_link,,root,auto,0.000000,0.000000,0.000000,0.000000,0.000000,0.000000,root_x_forward_z_up

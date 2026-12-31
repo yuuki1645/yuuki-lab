@@ -1,4 +1,5 @@
 """Host-only USB v19 tests (no ESP32, Flask or serial devices needed)."""
+import json
 import os
 from pathlib import Path
 import re
@@ -231,7 +232,8 @@ class USBTests(unittest.TestCase):
         self.assertTrue(self.session.snapshot()["linked"])
 
     def test_right_limits_match_centered_urdf(self):
-        robot = ET.parse(ROOT / "fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf")
+        model = json.loads((ROOT / "config/ver002_model.json").read_text(encoding="utf-8"))
+        robot = ET.parse(ROOT / model["urdf"])
         limits = {j.attrib["name"]: j.find("limit").attrib for j in robot.findall("joint")}
         expected = []
         for name in p.JOINT_NAMES:

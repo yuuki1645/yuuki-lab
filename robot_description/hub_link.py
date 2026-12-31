@@ -1,13 +1,16 @@
-"""PR1_centered manual playback. Logical channels are not RS485 IDs."""
+"""Ver_002 manual playback. Logical channels are not RS485 IDs."""
+import json
 import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-MODEL = "PR1_centered"
+_REPO = Path(__file__).resolve().parents[1]
+_CONFIG = json.loads((_REPO / "config/ver002_model.json").read_text(encoding="utf-8"))
+MODEL = _CONFIG["model_id"]
+SOURCE = _REPO / _CONFIG["urdf"]
+ROOT = SOURCE.parent.parent
+PACKAGE = ROOT.name
 NEUTRAL_DEG = 0.0
-PACKAGE = "BipedAssembly2_description"
-ROOT = Path(__file__).resolve().parents[1] / "fusion-urdf-export" / "Ver_002" / MODEL / PACKAGE
-SOURCE = ROOT / "urdf" / "BipedAssembly2.urdf"
 
 # Socket.IO（Hub）と、Isaac プロセスとの TCP。実機の :8794 とは分ける。
 HUB_PORT = 8795

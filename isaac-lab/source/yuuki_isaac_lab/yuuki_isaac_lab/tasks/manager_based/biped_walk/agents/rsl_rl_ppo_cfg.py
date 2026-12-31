@@ -1,6 +1,7 @@
 """RSL-RL の方策。方策は小さく、批評家は少し大きい。"""
 
 from isaaclab.utils.configclass import configclass
+from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import EXPERIMENT_NAME
 
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
 
@@ -50,6 +51,6 @@ class BipedWalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 class BipedWalkVer002PPORunnerCfg(BipedWalkPPORunnerCfg):
     """旧機体の checkpoint / W&B run を、新機体の既定値として探さない。"""
 
-    # The previous Ver_002 policy used the opposite sign on four joints.
-    experiment_name = "yuuki_biped_walk_ver002_centered"
+    # 同じ関節構成でも質量分布が異なる機体の方策は分離する。
+    experiment_name = EXPERIMENT_NAME
     wandb_project = "yuuki_biped_walk_ver002"

@@ -89,8 +89,8 @@ export function RightLegTab({
     >
       <div className="m5-leg__toolbar">
         <p className="m5__meta">
-          {physical ? physicalControl?.mask ? "SM105BL × 10 · 指令バーで選択軸の目標角を変更" : "SM105BL × 10 · 2048 = 0° · フィードバック表示" : enabled ? "Isaac Sim · PR1_centered · SM105BL × 10 · 直立 0°" :
-            "表示専用です。手動操作には PR1_centered のシミュレーションを接続してください。"}
+          {physical ? physicalControl?.mask ? "SM105BL × 10 · 指令バーで選択軸の目標角を変更" : "SM105BL × 10 · 2048 = 0° · フィードバック表示" : enabled ? `Isaac Sim · ${MANUAL_MODEL} · SM105BL × 10 · 直立 0°` :
+            `表示専用です。手動操作には ${MANUAL_MODEL} のシミュレーションを接続してください。`}
         </p>
         {!physical && <button type="button" className="m5__btn" disabled={!enabled}
           onClick={() => send({ op: "home", model: MANUAL_MODEL })}>全10軸を0°へ</button>}

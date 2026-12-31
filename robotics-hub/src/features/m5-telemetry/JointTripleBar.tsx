@@ -629,7 +629,7 @@ function AngleScale({
   );
 }
 
-// PR1_centered URDF effort, shared across all ten joints. Display scale only.
+// Ver_002 URDF effort, shared across all ten joints. Display scale only.
 const TORQUE_SCALE_NM = 4.9;
 
 function TorqueBar({ value }: { value: number | null | undefined }) {

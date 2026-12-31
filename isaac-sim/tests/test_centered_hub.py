@@ -44,7 +44,8 @@ class CenteredTest(unittest.TestCase):
         for ch in (-1, 10, True, "0"):
             self.bridge.on_hub_cmd(dict(op="joint", model=MODEL, ch=ch, deg=0))
         self.bridge.on_hub_cmd(dict(op="joint", ch=0, deg=5))
-        for extra in [dict(model=None), dict(drive="heel"), dict(drive="walk")]:
+        self.bridge.on_hub_cmd(dict(op="joint", model="stale_model", ch=0, deg=5))
+        for extra in [dict(model=None), dict(model="stale_model"), dict(drive="heel"), dict(drive="walk")]:
             self.bridge.on_isaac_line(json.dumps(dict(self.frame, **extra)))
             self.bridge.on_hub_cmd(dict(op="home", model=MODEL))
         self.bridge.mark_isaac(False)

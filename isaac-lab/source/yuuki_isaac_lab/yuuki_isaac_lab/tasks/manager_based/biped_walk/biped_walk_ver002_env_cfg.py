@@ -51,6 +51,7 @@ class BipedWalkVer002EnvCfg(BipedWalkEnvCfg):
         robot.spawn.func = spawn_ver002
         robot.spawn.activate_contact_sensors = False  # spawn_ver002 handles nested bodies
         self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(L_Foot|R_Foot)"
+        self.scene.contact_forces.max_contact_data_count_per_prim = 16
         self.events = copy.deepcopy(self.events)
         self.events.reset_scene_to_default.func = reset_ver002_scene
         robot.spawn.asset_path = str(asset.urdf)

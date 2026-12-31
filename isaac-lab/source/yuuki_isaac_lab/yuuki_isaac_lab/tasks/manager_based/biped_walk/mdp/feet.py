@@ -52,6 +52,49 @@ def reset_ver002_scene(env, env_ids, reset_joint_targets=False):
     reset_scene_to_default(env, env_ids, reset_joint_targets=reset_joint_targets)
 
 
+def _unpack_floor_contacts(matrix, magnitudes, positions, counts, starts, capacity):
+    """Expand PhysX's packed floor pairs before reordering the sensor bodies.
+
+    There is one horizontal plane. All normal forces in a pair are parallel:
+    use their individual magnitudes for CoP and the filtered resultant for
+    direction and total (also zeroed by ContactSensor on reset).
+    """
+    n, bodies, filters, xyz = matrix.shape
+    if (bodies, filters, xyz) != (2, 1, 3) or capacity < 1:
+        raise RuntimeError("Ver_002 requires two foot sensors and one floor filter")
+    points = positions.reshape(-1, 3)
+    loads = magnitudes.reshape(-1)
+    if len(loads) != len(points) or not len(loads):
+        raise RuntimeError("Invalid PhysX contact buffer size")
+    count = counts.reshape(n, bodies, 1).long()
+    start = starts.reshape(n, bodies, 1).long()
+    slots = torch.arange(capacity, device=matrix.device)
+    indices = start + slots
+    active = matrix.ne(0).any(dim=-1)
+    valid = (slots < count) & active
+    safe = indices.clamp(0, len(loads) - 1)
+    weights = torch.where(valid, loads[safe].abs(), 0.0)
+    xyz_w = torch.where(valid[..., None], points[safe], 0.0)
+    total = weights.sum(-1, keepdim=True)
+    bad = (count > capacity) | (start < 0) | (start + count > len(loads)) | (total <= 0)
+    bad |= ~torch.isfinite(total) | ~torch.isfinite(xyz_w).all(dim=(-1, -2)).unsqueeze(-1)
+    # Do not silently assign an incomplete contact patch to the plate center.
+    if (active & bad).any():
+        raise RuntimeError("Invalid or incomplete Ver_002 floor contact patch")
+    share = weights / total.clamp_min(1e-12)
+    return matrix * share[..., None], xyz_w
+
+
+def _foot_contacts(sensor, matrix, dt):
+    import warp as wp
+
+    loads, points, _, _, counts, starts = sensor.contact_view.get_contact_data(dt=dt)
+    return _unpack_floor_contacts(
+        matrix, wp.to_torch(loads), wp.to_torch(points), wp.to_torch(counts),
+        wp.to_torch(starts), sensor.cfg.max_contact_data_count_per_prim,
+    )
+
+
 def pressure_sample(env, sensor_cfg, sole_cfg, foot_frames):
     """Return raw and sensor-limited kg. Only v14 uses the reset-aware cache."""
     sensor = env.scene.sensors[sensor_cfg.name]
@@ -62,14 +105,19 @@ def pressure_sample(env, sensor_cfg, sole_cfg, foot_frames):
         if cached is not None and cached[0] == key:
             return cached[1]
     robot: Articulation = env.scene[sole_cfg.name]
-    if sensor.data.force_matrix_w is None or sensor.data.contact_pos_w is None:
+    if sensor.data.force_matrix_w is None or (foot_frames is None and sensor.data.contact_pos_w is None):
         raise RuntimeError("足の接触センサに、床で絞った力と接触位置がありません")
 
     foot_ids = sensor_cfg.body_ids
     sole_ids = sole_cfg.body_ids
     # (環境, 足, フィルタ, 3)。フィルタは床の剛体。
-    force_w = sensor.data.force_matrix_w.torch[:, foot_ids, :, :]
-    point_w = sensor.data.contact_pos_w.torch[:, foot_ids, :, :]
+    matrix = sensor.data.force_matrix_w.torch
+    if foot_frames is not None:
+        forces, points = _foot_contacts(sensor, matrix, env.physics_dt)
+        force_w, point_w = forces[:, foot_ids], points[:, foot_ids]
+    else:
+        force_w = matrix[:, foot_ids]
+        point_w = sensor.data.contact_pos_w.torch[:, foot_ids]
     sole_pos = robot.data.body_link_pos_w.torch[:, sole_ids, :]
     sole_quat = robot.data.body_link_quat_w.torch[:, sole_ids, :]
 
@@ -114,7 +162,7 @@ def _sole_load(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """ワールドの接触を足裏座標へ移し、上向き成分の合計と圧力中心を返す。
 
-    force_w / point_w の形は (環境, 足, フィルタ, 3)。
+    force_w / point_w の形は (環境, 足, 接触点または旧フィルタ, 3)。
     戻り値はそれぞれ (環境, 足)。
     """
     count_env, count_foot, count_filter, _ = force_w.shape

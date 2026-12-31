@@ -67,3 +67,26 @@ Invoke-Ver002Check 'benchmark_ver002.py' 'benchmark' @('--viz','none','--num_env
 env_steps_per_second は全環境の制御ステップ合計を実時間で割る。PPO 更新・GUI・CSV は含まない。
 torch_peak_bytes は PyTorch の割当量であり、PhysX 等を含む総 VRAM は別途 nvidia-smi で確認する。
 同じ条件で 64 機も確認後、5 反復の PPO と再生を再試験する。
+
+## 4. 120 Hz 診断・TGS 比較・荷重移動（Phase 8-A〜8-F）
+
+通常の PowerShell から実行する。親プロセスは標準ライブラリだけを使い、各ケースを別の Isaac Lab プロセスで順番に起動する。実機通信・学習・チェックポイント更新は行わない。
+
+```powershell
+Set-Location Z:\Projects\IsaacLab-3
+$scripts = 'Z:\Projects\yuuki-lab\isaac-lab\scripts'
+python "$scripts\verify_ver002_physics.py" --suite all
+```
+
+- `--suite tgs` は直立と中腰で各 off / on、`--suite shift` は前後左右の4ケース。all は計8ケース。荷重移動のみ `--shift-tgs on` で設定変更可（既定 off）。
+- 2機、150制御ステップ、seed 42、cuda:0。各ケースの run.log と日時フォルダにある report.json、env0.csv、physics_env0.csv を `outputs/ver002_physics/suite_*/` 以下に保存。途中で失敗した場合は最後の run.log を確認する。成功済みケースの comparison.json は残る。全件完了の目印は `Ver_002 suite OK`。
+- 単発実行は従来の診断コマンドに `--tgs on` または `--tgs off` を指定。変更対象は TGS の enable_external_forces_every_iteration のみ。省略時は環境設定を維持し、学習設定には反映しない。明示指定時は USD の設定も照合する。
+- 30 Hz の制御・観測を維持し、診断時だけ物理更新後に代表1機を記録。physics_env0.csv は600行、全関節列が物理順。fd は前回からの位置差分、pd_pre は更新前の位置・速度と今回の目標から計算した PD 推定、pd_fd は速度を区間差分に置き換えた参考値。いずれもトルク上限で制限する。区間平均と瞬時値は加速中に異なり得る。実機の出力トルクは測っていない。
+- comparison.json の on_minus_off は後半の指標の差。速度誤差や推定トルク差の減少に加え、姿勢・荷重も確認する。比較の完走だけでは TGS の優劣は判定しない。速度の上書きや自動設定変更は行わない。
+- 直立・中腰の一括試験では後半の平均荷重の質量差100 g以内、腰ドリフト5 mm以内、各軸の追従誤差RMS 2°以内、飽和なしを暫定の回帰基準とする。実機の安全限界とは別。ベンチマークは120 Hzの追加記録を除外する。
+
+### 足圧の確認
+
+v14 は単一平面の床を前提に、PhysX の接触点別法線荷重の比で床反力を分配し、足裏座標で圧力中心を計算する。各足の4点はこの圧力中心と合力から推定する。接触位置の単純平均は使わない。USB 順、観測順、0.02 kg の不感帯と2 kgの上限は維持する。各足の枠は16点。荷重があるのに接触点が欠落・範囲外の場合は検査で停止する。
+
+前後左右の単発指定は `--pose forward`、`backward`、`left`、`right`。1秒直立後、1秒かけて股と足首を逆向きに2°動かす。開始0.5〜1秒と最後の1秒を比較。代表1機の全リンク質量加重重心が指令方向に1 mm超、対応する生荷重比が0.5ポイント超変わることを暫定の判定条件とする。前後は両足のつま先側比率、左右は左足比率を使用。逆方向では差の符号を反転する。失敗時は support_env0 の重心変化と荷重変化を分けて確認する。

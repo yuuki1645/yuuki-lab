@@ -36,7 +36,9 @@ class PressureTest(unittest.TestCase):
 
     def test_deadzone_and_saturation(self):
         values = torch.tensor([0.0, 0.019, 0.021, 1.0, 2.0, 3.0])
-        torch.testing.assert_close(self.sole.to_kg(values * 9.81), torch.tensor([0.0, 0.0, 0.021, 1.0, 2.0, 2.0]))
+        torch.testing.assert_close(
+            self.sole.to_kg(values * 9.81), torch.tensor([0.0, 0.0, 0.021, 1.0, 2.0, 2.0])
+        )
 
     def test_grid_against_hub(self):
         # Includes edge, off-plate, center, toe, heel and lateral loads.
@@ -69,6 +71,7 @@ class PressureTest(unittest.TestCase):
             "isaaclab.managers": NS(SceneEntityCfg=NS),
             "isaaclab.envs.mdp": NS(reset_scene_to_default=reset),
             "_test.sole_corners": self.sole,
+            "warp": NS(to_torch=lambda array: array),
         }
         path = next((ROOT / "isaac-lab/source").rglob("biped_walk/mdp/feet.py"))
         spec = importlib.util.spec_from_file_location("_test.feet", path)
@@ -88,8 +91,28 @@ class PressureTest(unittest.TestCase):
                 body_link_pos_w=NS(torch=torch.zeros(2, 2, 3)), body_link_quat_w=NS(torch=torch.ones(2, 2, 4))
             )
             scene = Scene(robot=NS(data=robot))
-            scene.sensors = {"floor": NS(data=data)}
-            env = NS(scene=scene, common_step_counter=0)
+            # PhysX packed rows are (environment, body, floor), with arbitrary starts.
+            loads = torch.tensor([1.0, 1.0, 4.0, 4.0, 5.0])
+            point_buffer = torch.tensor(
+                [
+                    [-0.15, 0.085, 0.0],
+                    [-0.15, -0.085, 0.0],
+                    [0.15, 0.085, 0.0],
+                    [0.15, -0.085, 0.0],
+                    [0.0, -0.085, 0.0],
+                ]
+            )
+            counts = torch.tensor([[4], [0], [1], [0]], dtype=torch.int32)
+            starts = torch.tensor([[0], [-1], [4], [-1]], dtype=torch.int32)
+            get_data = Mock(return_value=(loads, point_buffer, None, None, counts, starts))
+            scene.sensors = {
+                "floor": NS(
+                    data=data,
+                    contact_view=NS(get_contact_data=get_data),
+                    cfg=NS(max_contact_data_count_per_prim=4),
+                )
+            }
+            env = NS(scene=scene, common_step_counter=0, physics_dt=1 / 120)
 
             def cfg(name):
                 return NS(name=name, body_names=["L_Foot", "R_Foot"], body_ids=slice(None))
@@ -99,6 +122,16 @@ class PressureTest(unittest.TestCase):
             sample = feet.foot_corner_kg(*args)
             torch.testing.assert_close(sample.sum(-1), torch.ones(2))
             self.assertIs(sample, feet.foot_corner_kg(*args))
+            get_data.assert_called_once_with(dt=1 / 120)
+            torch.testing.assert_close(sample[0, :4], torch.tensor([0.4, 0.4, 0.1, 0.1]))
+            torch.testing.assert_close(sample[1, :4], torch.tensor([0.0, 0.5, 0.0, 0.5]))
+            # Reordering bodies must happen after the packed contact lookup.
+            reverse = NS(name="floor", body_names=["R_Foot", "L_Foot"], body_ids=[1, 0])
+            swapped = feet.foot_corner_kg(env, reverse, args[2], frames)
+            torch.testing.assert_close(swapped[:, 4:], sample[:, :4])
+            with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                feet._unpack_floor_contacts(force, loads, point_buffer, counts, starts, 3)
+            # Reset clears the filtered force; the raw view may still hold old contacts.
             force[0] = 0.0
             feet.reset_ver002_scene(env, [0])
             reset.assert_called_once_with(env, [0], reset_joint_targets=False)

@@ -190,3 +190,50 @@ cd Z:\Projects\IsaacLab-3
 W&B 上の動画を確認してください。学習開始直後の姿勢描画事前検査が失敗した場合は停止します。
 その後の描画・エンコード異常は警告を出して録画を無効化し、
 学習自体は継続します。送信エラー時もローカル動画を残します。
+
+## Ver_002 V14 の PPO 並列数ベンチマーク
+
+既存の物理診断用 `benchmark_ver002.py` と別に、実際の学習を 64 → 128 → 256 → 512 機で順番に実行する。
+普段の Isaac Lab と W&B の環境を使用する。CPU 記録には psutil、GPU 記録には nvidia-ml-py または
+nvidia-smi が必要。ほかの GPU ジョブは同時に動かさない。PowerShell の例は次のとおり。
+
+```powershell
+Set-Location Z:\Projects\IsaacLab-3
+$bench = 'Z:\Projects\yuuki-lab\isaac-lab\scripts\benchmark_training.py'
+.\isaaclab.bat -p $bench --dry-run
+.\isaaclab.bat -p $bench --num_envs 64 128 256 512 --iterations 50 --warmup_iterations 10 --seed 42 --logger wandb
+```
+
+- 上記の引数は既定値。各条件で Python を起動し直し、cuda:0、headless、動画なし、新規学習で開始。
+  通常の train.py と同じ報酬、物理、PPO の設定を使う。24 steps/env なら全条件でミニバッチ数は 8。
+- 既存の W&B プロジェクト yuuki_biped_walk_ver002 に条件ごとの Run を作成する。共通グループは
+  benchmark_v14_日時、Job type は benchmark。Run 名は日時に bench_v14_0064env_50iter などの接尾辞が付く。
+  クラウドを使わない場合は最初から全条件で `--logger tensorboard` を指定する。
+- 出力は起動ディレクトリの `logs/benchmarks/benchmark_v14_日時/`。新しい保存先を指定する場合は
+  `--output` を使う。manifest.json に実行環境を保存し、各条件のフォルダに train.log、status.json、
+  実効設定 config.json、iterations.jsonl、hardware.jsonl を保存。モデルと params の YAML は条件内の
+  rsl_rl 以下に格納し、通常の play や resume の探索対象から分離する。
+- 失敗した条件や W&B エラーのログと取得済みの行はローカルに残る。プロセス終了後、VRAM 使用量が
+  開始前 + 512 MiB 以内に 15 回の確認で戻らない場合、次の起動を保留する。センサーがない場合は
+  警告して続行する。未完了や失敗を含む実行は終了コード 1。中断時は子プロセス終了後に再開する。
+
+同じ環境・引数に `--resume` と出力先を追加すると、検証済みの完了条件をスキップする。
+未完了条件は旧フォルダを退避して最初から実行する。同一フォルダに複数の実行を同時に開始しないこと。
+
+```powershell
+$result = 'logs\benchmarks\benchmark_v14_実際の日時'
+.\isaaclab.bat -p $bench --resume $result
+.\isaaclab.bat -p Z:\Projects\yuuki-lab\isaac-lab\scripts\summarize_benchmark.py $result
+```
+
+### 結果の読み方
+
+- report.md、summary.csv、summary.json を条件ごとに更新する。summary.json は平均・中央値・
+  最近順位法の p95・最大・件数を含む。欠測は空欄または null。各論理コアの推移は hardware.jsonl を参照。
+- startup_s はプロセス開始からロガー初期化まで、training_s は全反復の終了ログまでの経過時間、
+  process_s は終了処理を含む。定常性能には最初の 10 反復を除く 40 反復と同時間帯の約 1 秒間隔の観測を使用。
+- wall_fps は総経験数をログ処理込みの経過秒数で割った値。compute_fps は収集と PPO の合計時間、
+  collection_fps は収集時間だけで割る。64 機比と並列効率には wall_fps を使用する。
+  seconds_3000 は動画・起動・終了を含まない概算。VRAM は GPU 全体のサンプル最大値で、瞬間ピークは含まないことがある。
+- fallen、tilted、time_out は環境が出力した各終了指標。重複し得るため合算しない。
+  経験数が並列数で変わるので、50 反復の報酬だけで歩行獲得の速さを判定しない。

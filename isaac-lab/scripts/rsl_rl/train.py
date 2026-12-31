@@ -21,6 +21,7 @@ import training_video  # isort: skip
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Train an RL agent with RSL-RL.")
+parser.add_argument("--benchmark_dir", help="Local metrics directory for the training benchmark only.")
 parser.add_argument("--video", action="store_true", default=False, help="Record videos during training.")
 parser.add_argument("--video_length", type=int, default=200, help="Length of the recorded video (in steps).")
 parser.add_argument("--video_every_iterations", type=int, default=None,
@@ -188,6 +189,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # specify directory for logging experiments
     log_root_path = os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)
+    if args_cli.benchmark_dir:
+        # Keep short benchmark checkpoints out of normal resume/play discovery.
+        log_root_path = os.path.join(args_cli.benchmark_dir, "rsl_rl")
     log_root_path = os.path.abspath(log_root_path)
     print(f"[INFO] Logging experiment in directory: {log_root_path}")
     # specify directory for logging runs: {time-stamp}_{run_name}
@@ -273,6 +277,16 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # dump the configuration into log-directory
     dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
     dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), agent_cfg)
+
+    if args_cli.benchmark_dir:
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        try:
+            from training_metrics import attach_metrics
+        finally:
+            sys.path.pop(0)
+        attach_metrics(runner.logger, Path(args_cli.benchmark_dir), agent_cfg, env_cfg.scene.num_envs, log_dir)
 
     # run training (finally で W&B 終了処理を保証 — Ctrl+C 中断時も wandb.finish される)
     try:

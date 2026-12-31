@@ -57,6 +57,23 @@ class Ver002GeometryTest(unittest.TestCase):
                 mass.set("value", value)
                 geometry.measure(self.robot, self.description)
 
+    def test_command_bounds(self):
+        import json
+        g = geometry.measure(self.robot, self.description)
+        bounds = geometry.command_limits(g)
+        self.assertEqual(tuple(bounds), geometry.JOINT_NAMES)
+        expected = [(-17, 42), (-107, 27), (0, 110), (-17, 87), (-27, 17)] * 2
+        for (name, lo, hi), pair in zip(g.joint_limits, expected, strict=True):
+            close_vec(self, bounds[name], tuple(map(math.radians, pair)))
+            self.assertTrue(lo <= bounds[name][0] <= 0 <= bounds[name][1] <= hi)
+        specs = json.loads((geometry.REPO_ROOT / "config/ver002_joint_limits.json").read_text())
+        path = self.cache.with_suffix(".json")
+        for bad in (None, [0, 131], [-1, 110], [1, 100], [0, float("nan")], [0, 0]):
+            specs["knee_pitch"]["command"] = bad
+            path.write_text(json.dumps(specs))
+            with self.assertRaisesRegex(ValueError, "right_knee_pitch"):
+                geometry.command_limits(g, path)
+
     def test_geometry_and_axes(self):
         g = geometry.measure(self.robot, self.description)
         self.assertAlmostEqual(g.sole_below_origin_m, .76840, places=5)
@@ -66,7 +83,10 @@ class Ver002GeometryTest(unittest.TestCase):
         self.assertEqual(g.root_shift_m, (0., 0., 0.))
         self.assertEqual(len(g.joint_limits), 10)
         self.assertTrue(all(lo <= 0 <= hi for _,lo,hi in g.joint_limits))
-        self.assertEqual(geometry.JOINT_NAMES[:5], ("right_hip_roll","right_hip_pitch","right_knee_pitch","right_ankle_pitch","right_ankle_roll"))
+        self.assertEqual(
+            geometry.JOINT_NAMES[:5],
+            ("right_hip_roll", "right_hip_pitch", "right_knee_pitch", "right_ankle_pitch", "right_ankle_roll"),
+        )
 
     def test_fusion_directions_and_hub_contract(self):
         import runpy
@@ -149,15 +169,19 @@ class Ver002GeometryTest(unittest.TestCase):
             close_vec(self, new[name][1], geometry._sub(pos,shift))
             for a,b in zip(rot,new[name][0]):
                 close_vec(self,a,b)
-        for l in self.robot.findall("link"):
-            n = rebased.find(f"link[@name='{l.get('name')}']")
-            self.assertEqual(l.find("inertial/mass").attrib, n.find("inertial/mass").attrib)
-            self.assertEqual(l.find("inertial/inertia").attrib, n.find("inertial/inertia").attrib)
+        for link in self.robot.findall("link"):
+            n = rebased.find(f"link[@name='{link.get('name')}']")
+            self.assertEqual(link.find("inertial/mass").attrib, n.find("inertial/mass").attrib)
+            self.assertEqual(link.find("inertial/inertia").attrib, n.find("inertial/inertia").attrib)
         old_inertia = self.robot.find("link[@name='base_link']/inertial/origin")
         new_inertia = rebased.find("link[@name='base_link']/inertial/origin")
-        close_vec(self, geometry._vec(new_inertia.get("xyz")), geometry._sub(geometry._vec(old_inertia.get("xyz")),shift))
+        close_vec(
+            self, geometry._vec(new_inertia.get("xyz")), geometry._sub(geometry._vec(old_inertia.get("xyz")), shift)
+        )
         for joint in rebased.findall("joint"):
-            self.assertEqual(joint.find("limit").attrib, self.robot.find(f"joint[@name='{joint.get('name')}']/limit").attrib)
+            self.assertEqual(
+                joint.find("limit").attrib, self.robot.find(f"joint[@name='{joint.get('name')}']/limit").attrib
+            )
 
     def test_collision_visual_fallback_and_cache(self):
         asset = geometry.prepare_asset(self.description,self.cache)

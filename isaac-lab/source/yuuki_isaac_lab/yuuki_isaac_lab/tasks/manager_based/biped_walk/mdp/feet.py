@@ -18,12 +18,9 @@ if TYPE_CHECKING:
     from isaaclab.assets import Articulation
     from isaaclab.envs import ManagerBasedRLEnv
 
-from .sole_corners import corner_newtons
+from .sole_corners import DF9_MAX_KG as DF9_MAX_KG
+from .sole_corners import GRAVITY_MPS2, corner_newtons, to_kg
 
-# sole_pressure.py と同じ。センサの満量と応答点。
-GRAVITY_MPS2 = 9.81
-DF9_MAX_KG = 2.0
-DEADZONE_KG = 0.02
 # 足板 0.300 m × 0.170 m の半寸。Fusion の衝突メッシュも、この寸法だった。
 # 前が x、左が y。リンク原点ではなく、板の中心を 0 にする。
 PLATE_HALF_X_M = 0.150
@@ -44,7 +41,26 @@ def foot_corner_kg(
     列は左のつま先左・つま先右・かかと左・かかと右、そのあと右足の同じ順。
     接触が無い環境は 0。圧力中心は足裏リンクの座標で表す。
     """
+    return pressure_sample(env, sensor_cfg, sole_cfg, foot_frames)[1]
+
+
+def reset_ver002_scene(env, env_ids, reset_joint_targets=False):
+    """A partial auto-reset can fall between reward and observation in one step."""
+    from isaaclab.envs.mdp import reset_scene_to_default
+
+    env._ver002_pressure = None
+    reset_scene_to_default(env, env_ids, reset_joint_targets=reset_joint_targets)
+
+
+def pressure_sample(env, sensor_cfg, sole_cfg, foot_frames):
+    """Return raw and sensor-limited kg. Only v14 uses the reset-aware cache."""
     sensor = env.scene.sensors[sensor_cfg.name]
+    if foot_frames is not None:
+        key = (env.common_step_counter, sensor_cfg.name, sole_cfg.name,
+               sensor_cfg.body_names, sole_cfg.body_names, foot_frames)
+        cached = getattr(env, "_ver002_pressure", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
     robot: Articulation = env.scene[sole_cfg.name]
     if sensor.data.force_matrix_w is None or sensor.data.contact_pos_w is None:
         raise RuntimeError("足の接触センサに、床で絞った力と接触位置がありません")
@@ -57,10 +73,18 @@ def foot_corner_kg(
     sole_pos = robot.data.body_link_pos_w.torch[:, sole_ids, :]
     sole_quat = robot.data.body_link_quat_w.torch[:, sole_ids, :]
 
-    total, x_cop, y_cop = _sole_load(force_w, point_w, sole_pos, sole_quat, foot_frames)
-    left = corner_newtons(total[:, 0], x_cop[:, 0], y_cop[:, 0], PLATE_HALF_X_M, PLATE_HALF_Y_M)
-    right = corner_newtons(total[:, 1], x_cop[:, 1], y_cop[:, 1], PLATE_HALF_X_M, PLATE_HALF_Y_M)
-    return torch.cat((_to_kg(left), _to_kg(right)), dim=-1)
+    if foot_frames is not None:
+        if not hasattr(env, "_ver002_frames"):
+            env._ver002_frames = sole_pos.new_tensor(foot_frames)
+        foot_frames_tensor = env._ver002_frames
+    else:
+        foot_frames_tensor = None
+    total, x_cop, y_cop = _sole_load(force_w, point_w, sole_pos, sole_quat, foot_frames_tensor)
+    forces = corner_newtons(total, x_cop, y_cop, PLATE_HALF_X_M, PLATE_HALF_Y_M).reshape(-1, 8)
+    sample = (forces / GRAVITY_MPS2, to_kg(forces))
+    if foot_frames is not None:
+        env._ver002_pressure = key, sample
+    return sample
 
 
 def stance_load_kg(
@@ -76,9 +100,8 @@ def stance_load_kg(
     left_sum = left.sum(dim=-1)
     right_sum = right.sum(dim=-1)
     # 隅の位置で、kg から圧力中心を戻す。無荷重の足は 0。
-    xs = corners.new_tensor([PLATE_HALF_X_M, PLATE_HALF_X_M, -PLATE_HALF_X_M, -PLATE_HALF_X_M])
-    left_x = (left * xs).sum(dim=-1) / left_sum.clamp(min=1.0e-6)
-    right_x = (right * xs).sum(dim=-1) / right_sum.clamp(min=1.0e-6)
+    left_x = PLATE_HALF_X_M * (left[:, :2].sum(-1) - left[:, 2:].sum(-1)) / left_sum.clamp(min=1.0e-6)
+    right_x = PLATE_HALF_X_M * (right[:, :2].sum(-1) - right[:, 2:].sum(-1)) / right_sum.clamp(min=1.0e-6)
     return left_sum, right_sum, left_x, right_x
 
 
@@ -103,7 +126,7 @@ def _sole_load(
     if foot_frames is not None:
         # Ver_002 は足リンクの向きが左右で違う。ゼロ姿勢で計測した各足の
         # 中心・前・左・上をリンク座標系で使い、任意姿勢でも同じ四隅を返す。
-        frames = force_local.new_tensor(foot_frames)
+        frames = torch.as_tensor(foot_frames, device=force_local.device, dtype=force_local.dtype)
         force_local = force_local.reshape(count_env, count_foot, count_filter, 3)
         point_local = point_local.reshape(count_env, count_foot, count_filter, 3)
         center, front_axis, left_axis, up_axis = (
@@ -131,10 +154,3 @@ def _sole_load(
     weight = normal.unsqueeze(-1)
     cop = (xy * weight).sum(dim=2) / total.clamp(min=1.0e-6).unsqueeze(-1)
     return total, cop[..., 0], cop[..., 1]
-
-
-def _to_kg(force_n: torch.Tensor) -> torch.Tensor:
-    """ニュートンを kg 表示にし、応答点未満は 0、満量は 2 kg で止める。"""
-    kg = force_n.clamp(min=0.0) / GRAVITY_MPS2
-    kg = torch.where(kg < DEADZONE_KG, torch.zeros_like(kg), kg)
-    return kg.clamp(max=DF9_MAX_KG)

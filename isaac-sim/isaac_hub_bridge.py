@@ -30,6 +30,7 @@ sys.path.insert(0, str(_HERE.parent / "robot_description"))
 from flask import Flask
 from flask_socketio import SocketIO, emit
 
+from ver002_compare import EVENT as COMPARE_EVENT, valid_sim
 from hub_link import (
     HUB_PORT,
     ISAAC_TCP_HOST,
@@ -192,6 +193,7 @@ class Bridge:
 
     def on_isaac_line(self, line: str) -> None:
         """Isaac からの 1 行。関節角を覚えて Hub へフレームを出す。"""
+        received_ns = time.monotonic_ns()
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:
@@ -237,12 +239,16 @@ class Bridge:
                 self.revision = revision
             self.isaac_connected = True
             self.seq += 1
+            comparison = msg.get("comparison") if self.manual else None
             frame = self._frame_locked()
             control = self._control_locked()
             status = self._status_locked()
         self._emit(EVT_FRAME, frame)
         self._emit(EVT_CONTROL, control)
         self._emit(EVT_STATUS, status)
+
+        if comparison is not None and valid_sim(comparison, revision):
+            self._emit(COMPARE_EVENT, dict(comparison, bridge_received_ns=received_ns))
 
     def on_hub_cmd(self, payload: dict) -> None:
         with self._lock:

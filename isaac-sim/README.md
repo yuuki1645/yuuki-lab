@@ -77,3 +77,64 @@ Isaac Sim 単体で見る場合は手順3だけで起動できます。Hub を�
 3. Upright → Fixed / Free で自由にする。接地時の青い矢印、緑の支持領域、黄の重心を確認。転倒後に Reset して原点へ戻す。
 4. Fixed / Free で再び固定し、浮いた状態で Hub から関節を操作。従来のトルク表示とパネルを照合する。
 5. 自動テストはリポジトリ直下で `python -m unittest discover -s isaac-sim/tests`。実際の Kit 描画と PhysX 接触は別途上記の手順で確認する。
+
+## 実機比較の準備（Phase 1〜2、Sim 側のみ）
+
+メイン PC で上記の Hub とブリッジを起動し、手順 3 を次に置き換えます。
+通常起動は従来どおり腰固定です。比較モードでは 1 機、Free、直立で開始し、
+Fixed への切り替えを無効にします。テザー・方策・学習・自動復帰はありません。
+実機への指令、サブ PC からの同期、比較 UI、記録はこの段階では接続しません。
+
+```powershell
+cd Z:\Projects\yuuki-lab
+C:\isaacsim\python.bat .\isaac-sim\isaac_hub_play.py --compare --self-check
+if ($LASTEXITCODE -eq 0) {
+    C:\isaacsim\python.bat .\isaac-sim\isaac_hub_play.py --compare
+}
+```
+
+### 受け入れ確認
+
+1. パネルで COMPARE / FREE と v14 を確認します。足裏は床上 2 mm から開始します。
+2. ブリッジ側 Python に python-socketio があれば、別の PowerShell から下記の読み取り専用例で確認できます。
+3. Overlays を消しても左右荷重が更新されること、Pause 中は配信が止まることを確認します。
+4. Crouch を選び Reset すると、初期姿勢と目標が共に変わります。revision が更新され、
+   計測時間と連番が再開します。転倒時は手動で Upright → Reset を選択します。
+5. 通常起動に戻すと比較イベントは発生せず、従来の Fixed / Free が使えます。
+
+```powershell
+@'
+import socketio
+client = socketio.Client()
+@client.on("sim/compare/v1")
+def show(x):
+    print(x["revision"], x["seq"], x["measured_ns"], x["real_time_factor"],
+          x["total_normal_n"], x["left_fraction"], x["unsupported"])
+client.connect("http://127.0.0.1:8795", transports=["polling"])
+client.wait()
+'@ | python -
+```
+
+### 比較用の共通仕様 ver002_compare_v1
+
+- [共通変換](../robot_description/ver002_compare.py) の from_take は、実機の telemetry.jsonl
+  各行の data、受信時刻 ns、照合済みの model を受け取ります。実機ログの t_ns は記録開始相対です。
+- 既存の joints メッセージに comparison を追加し、ブリッジで検証して sim/compare/v1 を最大 20 Hz で配信します。
+  既存の sim_time は互換用の壁時計です。比較には使用しません。
+- measured_ns は実機で CoreS3 の uptime、Sim でリセット後の PhysX ステップ dt の累積です。
+  received_ns は収集側の単調時計、bridge_received_ns はブリッジ受信時刻です。
+  別の時計を直接減算せず、Sim の revision、実機の起動 ID と記録単位で区切って扱います。
+  real_time_factor は直近の開始・再開以降の物理時間 / 実時間です。実時間を超えた場合のみ待機し、
+  負荷による遅れはそのまま報告します。
+- joints は Hub の右 5 軸、左 5 軸の順です。0° は 2048。actual_deg は実測、goal_deg は
+  サーボ読戻しまたは Sim に与えた角度、target_deg は CoreS3 の最終目標です。
+  speed_deg_s は度毎秒、torque_nm は軸投影値です。実機の速度・負荷生値は未換算です。
+- feet.left は ID29、right は ID19。normal_n は床法線力 N（実機は 4 点の推定 g を換算）。
+  left_fraction は総荷重が正のときの左荷重比です。Sim の cop_world_m は接触点の荷重平均で世界座標 m。
+  非接触時は 0 N、圧力中心は null。未取得時は荷重も null。未対応項目は unsupported に示します。
+- base は位置 m、姿勢 wxyz、並進速度 m/s、角速度 rad/s。com_world_m は世界座標の重心です。
+  config は URDF の制限値と変換設定です。現行の Ver_002 学習設定とゲイン 80 / 2、
+  制限 4.9 N·m / 6.3 rad/s、自己衝突無効が一致します。実際の USD の制限適用や
+  ソルバー、床材、接触条件までの同等性は未検証です。
+
+Kit を使わない回帰テストはルートで `python -m unittest discover -s isaac-sim/tests` を実行します。

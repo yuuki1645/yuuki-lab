@@ -124,10 +124,6 @@ def save_trace(folder, report, records, torch):
 def configure_tgs(cfg, mode):
     if mode == "default":
         return
-    if cfg.sim.physics is None:
-        from isaaclab_physx.physics.physx_manager_cfg import PhysxCfg
-
-        cfg.sim.physics = PhysxCfg()
     if cfg.sim.physics.solver_type != 1:
         raise RuntimeError("The TGS comparison requires PhysX solver_type=1")
     cfg.sim.physics.enable_external_forces_every_iteration = mode == "on"
@@ -282,6 +278,7 @@ def run(args, benchmark):
     )
     from yuuki_isaac_lab.tasks.manager_based.biped_walk.biped_walk_ver002_env_cfg import BipedWalkVer002EnvCfg
     from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.feet import pressure_sample
+    from yuuki_isaac_lab.tasks.manager_based.biped_walk.ver002_physics import verify_tgs_stage
 
     cfg = BipedWalkVer002EnvCfg()
     configure_tgs(cfg, args.tgs)
@@ -298,10 +295,7 @@ def run(args, benchmark):
         term = base.action_manager.get_term("joint_pos")
         device = torch.device(base.device)
         cuda = device.type == "cuda"
-        scene = base.sim.stage.GetPrimAtPath(cfg.sim.physics_prim_path)
-        flag = scene.GetAttribute("physxScene:enableExternalForcesEveryIteration").Get()
-        if args.tgs != "default" and flag != (args.tgs == "on"):
-            raise RuntimeError(f"TGS setting not applied: requested={args.tgs} USD={flag}")
+        flag = verify_tgs_stage(base.sim.stage, cfg.sim)
         report = dict(
             tgs_requested=args.tgs,
             enable_external_forces_every_iteration=flag,

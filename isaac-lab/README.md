@@ -42,6 +42,8 @@ python scripts/list_envs.py --headless
 
 [物理診断・警告の集計・性能測定](VER002_PHYSICS.md)
 
+Ver_002 の学習・再生・診断・ベンチマークでは PhysX TGS の外力反復を標準で ON にする。物理演算は 120 Hz、制御は 30 Hz。診断・ベンチマークだけを OFF で比較する場合は `--tgs off` を指定する。採用理由と12ケースの計測結果は物理診断手順の第5節を参照。
+
 - [共通設定](../config/ver002_model.json) で機体 ID、原本、期待質量、実験名を指定。腰の LiPo 2 本、SM105BL 200 g × 10 を含む総質量 5.040997 kg を許容差 1 g で検証。
 - 原本: `fusion-urdf-export/Ver_002/BipedAssembly2_v14/BipedAssembly2_description/urdf/BipedAssembly2.urdf`（変更しない）。
 - 骨盤座標は +X 前、+Y 左、+Z 上。直立時の全ピッチ軸は +Y、左ロールは +X、右ロールは −X。[関節定義](../docs/joint_angles.md) を参照。

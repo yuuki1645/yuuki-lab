@@ -94,23 +94,28 @@ def run_case(launcher, folder, pose, mode):
     return summarize(json.loads(path.read_text(encoding="utf-8")), pose, mode)
 
 
+def suite_cases(suite, shift_tgs="on"):
+    if suite != "shift":
+        for pose in STATIC:
+            yield pose, "off"
+            yield pose, "on"
+    if suite != "tgs":
+        for pose in SHIFTS:
+            yield pose, shift_tgs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("tgs", "shift", "all"), default="all")
-    parser.add_argument("--shift-tgs", choices=("off", "on"), default="off")
+    parser.add_argument("--shift-tgs", choices=("off", "on"), default="on")
     args = parser.parse_args()
     launcher = Path.cwd() / "isaaclab.bat"
     if not launcher.is_file():
         parser.error("Run from the Isaac Lab directory containing isaaclab.bat")
     folder = SCRIPT.parents[1] / "outputs/ver002_physics" / datetime.now().strftime("suite_%Y%m%d_%H%M%S_%f")
     folder.mkdir(parents=True)
-    cases = []
-    if args.suite != "shift":
-        cases.extend((pose, mode) for pose in STATIC for mode in ("off", "on"))
-    if args.suite != "tgs":
-        cases.extend((pose, args.shift_tgs) for pose in SHIFTS)
     results = {}
-    for pose, mode in cases:
+    for pose, mode in suite_cases(args.suite, args.shift_tgs):
         values = run_case(launcher, folder, pose, mode)
         results[f"{pose}_{mode}"] = values
         if mode == "on" and pose in STATIC:

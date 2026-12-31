@@ -24,6 +24,7 @@ def main() -> str:
     from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import FOOT_NAMES, JOINT_NAMES, MODEL
     from yuuki_isaac_lab.tasks.manager_based.biped_walk.biped_walk_ver002_env_cfg import BipedWalkVer002EnvCfg
     from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.rewards import feet_lateral_gap_m
+    from yuuki_isaac_lab.tasks.manager_based.biped_walk.ver002_physics import verify_tgs_stage
 
     from isaaclab.managers import SceneEntityCfg
 
@@ -34,6 +35,8 @@ def main() -> str:
     env = gym.make("YuukiLab-BipedWalk-Ver002-v0", cfg=cfg)
     try:
         base = env.unwrapped
+        if not verify_tgs_stage(base.sim.stage, cfg.sim):
+            raise RuntimeError("Ver_002 smoke requires the default TGS external forces setting ON")
         robot = base.scene["robot"]
         assert set(robot.joint_names) == set(JOINT_NAMES), robot.joint_names
         # action term が実際に名前順を守っているか確認する。

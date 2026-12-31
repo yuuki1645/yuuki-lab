@@ -30,6 +30,7 @@ from yuuki_isaac_lab.assets.robots.yuuki_legs.yuuki_legs_cfg import (
 
 from .biped_walk_env_cfg import BipedWalkEnvCfg
 from .mdp.feet import reset_ver002_scene
+from .ver002_physics import ver002_sim_cfg
 
 
 @configclass
@@ -39,6 +40,7 @@ class BipedWalkVer002EnvCfg(BipedWalkEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         # 継承した configclass の既定値を mutate しない。
+        self.sim = ver002_sim_cfg(self.sim)
         self.scene = copy.deepcopy(self.scene)
         self.actions = copy.deepcopy(self.actions)
         self.observations = copy.deepcopy(self.observations)

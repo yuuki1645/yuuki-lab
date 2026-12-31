@@ -125,7 +125,7 @@ def _enable_self_collision(prim_path: str) -> None:
 
 
 def _enable_nested_contact_report(prim_path: str) -> None:
-    """prim_path に合うロボット以下の、すべての剛体へ接触報告 API を付ける。"""
+    """prim_path に合うロボット以下の、全剛体へ接触報告 API を付ける。"""
     from pxr import UsdPhysics
 
     from isaaclab.sim.utils.prims import safe_set_attribute_on_usd_prim
@@ -279,3 +279,15 @@ FUSION_LEGS_CFG = ArticulationCfg(
         ),
     },
 )
+
+
+def spawn_ver002(prim_path: str, cfg: UrdfFileCfg, translation=None, orientation=None, **kwargs):
+    """Only the two soles report ground contact. Leave legacy assets alone."""
+    from isaaclab.sim.spawners.from_files.from_files import spawn_from_urdf
+
+    from .ver002_contact import enable_foot_reports
+    from .ver002_geometry import FOOT_NAMES
+
+    prim = spawn_from_urdf(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)
+    enable_foot_reports(prim, FOOT_NAMES)
+    return prim

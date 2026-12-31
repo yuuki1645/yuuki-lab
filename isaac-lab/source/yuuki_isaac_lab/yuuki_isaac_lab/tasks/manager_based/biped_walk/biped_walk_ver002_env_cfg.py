@@ -8,24 +8,29 @@ from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.configclass import configclass
 
-from yuuki_isaac_lab.assets.robots.yuuki_legs.yuuki_legs_cfg import (
-    FUSION_LEGS_CFG,
-    JOINT_DAMPING,
-    JOINT_STIFFNESS,
-    SPAWN_CLEARANCE_M,
-)
 from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import (
     DESCRIPTION,
     EFFORT_NM,
     FOOT_NAMES,
     JOINT_NAMES,
     MODEL,
-    SOURCE_URDF,
     PACKAGE_NAME,
+    SOURCE_URDF,
     VELOCITY_RAD_S,
+    command_limits,
     prepare_asset,
 )
+from yuuki_isaac_lab.assets.robots.yuuki_legs.yuuki_legs_cfg import (
+    FUSION_LEGS_CFG,
+    JOINT_DAMPING,
+    JOINT_STIFFNESS,
+    SPAWN_CLEARANCE_M,
+    spawn_ver002,
+)
+
 from .biped_walk_env_cfg import BipedWalkEnvCfg
+from .mdp.feet import reset_ver002_scene
+from .ver002_physics import ver002_sim_cfg
 
 
 @configclass
@@ -35,6 +40,7 @@ class BipedWalkVer002EnvCfg(BipedWalkEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         # 継承した configclass の既定値を mutate しない。
+        self.sim = ver002_sim_cfg(self.sim)
         self.scene = copy.deepcopy(self.scene)
         self.actions = copy.deepcopy(self.actions)
         self.observations = copy.deepcopy(self.observations)
@@ -44,6 +50,12 @@ class BipedWalkVer002EnvCfg(BipedWalkEnvCfg):
         geometry = asset.geometry
         print(f"[Ver_002] {MODEL} mass={geometry.mass_kg:.6f} kg source={SOURCE_URDF}", flush=True)
         robot = copy.deepcopy(FUSION_LEGS_CFG)
+        robot.spawn.func = spawn_ver002
+        robot.spawn.activate_contact_sensors = False  # spawn_ver002 handles nested bodies
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/(L_Foot|R_Foot)"
+        self.scene.contact_forces.max_contact_data_count_per_prim = 16
+        self.events = copy.deepcopy(self.events)
+        self.events.reset_scene_to_default.func = reset_ver002_scene
         robot.spawn.asset_path = str(asset.urdf)
         robot.spawn.usd_dir = str(asset.usd_dir)
         robot.spawn.ros_package_paths = [{"name": PACKAGE_NAME, "path": str(DESCRIPTION)}]
@@ -63,7 +75,7 @@ class BipedWalkVer002EnvCfg(BipedWalkEnvCfg):
         # 関節名で順序を固定し、方策・行動・批評家で共通（右5、左5）。
         self.actions.joint_pos.joint_names = list(JOINT_NAMES)
         self.actions.joint_pos.preserve_order = True
-        self.actions.joint_pos.clip = {name: (low, high) for name, low, high in geometry.joint_limits}
+        self.actions.joint_pos.clip = command_limits(geometry)
         self.observations.policy.joint_pos.params["asset_cfg"] = SceneEntityCfg(
             "robot", joint_names=list(JOINT_NAMES), preserve_order=True
         )

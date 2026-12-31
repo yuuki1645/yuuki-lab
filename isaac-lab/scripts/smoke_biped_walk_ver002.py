@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import traceback
 from pathlib import Path
 
 from isaaclab.app import AppLauncher
@@ -14,20 +13,21 @@ parser.add_argument("--num_envs", type=int, default=2)
 parser.add_argument("--steps", type=int, default=20)
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
-app_launcher = AppLauncher(args)
-app = app_launcher.app
-
-import torch
-import gymnasium as gym
-import yuuki_isaac_lab.tasks  # noqa: F401
-from isaaclab.managers import SceneEntityCfg
-
-from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import FOOT_NAMES, JOINT_NAMES, MODEL
-from yuuki_isaac_lab.tasks.manager_based.biped_walk.biped_walk_ver002_env_cfg import BipedWalkVer002EnvCfg
-from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.rewards import feet_lateral_gap_m
+if args.num_envs < 1 or args.steps < 1:
+    parser.error("num_envs and steps must be positive")
 
 
-def main() -> None:
+def main() -> str:
+    import gymnasium as gym
+    import torch
+    import yuuki_isaac_lab.tasks  # noqa: F401
+    from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import FOOT_NAMES, JOINT_NAMES, MODEL
+    from yuuki_isaac_lab.tasks.manager_based.biped_walk.biped_walk_ver002_env_cfg import BipedWalkVer002EnvCfg
+    from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.rewards import feet_lateral_gap_m
+    from yuuki_isaac_lab.tasks.manager_based.biped_walk.ver002_physics import verify_tgs_stage
+
+    from isaaclab.managers import SceneEntityCfg
+
     cfg = BipedWalkVer002EnvCfg()
     cfg.scene.num_envs = args.num_envs
     if args.device:
@@ -35,11 +35,16 @@ def main() -> None:
     env = gym.make("YuukiLab-BipedWalk-Ver002-v0", cfg=cfg)
     try:
         base = env.unwrapped
+        if not verify_tgs_stage(base.sim.stage, cfg.sim):
+            raise RuntimeError("Ver_002 smoke requires the default TGS external forces setting ON")
         robot = base.scene["robot"]
         assert set(robot.joint_names) == set(JOINT_NAMES), robot.joint_names
         # action term が実際に名前順を守っているか確認する。
         assert tuple(base.action_manager.get_term("joint_pos")._joint_names) == JOINT_NAMES
         assert set(robot.body_names) >= set(FOOT_NAMES), robot.body_names
+        sensor = base.scene.sensors["contact_forces"]
+        assert sorted(sensor.body_names) == sorted(FOOT_NAMES), sensor.body_names
+        assert len(robot.body_names) == 11, robot.body_names
         from pxr import Usd, UsdPhysics
         prim = base.sim.stage.GetPrimAtPath("/World/envs/env_0/Robot")
         feet = set()
@@ -59,8 +64,9 @@ def main() -> None:
         gap = feet_lateral_gap_m(base, foot_ref, centers_link=centers)
         assert bool(torch.allclose(gap, torch.full_like(gap, .210), atol=.002)), gap
         # 実際のリンク姿勢を使い、左右で同じつま先左への荷重が得られるか確認。
-        from isaaclab.utils.math import quat_apply
         from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.feet import _sole_load
+
+        from isaaclab.utils.math import quat_apply
         sole_pos = robot.data.body_link_pos_w.torch[:, foot_ref.body_ids, :]
         sole_quat = robot.data.body_link_quat_w.torch[:, foot_ref.body_ids, :]
         frames = sole_pos.new_tensor(cfg.observations.policy.foot_kg.params["foot_frames"])
@@ -78,6 +84,12 @@ def main() -> None:
         assert obs["critic"].shape[-1] == 14, obs["critic"].shape
         assert base.action_manager.total_action_dim == 10
         action = torch.zeros(env.action_space.shape, device=base.device)
+        term = base.action_manager.get_term("joint_pos")
+        for sign, idx in ((-1, 0), (1, 1)):
+            term.process_actions(torch.full_like(action, 100. * sign))
+            limits = torch.tensor([cfg.actions.joint_pos.clip[n][idx] for n in JOINT_NAMES], device=base.device)
+            torch.testing.assert_close(term.processed_actions, limits.expand_as(action))
+        term.process_actions(action)
         assert torch.isfinite(obs["policy"]).all() and torch.isfinite(obs["critic"]).all()
         contact_seen = False
         peak_kg = 0.0
@@ -95,21 +107,16 @@ def main() -> None:
         root_z = float(robot.data.root_pos_w.torch[:, 2].mean())
         if args.steps >= 20:
             assert abs(root_z - (cfg.scene.robot.init_state.pos[2] - .01)) < .05, root_z
-        report = (f"Ver_002 smoke OK: model={MODEL} feet={sorted(feet)} gap={float(gap.mean()):.4f} m "
-                  f"root_z={root_z:.4f} m peak_load={peak_kg:.3f} kg")
-        Path(os.environ.get("TEMP", "."), "smoke_biped_walk_ver002.txt").write_text(report + "\n", encoding="utf-8")
-        print(report, flush=True)
+        return (
+            f"model={MODEL} feet={sorted(feet)} gap={float(gap.mean()):.4f} m "
+            f"root_z={root_z:.4f} m peak_load={peak_kg:.3f} kg"
+        )
     finally:
         env.close()
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        Path(os.environ.get("TEMP", "."), "smoke_biped_walk_ver002.txt").write_text(
-            traceback.format_exc(), encoding="utf-8"
-        )
-        raise
-    finally:
-        app.close()
+    from ver002_check import run_check
+
+    result = Path(os.environ.get("TEMP", "."), "smoke_biped_walk_ver002.txt")
+    run_check("smoke", lambda: AppLauncher(args), main, result)

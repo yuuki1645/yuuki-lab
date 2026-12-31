@@ -157,7 +157,12 @@ def measure(robot: ET.Element, description: Path) -> Geometry:
     poses = zero_poses(robot)
     links = {link.get("name"): link for link in robot.findall("link")}
     joints = {joint.get("name"): joint for joint in robot.findall("joint")}
-    if len(robot.findall("joint")) != 10 or set(joints) != set(JOINT_NAMES) or len(links) != 11 or len(robot.findall("link")) != 11:
+    if (
+        len(robot.findall("joint")) != 10
+        or set(joints) != set(JOINT_NAMES)
+        or len(links) != 11
+        or len(robot.findall("link")) != 11
+    ):
         raise ValueError("Expected Ver_002 11 links / 10 joints")
     masses = []
     for name, link in links.items():
@@ -176,7 +181,11 @@ def measure(robot: ET.Element, description: Path) -> Geometry:
             raise ValueError(f"Missing revolute limits: {name}")
         lower, upper = float(limit.get("lower", "nan")), float(limit.get("upper", "nan"))
         limits[name] = (lower, upper)
-        if not (math.isfinite(lower) and math.isfinite(upper) and lower <= 0 <= upper and lower < upper) or not math.isclose(float(limit.get("effort")), EFFORT_NM) or not math.isclose(float(limit.get("velocity")), VELOCITY_RAD_S):
+        if (
+            not (math.isfinite(lower) and math.isfinite(upper) and lower <= 0 <= upper and lower < upper)
+            or not math.isclose(float(limit.get("effort")), EFFORT_NM)
+            or not math.isclose(float(limit.get("velocity")), VELOCITY_RAD_S)
+        ):
             raise ValueError(f"Unexpected Ver_002 limits: {name}")
         # Fusion BipedAssembly2, zero pose in pelvis coordinates (+X forward, +Y left).
         # Compare physical axes after composing parent rotations, not local URDF xyz.
@@ -238,7 +247,9 @@ def prepare_asset(description: Path = DESCRIPTION, cache_dir: Path = CACHE_DIR) 
             mesh = collision.find("geometry/mesh")
             path = _mesh_path(mesh, description)
             fingerprint.update(path.read_bytes())
-        for visual in link.findall("visual"):
+        for index, visual in enumerate(link.findall("visual")):
+            # Give the imported visual its own leaf name, distinct from the body.
+            visual.set("name", f"visual_{link.get('name')}_{index}")
             mesh = visual.find("geometry/mesh")
             path = _mesh_path(mesh, description)
             if path.is_file() and path.stat().st_size:
@@ -271,3 +282,24 @@ def prepare_asset(description: Path = DESCRIPTION, cache_dir: Path = CACHE_DIR) 
         finally:
             tmp.unlink(missing_ok=True)
     return PreparedAsset(output, asset_dir / "usd", geometry, tuple(missing))
+
+
+def command_limits(geometry: Geometry, path: Path = REPO_ROOT / "config/ver002_joint_limits.json"):
+    """Validate hardware command targets, keeping URDF joint stops independent."""
+    specs = json.loads(path.read_text(encoding="utf-8"))
+    if tuple(name for name, _, _ in geometry.joint_limits) != JOINT_NAMES:
+        raise ValueError("Ver_002 joint order changed")
+    limits = {}
+    for name, lower, upper in geometry.joint_limits:
+        kind = name.split("_", 1)[1]
+        bounds = specs.get(kind, {}).get("command")
+        if not isinstance(bounds, list) or len(bounds) != 2 or not all(
+            type(v) in (int, float) and math.isfinite(v) for v in bounds
+        ):
+            raise ValueError(f"{name}: invalid command limits {bounds}")
+        lo, hi = map(math.radians, bounds)
+        # Fusion rounds URDF radians to six decimal places (notably knee zero).
+        if not (lower - 1e-6 <= lo <= 0 <= hi <= upper + 1e-6 and lo < hi):
+            raise ValueError(f"{name}: command limits {bounds} incompatible with URDF")
+        limits[name] = (max(lo, lower), min(hi, upper))
+    return limits

@@ -44,6 +44,16 @@ class BenchmarkTest(unittest.TestCase):
             scope[fn.name](cfg, n)
             self.assertEqual(cfg.algorithm.num_mini_batches, 8)
 
+        scale = scope[fn.name]
+        scale(cfg, 4096)
+        self.assertEqual(cfg.algorithm.num_mini_batches, 48)
+        for count in [48, 24, 12, 8, 4]:
+            scale(cfg, 4096, count)
+            self.assertEqual(cfg.algorithm.num_mini_batches, count)
+        for bad in (0, -1, 7):
+            with self.assertRaises(ValueError):
+                scale(cfg, 4096, bad)
+
     def test_wandb_isolation(self):
         with patch.dict(os.environ, {"WANDB_RUN_ID": "previous", "WANDB_RESUME": "must"}):
             env = bench.environment({"group": "unique"})
@@ -60,6 +70,8 @@ class BenchmarkTest(unittest.TestCase):
         def log(it, collect_time, learn_time):
             writer.add_scalar("Train/mean_reward", 1.2, it)
             writer.add_scalar("Episode_Termination/tilted", 0.6, it)
+            for tag in metrics.PPO_TAGS:
+                writer.add_scalar(tag, 0.01, it)
             return 12
 
         logger = NS(init_logging_writer=lambda: None, writer=writer, log=log)
@@ -75,7 +87,7 @@ class BenchmarkTest(unittest.TestCase):
         logger.init_logging_writer()
         self.assertEqual(logger.log(0, 2, 1), 12)
         self.assertIs(writer.add_scalar, original)
-        self.assertEqual(original.call_count, 2)
+        self.assertEqual(original.call_count, 2 + len(metrics.PPO_TAGS))
         original.side_effect = RuntimeError("network")
         with self.assertRaises(RuntimeError):
             logger.log(it=1, collect_time=2, learn_time=1)
@@ -83,6 +95,11 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(first["fps"], 512)
         self.assertEqual(first["tilted"], 0.6)
         self.assertEqual(second["cumulative_steps"], 3072)
+        for key in metrics.PPO_TAGS.values():
+            self.assertEqual(first[key], 0.01)
+            self.assertNotIn(key, second)
+        self.assertEqual(first["seconds_per_update"], 1 / 40)
+        self.assertEqual(first["ppo_samples_per_s"], 1536 * 5)
         self.assertIs(writer.add_scalar, original)
 
     def test_stats_and_missing_sensors(self):
@@ -138,3 +155,96 @@ with (folder/'iterations.jsonl').open('w') as f:
             self.assertEqual(report.read(out / "summary.json")["results"][1]["status"], "complete")
             with self.assertRaises(SystemExit):
                 bench.main(options + ["--resume", str(out), "--seed", "43"])
+
+    def test_sweep_cli(self):
+        args = ["--num_envs", "4096", "--mini_batches", "48", "24", "12", "8", "4", "--dry-run"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(bench.main(args), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 5)
+        for mb, line in zip((48, 24, 12, 8, 4), lines):
+            self.assertIn(f"--num_mini_batches {mb}", line)
+            self.assertIn(f"bench_v14_4096env_mb{mb:03d}_50iter", line)
+            self.assertIn("--num_envs 4096 --max_iterations 50 --seed 42", line)
+        for invalid in [
+            ["--mini_batches", "4"],
+            *[args[:3] + values for values in (["4", "4"], ["-1"], ["0"], ["7"], ["0.5"])],
+        ]:
+            with (
+                self.subTest(invalid=invalid),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                bench.main([*invalid, "--dry-run"])
+
+    def test_equal_time_excludes_future_rewards(self):
+        a, b = {}, {}
+        report.compare_rewards(
+            [
+                (a, [{"elapsed_s": i * 10, "mean_reward": i} for i in range(1, 8)]),
+                (b, [{"elapsed_s": 30, "mean_reward": 2}, {"elapsed_s": 61, "mean_reward": 4}]),
+            ]
+        )
+        self.assertEqual(a["common_elapsed_s"], 61)
+        self.assertEqual(a["reward_at_common"], 4)
+        self.assertEqual(b["reward_at_common"], 3)
+        self.assertEqual(b["reward_at_60s"], 2)
+        self.assertIsNone(report.reward_mean([{}, {"mean_reward": 2}]))
+
+    def test_sweep_end_to_end(self):
+        fake = self.root / "train.py"
+        fake.write_text(
+            """
+import json, os, sys
+from pathlib import Path
+def arg(name):
+    return sys.argv[sys.argv.index(name)+1]
+folder = Path(arg('--benchmark_dir'))
+mb = int(arg('--num_mini_batches'))
+assert 'minibatch' in os.environ['WANDB_TAGS']
+assert os.environ['WANDB_RUN_GROUP'].startswith('benchmark_v14_minibatch_')
+assert arg('--run_name') == f'bench_v14_4096env_mb{mb:03d}_50iter'
+cfg = dict(envs=4096,seed=42,iterations=50,steps_per_env=24,epochs=5,mini_batches=mb)
+if mb == 4 and not (folder.parent/'retry').exists():
+    cfg['mini_batches'] = 8
+(folder/'config.json').write_text(json.dumps(cfg))
+learn = mb/24
+sec = 1+learn
+with (folder/'iterations.jsonl').open('w') as f:
+    for i in range(50):
+        print(json.dumps(dict(iteration=i, steps=98304, collection_s=1, learning_s=learn,
+              iteration_s=sec, wall_s=sec, start=i*sec, end=(i+1)*sec, elapsed_s=(i+1)*sec,
+              mean_reward=i, learning_rate=0.001)), file=f)
+""",
+            encoding="utf-8",
+        )
+        root = self.root / "out"
+        monitor = Mock()
+        monitor.identity.return_value = ["GPU"]
+        monitor.sample.return_value = {"time": 10, "vram_mb": 1000}
+        args = ["--num_envs", "4096", "--mini_batches", "48", "24", "12", "8", "4"]
+        with patch.object(bench, "TRAIN", fake), patch.object(bench, "Monitor", return_value=monitor):
+            self.assertEqual(bench.main([*args, "--output", str(root)]), 1)
+            self.assertEqual(report.summarize(root)[-1]["status"], "failed")
+            (root / "retry").touch()
+            self.assertEqual(bench.main([*args, "--resume", str(root)]), 0)
+            self.assertEqual(len(list(root.glob("*_previous_*"))), 1)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                bench.main(["--num_envs", "4096", "--resume", str(root)])
+        summary = report.read(root / "summary.json")
+        self.assertEqual(len(summary["statistics"]), 5)
+        table = summary["results"]
+        self.assertEqual([r["mini_batch_size"] for r in table], [2048, 4096, 8192, 12288, 24576])
+        self.assertEqual([r["total_updates"] for r in table], [12000, 6000, 3000, 2000, 1000])
+        self.assertEqual([r["ppo_speedup"] for r in table], [1, 2, 4, 6, 12])
+        self.assertEqual(table[1]["speedup"], 1.5)
+        self.assertEqual(table[0]["final_reward"], 49)
+        self.assertEqual(table[0]["last10_reward"], 44.5)
+        self.assertEqual(table[0]["measured"], 40)
+        self.assertEqual(table[0]["reward_at_30s"], 7)
+        self.assertEqual(table[0]["ppo_samples_per_s"], 245760)
+        self.assertIn("4096env_mb004", (root / "report.md").read_text(encoding="utf-8"))
+        self.assertIn("ppo_speedup", (root / "summary.csv").read_text(encoding="utf-8-sig"))
+        (root / "4096env_mb048" / "status.json").unlink()
+        self.assertNotIn("speedup", report.summarize(root)[1])

@@ -50,6 +50,19 @@ def inventory(base, cfg):
     )
 
 
+def validate_joint_order(report, joint_ids, expected):
+    """Verify the physical columns and the action term's actual destination indices."""
+    joints = report["joints"]
+    actions = report["action_order"]
+    if len(joints) != len(expected) or set(joints) != set(expected):
+        raise RuntimeError(f"Unexpected physical joint names: {joints}")
+    if tuple(actions) != tuple(expected):
+        raise RuntimeError(f"Unexpected action order: {actions}")
+    indices = list(range(len(joints)))[joint_ids] if isinstance(joint_ids, slice) else list(joint_ids)
+    if indices != [joints.index(name) for name in actions]:
+        raise RuntimeError(f"Action joint IDs {indices} do not map {actions} to physical order {joints}")
+
+
 def trace_row(base, term, pressure_sample, foot_params, torch):
     data = base.scene["robot"].data
     raw, kg = pressure_sample(base, **foot_params)
@@ -59,11 +72,20 @@ def trace_row(base, term, pressure_sample, foot_params, torch):
         data.root_link_lin_vel_w.torch[0],
         data.joint_pos.torch[0],
         data.joint_vel.torch[0],
-        base.scene["robot"].actuators.applied_effort.torch[0],
+        # ArticulationData scatters actuator estimates into robot.joint_names order.
+        data.applied_torque.torch[0],
         term.processed_actions[0],
         raw[0],
         kg[0],
     ]
+    for field, row, width in zip(
+        ("root", "velocity", "q", "qd", "applied_torque", "target", "raw_kg", "kg"),
+        values,
+        (3, 3, 10, 10, 10, 10, 8, 8),
+        strict=True,
+    ):
+        if row.shape != (width,):
+            raise RuntimeError(f"Unexpected {field} trace shape: {tuple(row.shape)}, expected ({width},)")
     return torch.cat(values)
 
 
@@ -144,11 +166,11 @@ def run(args, benchmark):
         report.update(inventory(base, cfg))
         output = folder / "report.json"
         output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        validate_joint_order(report, term._joint_ids, JOINT_NAMES)
         if (
             set(report["sensor_bodies"]) != set(FOOT_NAMES)
             or len(report["sensor_bodies"]) != 2
             or len(report["bodies"]) != 11
-            or tuple(term._joint_names) != JOINT_NAMES
             or not math.isclose(sum(report["body_mass"]), EXPECTED_MASS_KG, abs_tol=0.001)
         ):
             raise RuntimeError(f"Verify physical inventory in {output}")

@@ -230,11 +230,10 @@ def main(benchmark=False):
     args = parser.parse_args()
     if args.num_envs < 1 or not 1 <= args.steps < 300:
         parser.error("num_envs must be positive; use 1..299 steps to avoid the 10 s timeout")
-    launcher = AppLauncher(args)
-    try:
-        run(args, benchmark)
-    finally:
-        launcher.app.close()
+    from ver002_check import run_check
+
+    label = "benchmark" if benchmark else f"diagnose {args.pose}"
+    run_check(label, lambda: AppLauncher(args), lambda: run(args, benchmark))
 
 
 if __name__ == "__main__":

@@ -10,11 +10,30 @@ Isaac Lab 3 の PowerShell で実行する。実機の起動や USB 接続は不
 ```powershell
 Set-Location Z:\Projects\IsaacLab-3
 $scripts = 'Z:\Projects\yuuki-lab\isaac-lab\scripts'
-$log = Join-Path $env:TEMP "ver002-b1-$(Get-Date -Format yyyyMMdd_HHmmss).log"
-.\isaaclab.bat -p "$scripts\smoke_biped_walk_ver002.py" --viz none --num_envs 2 --steps 20 --device cuda:0 2>&1 | Tee-Object -FilePath $log
-if ($LASTEXITCODE -ne 0 -or !(Select-String -Path $log -SimpleMatch 'Ver_002 smoke OK' -Quiet)) { throw "Check $log" }
+$env:PYTHONIOENCODING = "utf-8"
+$env:PYTHONUTF8 = "1"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+
+function Invoke-Ver002Check([string]$ScriptName, [string]$Label, [string[]]$Options) {
+    $log = Join-Path $env:TEMP "ver002-b1-$([guid]::NewGuid()).log"
+    Write-Host "Log $log"
+    .\isaaclab.bat -p "$scripts\$ScriptName" @Options 2>&1 |
+        Tee-Object -FilePath $log | Out-Host
+    $code = $LASTEXITCODE
+    $ok = Select-String -Path $log -SimpleMatch "Ver_002 $Label OK" -Quiet
+    $failed = Select-String -Path $log -SimpleMatch "Ver_002 $Label FAILED" -Quiet
+    if ($code -ne 0 -or !$ok -or $failed) { throw "Check $log" }
+    return $log
+}
+
+$log = Invoke-Ver002Check 'smoke_biped_walk_ver002.py' 'smoke' @('--viz','none','--num_envs','2','--steps','20','--device','cuda:0')
 Select-String -Path $log -Pattern 'Failed to find (articulation|rigid body|contact report API)' | Measure-Object
 ```
+
+Kit 終了時に終了コードが 0 になる場合があるため、毎回新しいログで成功マーカーも確認する。
+以降の検査も同じ PowerShell セッションで実行する。起動時の Rigid bodies found は 11、
+Contact reporter count は 2 が目安。左右の target と enabled に実際の USD パスが出る。
+smoke の補助記録 `$env:TEMP\smoke_biped_walk_ver002.txt` は起動時に RUNNING で上書きする。
 
 10 軸の処理後目標角の上下限、足のセンサーが左右だけであること、足裏接触、38+14 次元、腰高さを検査する。
 警告の目標は 0 件（従来 2 機で 46 件）。警告が残る場合はログと下記の report.json を照合する。
@@ -24,8 +43,7 @@ Select-String -Path $log -Pattern 'Failed to find (articulation|rigid body|conta
 
 ```powershell
 foreach ($pose in 'upright','crouch') {
-    .\isaaclab.bat -p "$scripts\diagnose_ver002_physics.py" --pose $pose --viz none --num_envs 2 --steps 150 --device cuda:0
-    if ($LASTEXITCODE -ne 0) { throw "Check $pose report" }
+    Invoke-Ver002Check 'diagnose_ver002_physics.py' "diagnose $pose" @('--pose',$pose,'--viz','none','--num_envs','2','--steps','150','--device','cuda:0')
 }
 ```
 
@@ -42,7 +60,7 @@ foreach ($pose in 'upright','crouch') {
 ## 3. 性能確認
 
 ```powershell
-.\isaaclab.bat -p "$scripts\benchmark_ver002.py" --viz none --num_envs 16 --steps 150 --device cuda:0
+Invoke-Ver002Check 'benchmark_ver002.py' 'benchmark' @('--viz','none','--num_envs','16','--steps','150','--device','cuda:0')
 ```
 
 10 ステップのウォームアップ後にリセットし、時間計測の前後で GPU を同期する。

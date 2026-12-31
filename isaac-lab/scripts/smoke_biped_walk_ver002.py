@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import traceback
 from pathlib import Path
 
 from isaaclab.app import AppLauncher
@@ -14,20 +13,20 @@ parser.add_argument("--num_envs", type=int, default=2)
 parser.add_argument("--steps", type=int, default=20)
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
-app_launcher = AppLauncher(args)
-app = app_launcher.app
-
-import gymnasium as gym
-import torch
-import yuuki_isaac_lab.tasks  # noqa: F401
-from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import FOOT_NAMES, JOINT_NAMES, MODEL
-from yuuki_isaac_lab.tasks.manager_based.biped_walk.biped_walk_ver002_env_cfg import BipedWalkVer002EnvCfg
-from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.rewards import feet_lateral_gap_m
-
-from isaaclab.managers import SceneEntityCfg
+if args.num_envs < 1 or args.steps < 1:
+    parser.error("num_envs and steps must be positive")
 
 
-def main() -> None:
+def main() -> str:
+    import gymnasium as gym
+    import torch
+    import yuuki_isaac_lab.tasks  # noqa: F401
+    from yuuki_isaac_lab.assets.robots.yuuki_legs.ver002_geometry import FOOT_NAMES, JOINT_NAMES, MODEL
+    from yuuki_isaac_lab.tasks.manager_based.biped_walk.biped_walk_ver002_env_cfg import BipedWalkVer002EnvCfg
+    from yuuki_isaac_lab.tasks.manager_based.biped_walk.mdp.rewards import feet_lateral_gap_m
+
+    from isaaclab.managers import SceneEntityCfg
+
     cfg = BipedWalkVer002EnvCfg()
     cfg.scene.num_envs = args.num_envs
     if args.device:
@@ -105,21 +104,16 @@ def main() -> None:
         root_z = float(robot.data.root_pos_w.torch[:, 2].mean())
         if args.steps >= 20:
             assert abs(root_z - (cfg.scene.robot.init_state.pos[2] - .01)) < .05, root_z
-        report = (f"Ver_002 smoke OK: model={MODEL} feet={sorted(feet)} gap={float(gap.mean()):.4f} m "
-                  f"root_z={root_z:.4f} m peak_load={peak_kg:.3f} kg")
-        Path(os.environ.get("TEMP", "."), "smoke_biped_walk_ver002.txt").write_text(report + "\n", encoding="utf-8")
-        print(report, flush=True)
+        return (
+            f"model={MODEL} feet={sorted(feet)} gap={float(gap.mean()):.4f} m "
+            f"root_z={root_z:.4f} m peak_load={peak_kg:.3f} kg"
+        )
     finally:
         env.close()
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        Path(os.environ.get("TEMP", "."), "smoke_biped_walk_ver002.txt").write_text(
-            traceback.format_exc(), encoding="utf-8"
-        )
-        raise
-    finally:
-        app.close()
+    from ver002_check import run_check
+
+    result = Path(os.environ.get("TEMP", "."), "smoke_biped_walk_ver002.txt")
+    run_check("smoke", lambda: AppLauncher(args), main, result)

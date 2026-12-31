@@ -63,7 +63,7 @@ ID の順序: 11–15、21–25、19、29。status 0=ok、1=timeout、2=device_e
 FootSample (17 bytes、順序): mv:u16[4], grams:u16[4], saturated_mask:u8。右 ID19、左 ID29 の順。各配列は A0=つま先左、A1=つま先右、A2=かかと右、A3=かかと左。足裏 NodeSample の status=ok は識別と電圧READ両方成功を意味し、それ以外は FootSample 全ゼロ（Hubでは欠測）。ADC未取得は status=2 / error=0x40。CoreS3は旧DF9-40@2kgの対数補間表を5V・10kΩ分圧前提で換算、1g単位に丸める。飽和は saturated_mask の各bitで表し、Hubの2.00+、合計≥表示に反映。飽和時は圧力中心を表示しない。未校正の概算で、未接続アナログ入力の検出はできない。USBに生電圧も保持する。
 
 SM105BL はアドレス40から31バイトを一括 READ。目標・現在位置、V=電圧値/10、A=電流値×0.0065（以前の実装と同じ換算）、W=V×A の推定値、速度・負荷の生値、温度、トルク有効・移動状態を利用する。全軸角度=(raw−2048)×360/4096、符号は Fusion に合わせて組み立てた仕様。目標角は torque=1 かつ有効範囲のときだけ表示。負荷値はトルク実測値ではない。
-capabilities=122（拡張フィードバック + 足圧 + 関節制御 + 全軸対応 + 角度範囲分離）。bus_state 0=ready、1=Grove電源初期化失敗、2=FT-SCSチェックサム自己検査失敗。
+capabilities=250（拡張フィードバック + 足圧 + 関節制御 + 全軸対応 + 角度範囲分離 + 全軸の角度余裕）。bus_state 0=ready、1=Grove電源初期化失敗、2=FT-SCSチェックサム自己検査失敗。
 PING の ACK は result=0 で成功。HELLO ごとに生成する session と boot_id、増加する request_id を照合する。
 ControlState は request_id:u32, mode:u8, mask:u16, unconfirmed:u16, fault:u8, fault_ch:u8, targets:u16[10]（31 bytes）。
 fault_ch=255 は軸指定なし。mode=0停止,1保持,2移動,3異常。unconfirmed はトルクOFF未確認ビット。

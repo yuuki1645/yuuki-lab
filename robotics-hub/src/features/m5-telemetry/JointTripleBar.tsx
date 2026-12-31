@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Sparkline, type SparkSeries } from "./Sparkline";
 import {
-  BAR_PAD_DEG,
+  barViewWindow,
   LEG_BAR,
   LEG_PLOT_ITEMS,
   jointAngleWindow,
@@ -11,6 +11,7 @@ import {
   type RightLegJoint,
 } from "./rightLeg";
 
+import { holdDeg, feedbackDeg } from "./ver002Limits";
 import type { Ver002Node } from "./ver002Types";
 import { relativeDragTarget, type RelativeDrag } from "./relativeDrag";
 
@@ -127,8 +128,9 @@ export function JointTripleBar({
   const motion = jointAngleWindow(joint.ch, liveHardware);
   const angleMin = motion.min;
   const angleMax = motion.max;
-  const viewMin = motion.min - BAR_PAD_DEG;
-  const viewMax = motion.max + BAR_PAD_DEG;
+  const { min: viewMin, max: viewMax } = barViewWindow(joint.ch, liveHardware);
+  const [feedbackMin, feedbackMax] = liveHardware ? feedbackDeg[joint.ch % 5]! : [angleMin, angleMax];
+  const [holdMin, holdMax] = liveHardware ? holdDeg[joint.ch % 5]! : [angleMin, angleMax];
   const hasCmd = typeof cmd === "number" && Number.isFinite(cmd);
   const cmdVal = hasCmd ? cmd : null;
   const corrVal = typeof corr === "number" && Number.isFinite(corr) ? corr : null;
@@ -232,9 +234,9 @@ export function JointTripleBar({
             </header>
             <p
               className="m5-jrow__route"
-              title="論理関節番号とURDFの指令範囲。全軸0°が中立です。"
+              title={liveHardware ? `指令範囲 ${angleMin}〜${angleMax}° / 保持範囲 ${holdDeg[joint.ch % 5]!.join("〜")}° / 実測監視範囲 ${feedbackDeg[joint.ch % 5]!.join("〜")}°` : "論理関節番号とURDFの指令範囲。全軸0°が中立です。"}
             >
-              {routeLabel}
+              {liveHardware ? "指令 " : ""}{routeLabel}
               {torqueSource && (
                 <strong style={{ marginLeft: 12, color: "#c4a7ff", fontVariantNumeric: "tabular-nums" }}>
                   {torqueSource === "estimated" ? "推定トルク" : "トルク"} 目盛 ±{TORQUE_SCALE_NM} N·m
@@ -313,12 +315,13 @@ export function JointTripleBar({
                 neutral={motion.neutral}
                 limitMin={angleMin}
                 limitMax={angleMax}
+                limitLabel={liveHardware ? "指令範囲" : undefined}
               />
               {shownCmd != null ? (
                 <b
                   className={
                     "m5-bar__thumb" +
-                    (shownCmd < angleMin || shownCmd > angleMax ? " m5-bar__thumb--danger" : "")
+                    (shownCmd < holdMin || shownCmd > holdMax ? " m5-bar__thumb--danger" : "")
                   }
                   style={{ left: `${pct(shownCmd, viewMin, viewMax)}%` }}
                 />
@@ -329,6 +332,7 @@ export function JointTripleBar({
               viewMax={viewMax}
               limitMin={angleMin}
               limitMax={angleMax}
+                limitLabel={liveHardware ? "指令範囲" : undefined}
               neutral={motion.neutral}
             />
             </div>
@@ -352,15 +356,17 @@ export function JointTripleBar({
                 viewMin={viewMin}
                 viewMax={viewMax}
                 neutral={motion.neutral}
-                limitMin={angleMin}
-                limitMax={angleMax}
+                limitMin={feedbackMin}
+                limitMax={feedbackMax}
+                limitLabel={liveHardware ? "実測監視範囲" : undefined}
               />
             </div>
             <DangerRails
               viewMin={viewMin}
               viewMax={viewMax}
-              limitMin={angleMin}
-              limitMax={angleMax}
+              limitMin={feedbackMin}
+              limitMax={feedbackMax}
+                limitLabel={liveHardware ? "実測監視範囲" : undefined}
               neutral={motion.neutral}
             />
             </div>
@@ -379,15 +385,17 @@ export function JointTripleBar({
                 viewMin={viewMin}
                 viewMax={viewMax}
                 neutral={motion.neutral}
-                limitMin={angleMin}
-                limitMax={angleMax}
+                limitMin={feedbackMin}
+                limitMax={feedbackMax}
+                limitLabel={liveHardware ? "実測監視範囲" : undefined}
               />
             </div>
             <DangerRails
               viewMin={viewMin}
               viewMax={viewMax}
-              limitMin={angleMin}
-              limitMax={angleMax}
+              limitMin={feedbackMin}
+              limitMax={feedbackMax}
+                limitLabel={liveHardware ? "実測監視範囲" : undefined}
               neutral={motion.neutral}
             />
             </div>
@@ -417,8 +425,8 @@ export function JointTripleBar({
               historyCorr,
               historyVolt,
               historyAmp,
-              angleMin,
-              angleMax
+              feedbackMin,
+              feedbackMax
             )}
           />
         </div>
@@ -547,12 +555,14 @@ function DangerRails({
   limitMin,
   limitMax,
   neutral,
+  limitLabel = "可動範囲",
 }: {
   viewMin: number;
   viewMax: number;
   limitMin: number;
   limitMax: number;
   neutral: number;
+  limitLabel?: string;
 }) {
   const limitLeft = pct(limitMin, viewMin, viewMax);
   const limitRight = pct(limitMax, viewMin, viewMax);
@@ -561,12 +571,12 @@ function DangerRails({
       <span
         className="m5-bar__danger"
         style={{ left: 0, width: `${Math.max(0, limitLeft)}%` }}
-        title="可動範囲の外側"
+        title={limitLabel + "の外側"}
       />
       <span
         className="m5-bar__danger"
         style={{ left: `${limitRight}%`, width: `${Math.max(0, 100 - limitRight)}%` }}
-        title="可動範囲の外側"
+        title={limitLabel + "の外側"}
       />
       <span
         className="m5-bar__neutral-dot"
@@ -588,19 +598,21 @@ function AngleScale({
   neutral,
   limitMin,
   limitMax,
+  limitLabel,
 }: {
   viewMin: number;
   viewMax: number;
   neutral: number;
   limitMin: number;
   limitMax: number;
+  limitLabel?: string;
 }) {
   const limitLeft = pct(limitMin, viewMin, viewMax);
   const limitRight = pct(limitMax, viewMin, viewMax);
   return (
     <>
-      <span className="m5-bar__limit" style={{ left: `${limitLeft}%` }} title="可動下限" />
-      <span className="m5-bar__limit" style={{ left: `${limitRight}%` }} title="可動上限" />
+      <span className="m5-bar__limit" style={{ left: `${limitLeft}%` }} title={limitLabel ? limitLabel + "の下限" : "可動下限"} />
+      <span className="m5-bar__limit" style={{ left: `${limitRight}%` }} title={limitLabel ? limitLabel + "の上限" : "可動上限"} />
       {decadeTicks(viewMin, viewMax).map((deg) => (
         <span
           key={deg}

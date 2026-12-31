@@ -32,6 +32,8 @@ if set(joints) != set(order):
 for name in order:
     row = joints[name]
     c, h, f, m = (row[k] for k in ("command", "hold", "feedback", "cad_single_leg"))
+    if not (f[0] < h[0] < c[0] and c[1] < h[1] < f[1]):
+        raise ValueError(f"{name}: command, hold, feedback require distinct boundaries")
     if not (-180 < m[0] < f[0] <= h[0] <= c[0] <= 0 < c[1] <= h[1] <= f[1] < m[1] < 180):
         raise ValueError(name)
 

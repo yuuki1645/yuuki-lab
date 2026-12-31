@@ -1,7 +1,7 @@
 {
-  "hip_roll":    {"command": [-20, 45], "hold": [-20, 45], "feedback": [-20, 45], "cad_single_leg": [-92.3, 112.2]},
-  "hip_pitch":   {"command": [-110, 30], "hold": [-110, 30], "feedback": [-110, 30], "cad_single_leg": [-118.7, 118.7]},
+  "hip_roll":    {"command": [-17, 42], "hold": [-19, 44], "feedback": [-20, 45], "cad_single_leg": [-92.3, 112.2]},
+  "hip_pitch":   {"command": [-107, 27], "hold": [-109, 29], "feedback": [-110, 30], "cad_single_leg": [-118.7, 118.7]},
   "knee_pitch":  {"command": [0, 110], "hold": [-45, 111], "feedback": [-46, 113], "cad_single_leg": [-119.3, 119.3]},
-  "ankle_pitch": {"command": [-20, 90], "hold": [-20, 90], "feedback": [-20, 90], "cad_single_leg": [-109.5, 119.3]},
-  "ankle_roll":  {"command": [-30, 20], "hold": [-30, 20], "feedback": [-30, 20], "cad_single_leg": [-91.9, 91.9]}
+  "ankle_pitch": {"command": [-17, 87], "hold": [-19, 89], "feedback": [-20, 90], "cad_single_leg": [-109.5, 119.3]},
+  "ankle_roll":  {"command": [-27, 17], "hold": [-29, 19], "feedback": [-30, 20], "cad_single_leg": [-91.9, 91.9]}
 }

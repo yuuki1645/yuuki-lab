@@ -1,3 +1,4 @@
+import { jointLabel, jointNumber } from "./jointLabels";
 /**
  * Which plots the workbench shows and what goes on each: channels,
  * colours, threshold lines and which findings are painted as bands.
@@ -428,7 +429,8 @@ export function comparePanels(
   metric: CompareMetric,
   th: Record<string, number>,
   jointNames: readonly string[],
-  ver002 = false
+  ver002 = false,
+  jointIds?: readonly number[]
 ): PanelSpec[] {
   const info = (ver002 ? SM_COMPARE_METRICS : COMPARE_METRICS).find((item) => item.id === metric) ?? COMPARE_METRICS[0];
   const lanes = Array.from({ length: 10 }, (_, joint) => `j${joint}`);
@@ -441,7 +443,7 @@ export function comparePanels(
       height: 280,
       lines: lanes.map((lane, joint) => ({
         key: `${lane}.${metric}`,
-        label: `${joint} ${jointNames[joint] ?? ""}`,
+        label: jointLabel(joint, jointNames, jointIds),
         color: JOINT_COLORS[joint],
         style: ["cmd", "target", "torque"].includes(metric) ? "step" : "line",
       })),
@@ -457,7 +459,7 @@ export function comparePanels(
       lines: [],
       states: lanes.map((lane, joint) => ({
         key: `${lane}.sev`,
-        label: `${joint} ${jointNames[joint] ?? ""}`,
+        label: jointLabel(joint, jointNames, jointIds),
         worst: "max" as const,
         color: sevColor,
       })),
@@ -468,7 +470,7 @@ export function comparePanels(
     ...(ver002 ? [{
       id: "torqueMap", title: "トルクON / OFF", unit: "", height: 150, digits: 0, lines: [],
       states: lanes.map((lane, joint) => ({
-        key: lane + ".torque", label: jointNames[joint], worst: "max",
+        key: lane + ".torque", label: jointIds ? jointLabel(joint, jointNames, jointIds) : jointNames[joint], worst: "max",
         color: (value: number) => value === 0 ? "#516174" : outColor(value),
       })),
       bandLanes: [], bandKinds: [],
@@ -849,14 +851,15 @@ export function tableChannels(mode: "joint" | "compare" | "policy", joint: numbe
 }
 
 /** Short column / legend label for a channel id, e.g. "j3.corr" -> "3 corr". */
-export function channelLabel(channel: string): string {
+export function channelLabel(channel: string, jointIds?: readonly number[]): string {
   const [scope, field] = channel.split(".");
   // pol / pf / pad also start with "p", so they have to be named before the axis prefix.
   if (scope === "foot") return `R ${field}`;
   if (scope === "foot_left") return `L ${field}`;
   if (scope === "pad") return PAD_CHANNEL_LABEL[field] ?? field;
   if (scope === "imu" || scope === "pol" || scope === "pf") return POLICY_CHANNEL_LABEL[channel] ?? field;
-  if (scope.startsWith("j") || scope.startsWith("p")) return `${scope.slice(1)} ${field}`;
+  if (scope.startsWith("j")) return `${jointNumber(Number(scope.slice(1)), jointIds)} ${field}`;
+  if (scope.startsWith("p")) return `${scope.slice(1)} ${field}`;
   return field;
 }
 

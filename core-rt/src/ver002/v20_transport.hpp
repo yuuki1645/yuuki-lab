@@ -22,7 +22,7 @@ bool dispatch(uint8_t type, const old::Request& r, uint32_t boot, old::BusState 
               Send send, uint32_t session) {
     if (r.version!=kVersion) return false;
     if (type==old::kHelloRequest) {
-        constexpr uint8_t caps = v::kCapabilities | v::kJointControl | v::kUnifiedControl | v::kSplitLimits;
+        constexpr uint8_t caps = v::kCapabilities | v::kJointControl | v::kUnifiedControl | v::kSplitLimits | v::kLimitMargins;
         old::Hello h{kVersion,caps,uint8_t(state),ver002::kNodeCount,ver002::kJointCount,
                      boot,r.request_id,session};
         return send(old::kHello,&h,sizeof(h));

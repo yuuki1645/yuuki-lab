@@ -24,7 +24,7 @@ def sample(seq, req=0, mask=0, age=10, targets=None, positions=None, fault=0, de
 
 
 def hello20(req, enabled=True):
-    caps = v.BASE_CAPS | (v.JOINT_CONTROL | v.UNIFIED_CONTROL | v.SPLIT_LIMITS if enabled else 0)
+    caps = v.BASE_CAPS | (v.JOINT_CONTROL | v.UNIFIED_CONTROL | v.SPLIT_LIMITS | v.LIMIT_MARGINS if enabled else 0)
     return encode_frame(p.HELLO, p.HELLO_STRUCT.pack(20, caps, 0, 12, 10, 42, req, 123))
 
 
@@ -42,18 +42,46 @@ class V20(unittest.TestCase):
         self.setup_session(False)
         self.assertIn("更新", self.s.error)
         self.assertFalse(self.s.request_control("a", self.arm)["ok"])
-        for version in (19, 20, 58):
+        for version in (19, 20, 58, 122):
             self.s.connection(True)
             req = p.REQUEST_STRUCT.unpack(self.s.tick()[5:-2])[1]
             if version == 19:
                 frame = encode_frame(p.ACK, p.ACK_STRUCT.pack(19,p.HELLO_REQUEST,1,42,req))
             else:
-                caps = 58 if version == 58 else v.BASE_CAPS | v.JOINT_CONTROL
+                caps = version if version in (58, 122) else v.BASE_CAPS | v.JOINT_CONTROL
                 frame = encode_frame(p.HELLO, p.HELLO_STRUCT.pack(20,caps,0,12,10,42,req,123))
             self.s.feed(frame + sample(1))
             self.assertIsNone(self.s.tick())
             self.assertIn("更新", self.s.error)
             self.assertFalse(self.s.request_control("a", self.arm)["ok"])
+
+    def test_all_axis_margins(self):
+        for ch, ((cmin, cmax), (hmin, hmax)) in enumerate(zip(v.LIMITS, v.HOLD)):
+            for raw in (hmin - 1, hmin, hmax, hmax + 1):
+                self.setup_session()
+                self.s.feed(sample(2, positions={ch: raw}))
+                self.assertEqual(self.s.request_control("a", dict(op="arm", mask=1 << ch))["ok"],
+                                 hmin <= raw <= hmax)
+            for raw in (cmin, cmax):
+                self.assertTrue(v.targets_frame(1,42,123,{ch:raw}))
+                self.assertTrue(v.control_frame(1,42,123,"target",1<<ch,raw))
+            for raw in (cmin-1, cmax+1):
+                with self.assertRaises(ValueError):
+                    v.targets_frame(1,42,123,{ch:raw})
+                with self.assertRaises(ValueError):
+                    v.control_frame(1,42,123,"target",1<<ch,raw)
+
+    def test_previous_split_firmware_monitoring_preserves_old_hold(self):
+        self.s = Session("fake", Clock(), control_enabled=True)
+        self.s.connection(True)
+        req = p.REQUEST_STRUCT.unpack(self.s.tick()[5:-2])[1]
+        frame = encode_frame(p.HELLO, p.HELLO_STRUCT.pack(20,122,0,12,10,42,req,123))
+        targets = [2048]*10
+        targets[3] = v.PREVIOUS_HOLD[3][0]
+        self.s.feed(frame + sample(1,123,8,targets=targets,positions={3:targets[3]}))
+        self.assertFalse(self.s.can_drive)
+        self.assertEqual(self.s.snapshot()["drive"]["targets"][3], targets[3])
+        self.assertFalse(self.s.request_control("a", dict(op="arm", mask=8))["ok"])
 
     def test_split_knee_limits(self):
         for ch in (2,7):

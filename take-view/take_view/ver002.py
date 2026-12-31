@@ -101,6 +101,7 @@ def load(folder):
         raise ValueError("Not a Ver_002 context")
     columns = TakeColumns([folder / "telemetry.jsonl"], folder)
     columns.memo["verified_manifest"] = manifest
+    columns.memo["joint_ids"] = [j["id"] for j in ctx["joints"]]
     columns.part_prefix = ""
     columns.context = TakeContext()
     columns.context.present = True
@@ -117,11 +118,11 @@ def load(folder):
         if (scope == "sys" and name in SYSTEM) or (scope in FEET and name in FOOT) or (scope.startswith("j") and name in JOINT):
             extra[key] = array("d")
     # Only retain compact numeric arrays and file offsets, never raw JSON trees.
-    review = Review(IDS)
+    review = Review(IDS, ctx["joints"], ctx.get("neutral"), ctx.get("counts_per_turn"))
     by_seq = {}
     for line, pos, seconds, data in records(folder, "telemetry"):
         row = project(data, origin + seconds)
-        review.sample(seconds, data, row)
+        review.sample(seconds, data, row, columns.n)
         extra["sys.missing_servos"].append(10 - sum(row["response"]))
         extra["sys.missing_feet"].append(sum(not row[name]["ok"] for name in FEET))
         right, left = (row[name]["force_kg"] for name in FEET)

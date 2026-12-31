@@ -86,6 +86,7 @@ class Session:
         self.timing = None
         self.last_detail = None
         self.can_drive = self.wire is proto
+        self.split_limits = False
         self.boot = None
         self.hello_id = None
         self.owner = None
@@ -344,9 +345,12 @@ class Session:
                     self.epoch += 1
                     self.boot, self.bus_state = h["boot_id"], h["bus_state"]
                     if self.recorder:
-                        self.recorder.begin(self.boot)
+                        self.recorder.begin(self.boot, limits_profile=(
+                            "margins" if h.get("control") and self.wire is v20 else
+                            "previous_split" if h.get("split_limits") else "unknown"))
                     self.hello_id = h["session"]
                     self.can_drive = h.get("control", True)
+                    self.split_limits = h.get("split_limits", False)
                     self.last_ack = now
                     self.rtt_ms = (now - self.last_sent) * 1000
                     self.pending = None
@@ -370,14 +374,15 @@ class Session:
                         self.timing = t
                         self.record("diagnostics", kind="timing", **t)
                         drive = self.sample["drive"]
-                        if self.can_drive and drive["mode"] == "fault":
+                        if self.split_limits and drive["mode"] == "fault":
                             drive["detail"] = t["fault_detail"]
                             key = (self.boot, drive["request_id"], drive["fault"], drive["detail"])
                             if key != self.last_detail:
                                 self.event(f'Fault {drive["fault"]} ch={drive["fault_ch"]} detail={drive["detail"]}')
                                 self.last_detail = key
                 elif msg == proto.SNAPSHOT:
-                    s = (v20.decode_snapshot(payload, legacy=not self.can_drive)
+                    s = (v20.decode_snapshot(payload, legacy=not self.split_limits,
+                                                 previous_limits=not self.can_drive)
                          if self.wire is v20 else proto.decode_snapshot(payload))
                     if self.boot is None:
                         continue

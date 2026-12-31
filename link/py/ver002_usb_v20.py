@@ -1,4 +1,5 @@
 """CoreS3 v20 wire codec. No serial I/O or automatic protocol negotiation."""
+import math
 import struct
 
 from usb_frame import encode_frame
@@ -11,6 +12,13 @@ OPS = dict(v19.OPS, targets=8)
 ALL = 0x3FF
 UNIFIED_CONTROL = 32
 SPLIT_LIMITS = 64
+LIMIT_MARGINS = 128
+# Frozen historical profile (caps=122), not derived from mutable current limits.
+PREVIOUS_COMMAND_DEG = ((-20, 45), (-110, 30), (0, 110), (-20, 90), (-30, 20)) * 2
+PREVIOUS_HOLD_DEG = ((-20, 45), (-110, 30), (-45, 111), (-20, 90), (-30, 20)) * 2
+PREVIOUS_FEEDBACK_DEG = ((-20, 45), (-110, 30), (-46, 113), (-20, 90), (-30, 20)) * 2
+PREVIOUS_HOLD = tuple((math.ceil(2048 + low*4096/360), math.floor(2048 + high*4096/360))
+                      for low, high in PREVIOUS_HOLD_DEG)
 FAULTS = v19.FAULTS + ("hold_range", "feedback_range", "ramp_range", "step_size",
                        "reserved_13", "reserved_14")  # Decode older v20 fault frames.
 CONTROL_STRUCT = struct.Struct("<BIIIBHH")
@@ -54,7 +62,7 @@ def targets_frame(request_id, boot, session, positions):
         VERSION, request_id, boot, session, OPS["targets"], mask, *values))
 
 
-def decode_drive(snapshot, *, legacy=False):
+def decode_drive(snapshot, *, legacy=False, previous_limits=False):
     if len(snapshot) != SNAP_SIZE or snapshot[0] != VERSION:
         raise ValueError("expected v20 snapshot")
     req, mode, mask, pending, fault, ch, *targets = DRIVE_STRUCT.unpack_from(
@@ -68,7 +76,7 @@ def decode_drive(snapshot, *, legacy=False):
     for i,value in enumerate(targets):
         if active and mask & (1 << i):
             # A pre-existing hold is not an external movement request.
-            low, high = (2048, 3527) if legacy and i % 5 == 2 else HOLD[i]
+            low, high = (2048, 3527) if legacy and i % 5 == 2 else (PREVIOUS_HOLD if legacy or previous_limits else HOLD)[i]
             if not low <= value <= high:
                 raise ValueError("invalid held endpoint")
         elif value != v19.NO_POSITION:
@@ -100,11 +108,12 @@ def decode_hello(payload):
     version, caps, state, count, joints, boot, req, session = v19.HELLO_STRUCT.unpack(payload)
     if (version != VERSION or caps not in (BASE_CAPS, BASE_CAPS | JOINT_CONTROL,
                                           BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL,
-                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS)
+                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS,
+                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS | LIMIT_MARGINS)
             or state >= len(v19.BUS_STATES) or count != len(v19.NODES) or joints != 10):
         raise ValueError("incompatible v20 HELLO")
     return dict(boot_id=boot, request_id=req, session=session, bus_state=v19.BUS_STATES[state],
-                control=bool(caps & SPLIT_LIMITS))
+                control=bool(caps & LIMIT_MARGINS), split_limits=bool(caps & SPLIT_LIMITS))
 
 
 def decode_ack(payload):
@@ -114,9 +123,9 @@ def decode_ack(payload):
     return dict(command=command, result=result, boot_id=boot, request_id=req)
 
 
-def decode_snapshot(payload, *, legacy=False):
+def decode_snapshot(payload, *, legacy=False, previous_limits=False):
     return v19.decode_samples(payload, VERSION, DRIVE_STRUCT.size,
-                              lambda data: decode_drive(data, legacy=legacy))
+                              lambda data: decode_drive(data, legacy=legacy, previous_limits=previous_limits))
 
 
 def decode_timing(payload):

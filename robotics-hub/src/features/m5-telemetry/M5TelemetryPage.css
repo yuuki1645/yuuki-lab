@@ -2103,3 +2103,6 @@
   .m5-joints__grid { grid-template-columns: 1fr; }
   .m5-right-test__stop-dock { bottom: calc(12px + env(safe-area-inset-bottom)); }
 }
+
+.m5-limit-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.m5-limit-table th, .m5-limit-table td { text-align: left; padding: 0.25rem 0.6rem; }

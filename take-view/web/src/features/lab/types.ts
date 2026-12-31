@@ -223,6 +223,10 @@ export type StopTrace = {
   t: number; request_id?: number | null; source?: string; reason?: string;
   mode?: string; pending?: number | null; observed?: number; dispatch?: number;
   off?: number[]; fault?: string; ch?: number | null; report?: string;
+  range_fault?: {
+    id: number; raw: number | null; angle_deg: number | null; limits_deg: [number, number] | null;
+    boundary?: "lower" | "upper"; excess_deg?: number;
+  };
 };
 
 export type LabReview = {
@@ -251,6 +255,8 @@ export type LabAnalysis = {
   kinds: string[];
   lanes: string[];
   joint_names: string[];
+  /** Recorded hardware IDs; absent for legacy and simulation takes. */
+  joint_ids?: number[];
   health: LabHealth;
   findings: LabFinding[];
   joint_stats: LabJointStats[];

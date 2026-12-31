@@ -118,6 +118,60 @@ static void splitLimits() {
     assert(!ver002::validStep(7,3302,3303));
 }
 
+static void allAxisMargins() {
+    for (unsigned ch=0; ch<10; ++ch) {
+        const auto c=ver002::kCommandRanges[ch%5];
+        const auto h=ver002::kHoldRanges[ch%5];
+        const auto f=ver002::kFeedbackRanges[ch%5];
+        assert(f.low<h.low && h.low<c.low && c.high<h.high && h.high<f.high);
+        for (bool lower : {true,false}) {
+            const auto end=lower?c.low:c.high;
+            const auto hold=lower?h.low:h.high;
+            const auto feedback=lower?f.low:f.high;
+            const int delta=lower?-1:1;
+            auto target=cmd(Op::Target,1u<<ch);
+            target.target=end; assert(v::valid(target));
+            target.target=end+delta; assert(!v::valid(target));
+            // No torque writes if a stationary initial angle is outside hold.
+            {
+                Bus bus; Drive d(bus,guard,ticks);
+                bus.raw[ch]=hold+delta;
+                d.execute(cmd(Op::Arm,all));
+                assert(!d.active() && bus.writes.empty());
+                assert(d.state.fault==uint8_t(ver002_usb::Fault::HoldRange));
+            }
+            // Maintain (not snap) the original hold outside command, then
+            // explicitly return inside the command window.
+            {
+                Bus bus; Drive d(bus,guard,ticks);
+                bus.raw[ch]=hold; d.execute(cmd(Op::Arm,all));
+                assert(d.active() && bus.goal[ch]==hold);
+                now+=50; d.step(); assert(bus.goal[ch]==hold && d.active());
+                d.execute(target); assert(d.state.targets[ch]==hold);
+                d.execute(cmd(Op::Zero));
+                for(unsigned i=0;i<1000 && bus.raw[ch]!=2048;++i) {
+                    auto before=bus.raw[ch]; now+=50; d.step();
+                    assert(d.active() && right_test::distance(before,bus.raw[ch])<=4);
+                    assert(right_test::distance(bus.raw[ch],2048)<=right_test::distance(before,2048));
+                }
+                assert(bus.raw[ch]==2048);
+                d.execute(cmd(Op::Stop)); bus.stopped();
+            }
+            // At the verified hold boundary, feedback may drift to the
+            // monitor boundary. One count beyond it still stops every axis.
+            {
+                Bus bus; Drive d(bus,guard,ticks);
+                bus.raw[ch]=hold; d.execute(cmd(Op::Arm,all)); assert(d.active());
+                bus.raw[ch]=feedback; now+=50; d.step(); assert(d.active());
+                bus.raw[ch]=feedback+delta; now+=50; d.step();
+                assert(!d.active() && d.state.fault==uint8_t(ver002_usb::Fault::FeedbackRange));
+                assert(d.state.fault_ch==ch && d.faultDetail==unsigned(feedback+delta));
+                bus.stopped(); assert(!d.state.unconfirmed);
+            }
+        }
+    }
+}
+
 static void independentMotion() {
     // Simultaneous neutral return, including both negative knees.
     {
@@ -263,12 +317,12 @@ int main() {
     const auto hello = [](uint8_t type, const void* data, size_t bytes) {
         assert(type==usb::kHello && bytes==sizeof(usb::Hello));
         const auto& h=*static_cast<const usb::Hello*>(data);
-        assert(h.version==20 && h.capabilities==122 && h.joints==10 && h.nodes==12);
+        assert(h.version==20 && h.capabilities==250 && h.joints==10 && h.nodes==12);
         return true;
     };
     assert(transport20::dispatch(usb::kHelloRequest,{20,1},42,usb::BusState::Ready,hello,123));
     assert(!transport20::dispatch(usb::kHelloRequest,{19,1},42,usb::BusState::Ready,hello,123));
-    masks(); splitLimits(); independentMotion(); faults(); timing();
+    masks(); splitLimits(); allAxisMargins(); independentMotion(); faults(); timing();
     auto arm=receive(25), batch=receive(43), target=receive(25);
     joint_control::Inbox box;
     box.hello(123); box.cancelled=false;

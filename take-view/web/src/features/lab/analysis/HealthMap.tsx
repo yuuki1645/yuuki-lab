@@ -1,3 +1,4 @@
+import { jointLabel } from "./jointLabels";
 /**
  * Health map: lanes (each joint, then link / timing / I2C / servo / feet /
  * events) against time for the whole take. Colour is the worst severity
@@ -89,7 +90,7 @@ export const HealthMap = memo(function HealthMap({
         const lane = byId.get(id);
         if (!lane || (id === "i2c" && analysis.meta.format_id === "ver002_take_v1")) continue;
         const label =
-          lane.joint != null ? `${lane.joint} ${analysis.joint_names[lane.joint] ?? ""}` : LANE_LABEL[id] ?? id;
+          lane.joint != null ? jointLabel(lane.joint, analysis.joint_names, analysis.joint_ids) : LANE_LABEL[id] ?? id;
         out.push({ type: "lane", lane, label, y, h: ROW_H });
         y += ROW_H;
       }
@@ -98,7 +99,7 @@ export const HealthMap = memo(function HealthMap({
     group(L.groupLeft, ["j5", "j6", "j7", "j8", "j9"]);
     group(L.groupSystem, ["link", "timing", "i2c", "servo", "foot", "foot_left", "policy", "events"]);
     return { rows: out, height: y + AXIS_H, eventsTop: eventsTopAt };
-  }, [health.lanes, analysis.joint_names]);
+  }, [health.lanes, analysis.joint_names, analysis.joint_ids]);
 
   const plotLeft = LABEL_W;
   const plotRight = Math.max(LABEL_W + 10, width - RIGHT_PAD);
@@ -251,7 +252,7 @@ export const HealthMap = memo(function HealthMap({
     const bucket = Math.min(health.buckets - 1, Math.max(0, Math.floor(t / health.bucket_sec)));
     const start = bucket * health.bucket_sec;
     const end = start + health.bucket_sec;
-    const name = lane.joint != null ? `${lane.joint} ${analysis.joint_names[lane.joint] ?? ""}` : LANE_LABEL[lane.id] ?? lane.id;
+    const name = lane.joint != null ? jointLabel(lane.joint, analysis.joint_names, analysis.joint_ids) : LANE_LABEL[lane.id] ?? lane.id;
     const lines = [name, `${formatOffset(start, 0.1)} \u2013 ${formatOffset(end, 0.1)}`];
     if (health.samples[bucket] === 0) {
       lines.push(L.noSamples);

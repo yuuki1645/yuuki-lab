@@ -128,3 +128,48 @@ def test_initial_silence_and_later_loss_are_distinct(tmp_path, monkeypatch):
     assert a["review"]["first_reply"] == .2
     assert a["review"]["loss_after_reply"] == .4
     assert next(f for f in a["findings"] if f["kind"] == "rs485_loss")["first_offset"] == .4
+
+
+@pytest.mark.parametrize("profile,kind,raw,diag_boot,diag_seq,limits,angle,excess", [
+    ("previous_split", "feedback_range", 1820, 42, 2, [-20, 90], -20.0390625, .0390625),
+    ("margins", "hold_range", 1831, 42, 2, [-19, 89], -19.072265625, .072265625),
+    ("previous_split", "hold_range", 1820, 42, 2, [-20, 90], -20.0390625, .0390625),
+    ("margins", "feedback_range", 1820, 99, 2, [-20, 90], None, None),
+    ("margins", "feedback_range", 1820, 42, 1, [-20, 90], None, None),
+    ("unknown", "feedback_range", 1820, 42, 2, None, -20.0390625, None),
+])
+def test_range_fault_uses_recorded_limits_and_matching_diagnostic(
+        tmp_path, monkeypatch, profile, kind, raw, diag_boot, diag_seq, limits, angle, excess):
+    monkeypatch.setenv("LAB_EXPERIMENTS_ROOT", str(tmp_path))
+    take = Take(Roots(tmp_path, None), boot_id=42, controls={}, git_commit=None,
+                firmware=None, limits_profile=profile, start_ns=0,
+                started_at=datetime.fromisoformat(DAY + "T16:32:12+09:00"))
+    for i, mode in enumerate(("holding", "fault"), 1):
+        stamp = i * 100_000_000
+        # The post-stop position is different from the frozen fault detail.
+        joints = [dict(id=node, ch=ch, status="ok", error=0, actual_deg=-19,
+                       goal_deg=0, volt=12, amp=.1, torque=int(i == 1), raw=1832)
+                  for ch, node in enumerate(ver002.IDS)]
+        feet = [dict(id=node, status="ok", foot_grams=[100]*4,
+                     foot_mv=[1]*4, foot_saturated_mask=0) for node in (19, 29)]
+        drive = dict(mode=mode, fault=kind if i == 2 else "none",
+                     fault_ch=3 if i == 2 else None, request_id=123, unconfirmed=0)
+        take.append("telemetry", dict(seq=i, period_us=100000, scan_us=75000,
+                    tx_drops=0, drive=drive, joints=joints, feet=feet), received_ns=stamp)
+    take.append("diagnostics", dict(kind="timing", seq=diag_seq, boot_id=diag_boot,
+                fault_detail=raw), received_ns=200_000_000)
+    take.append("events", dict(source="core", reason="OFF_REPORTED",
+                request_id=123, seq=2), received_ns=200_000_000)
+    take.finish("USB_DISCONNECT", end_ns=300_000_000)
+    client = TestClient(app)
+    response = client.get(BASE + "/analysis")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["joint_ids"] == ver002.IDS
+    trace = data["review"]["traces"][0]
+    assert trace["ch"] == 3 and trace["off"] == ver002.IDS and trace["report"] == "OFF_REPORTED"
+    fault = trace["range_fault"]
+    assert fault["id"] == 14 and fault["limits_deg"] == limits and fault["angle_deg"] == angle
+    assert fault["raw"] == (raw if angle is not None else None)
+    assert fault.get("excess_deg") == excess
+    assert fault.get("boundary") == ("lower" if excess is not None else None)

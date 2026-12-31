@@ -64,3 +64,17 @@ test("fresh drag starts at last known target and rejects nonfinite coordinates",
   assert.equal(next(NaN), null);
   assert.equal(next(Infinity), null);
 });
+
+// All axes now support a hold just outside the command range. No jump on touch.
+import { commandDeg, holdDeg } from "../src/features/m5-telemetry/ver002Limits.ts";
+test("new all-axis margins keep hold until intentional inward motion", () => {
+  for (let ch=0; ch<10; ch++) {
+    const [min,max]=commandDeg[ch%5], [lower,upper]=holdDeg[ch%5];
+    const low=gesture(lower,100,min,max);
+    assert.equal(low(0),null); assert.equal(low(-100),null);
+    assert.equal(low((min-lower)*10),min);
+    const high=gesture(upper,100,min,max);
+    assert.equal(high(0),null); assert.equal(high(100),null);
+    assert.equal(high((max-upper)*10),max);
+  }
+});

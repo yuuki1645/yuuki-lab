@@ -47,6 +47,20 @@ class Capture(unittest.TestCase):
         self.s.tick()
         self.s.feed(sample(2, self.s.next_id, 1023))
 
+    def test_previous_split_hello_records_previous_limits_only(self):
+        from test_ver002_v20 import encode_frame
+        self.a = AutoRecorder(self.root)
+        self.addCleanup(self.a.close)
+        self.s = Session("fake", self.clock, control_enabled=True, recorder=self.a)
+        self.s.connection(True)
+        req = p.REQUEST_STRUCT.unpack(self.s.tick()[5:-2])[1]
+        self.s.feed(encode_frame(p.HELLO, p.HELLO_STRUCT.pack(20,122,0,12,10,42,req,123)) + sample(1))
+        self.assertFalse(self.s.can_drive)
+        context = read_json(self.finish() / "context.json")
+        self.assertEqual(context["limits_profile"], "previous_split")
+        self.assertEqual(context["joints"][3]["command_deg"], [-20,90])
+        self.assertEqual(context["joints"][3]["hold_deg"], [-20,90])
+
     def test_burst_stop_and_fault(self):
         self.start()
         self.arm()

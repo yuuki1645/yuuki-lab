@@ -19,6 +19,9 @@ class Review:
         self.change_count = 0
         self.no_reply = 0
         self.first_loss = None
+        self.holds = deque(maxlen=200)
+        self.hold_count = 0
+        self.lease_peak = {}
         self.stop_records = []
 
     def sample(self, t, data, row, index):
@@ -53,6 +56,14 @@ class Review:
         self.previous, self.previous_drive = torque, state
 
     def record(self, t, data):
+        if data.get("stage") in ("hold_requested","hold_exit") or (data.get("stage")=="observed" and data.get("mode")=="protective_hold") or (data.get("stage")=="dispatch" and data.get("op") in ("hold","resume")):
+            self.holds.append(dict(t=t, **{k:data[k] for k in ("reason","stage","mode","op","request_id","duration_ms") if k in data}))
+            self.hold_count += 1
+        if data.get("op")=="lease" and data.get("stage") in ("bridge_decision","dispatch"):
+            for k in ("interval_ms","timer_late_ms","rtt_ms","core_interval_ms"):
+                v=data.get(k)
+                if type(v) in (int,float) and isfinite(v):
+                    self.lease_peak[k]=max(self.lease_peak.get(k,0),v)
         if (data.get("stage") == "stop_requested"
                 or data.get("reason") in ("OFF_REPORTED", "OFF_UNCONFIRMED", "REQUEST_OBSERVED")
                 or (data.get("stage") == "dispatch" and data.get("op") == "stop")):
@@ -148,6 +159,6 @@ class Review:
             if value > 0:
                 errors.append(dict(t=columns.t_off[i], count=int(value)))
                 error_count += 1
-        return dict(traces=traces, trace_count=total, nodes=nodes, all_missing=self.no_reply,
+        return dict(holds=list(self.holds), hold_count=self.hold_count, lease_peak=self.lease_peak, traces=traces, trace_count=total, nodes=nodes, all_missing=self.no_reply,
                     first_loss=self.first_loss, first_reply=self.first_reply,
                     loss_after_reply=self.loss_after_reply, crc=list(errors), crc_count=error_count)

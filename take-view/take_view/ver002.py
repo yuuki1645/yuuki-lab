@@ -184,7 +184,7 @@ def load(folder):
                 level = "info"
                 if data.get("mode") == "fault" or data.get("reason") == "OFF_UNCONFIRMED":
                     level = "error"
-                elif (data.get("reason") == "HEARTBEAT_TIMEOUT" or
+                elif (data.get("reason") == "HEARTBEAT_TIMEOUT" or data.get("stage") == "hold_requested" or data.get("mode") == "protective_hold" or
                       (data.get("stage") == "stop_requested" and data.get("reason") != "USER_STOP")):
                     level = "warn"
                 entry.update(level=level, joint=data.get("ch"))

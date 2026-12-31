@@ -25,7 +25,7 @@ GUIDE = """# Ver_002 実験分析
   torque はON=1、OFF=0。response は正常応答=1。volt はV、amp はA、watt は積の推定W、temp_c は°C。
   speed_raw と load_raw は生値。foot は右足、foot_left は左足。荷重はkg、左右比は%、足圧中心は各足内の相対値。
   空欄や null は欠測・対象外。飽和した荷重をゼロで補わない。連番欠落・CRC増分・記録欠落は合算しない。
-- events.jsonl と commands.jsonl は構造化された項目のみ。t は経過秒。stop_requested は停止要求、
+- events.jsonl と commands.jsonl は構造化された項目のみ。t は経過秒。stop_requested は停止要求、hold_requested は保持要求（機体応答ではない）、
   dispatch は送信準備、REQUEST_OBSERVED は同じ request_id の機体応答。IDのない要求は直前2秒以内の候補。
   OFF_REPORTED は機体報告。実測のトルクと照合し、通信断・idle・欠測だけでは原因を断定しない。
 """
@@ -56,7 +56,7 @@ def summary(columns, folder, meta, detection):
     findings = [select(f, "kind lane severity sample_count first_offset last_offset peak_value peak_offset "
                        "peak_index interval_count") for f in detection["findings"]]
     controls = select(ctx.get("controls") or {}, "lease_ms monitor_ms torque_limit_raw speed_raw ramp_counts_s "
-                      "follow_counts pause_counts stall_ms owner_ms feedback_ms command_ms")
+                      "follow_counts pause_counts stall_ms owner_ms owner_hold_ms owner_warn_ms recovery_ms feedback_ms command_ms")
     return dict(schema="ver002_analysis_v1", recording=info, usb_version=ctx["usb_version"],
                 boot_id=ctx["boot_id"], joints=axes, system=system, review=columns.memo["review"],
                 findings=findings, controls_reference=controls,

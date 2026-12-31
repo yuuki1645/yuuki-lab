@@ -27,13 +27,13 @@ static portMUX_TYPE gSnapshotLock = portMUX_INITIALIZER_UNLOCKED;
 static wire::Snapshot gSnapshot{};
 static bool gHasSample = false;
 static portMUX_TYPE gControlLock = portMUX_INITIALIZER_UNLOCKED;
-static bool leaseValid();
+static int leaseValid();
 static uint32_t clockMs() { return millis(); }
 static joint_control::Controller<wire::MeasuredBus,decltype(&leaseValid),decltype(&clockMs)> gDrive(gFt,leaseValid,clockMs);
 
-static bool leaseValid() {
+static int leaseValid() {
     portENTER_CRITICAL(&gControlLock);
-    bool valid = gInbox.valid(millis());
+    int valid = gInbox.status(millis());
     if (gInbox.pending && gInbox.command.op==uint8_t(u::Op::Stop))
         gDrive.stopRequested(gInbox.stopAt);
     portEXIT_CRITICAL(&gControlLock);
@@ -47,9 +47,10 @@ static void driveService() {
     wire::ControlRequest cmd{};
     bool pending;
     portENTER_CRITICAL(&gControlLock);
+    gInbox.holdReady = gInbox.held && gDrive.protectiveHold();
     pending = gInbox.pending;
     if (pending) { cmd = gInbox.command; gInbox.pending = false; }
-    if (!gDrive.active() && !pending) gInbox.cancelled = false;
+    if (!gDrive.active() && !pending) { gInbox.cancelled = false; gInbox.live = false; gInbox.held = false; gInbox.holdReady = false; }
     portEXIT_CRITICAL(&gControlLock);
     if (pending) gDrive.execute(cmd);
     gDrive.step();
@@ -117,7 +118,8 @@ static void usbTask(void*) {
             {
                 active = false;
                 portENTER_CRITICAL(&gControlLock);
-                gInbox.live = false; gInbox.pending = false; gInbox.cancelled = true;
+                gInbox.hello(gInbox.session); // preserve an already queued STOP, latch hold
+                gInbox.connected = false;
                 portEXIT_CRITICAL(&gControlLock);
             }
         if (active) {

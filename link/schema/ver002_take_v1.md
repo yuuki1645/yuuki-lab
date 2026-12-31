@@ -53,3 +53,15 @@ feet は右19・左29。id、status、error、foot_mv[mV]、foot_grams[g]、foot
   未到達の要求、USB切断後の状態、理由のない idle 遷移の原因は UNKNOWN として扱う。
 - diagnostics の kind=usb は受信側の通信カウンター、kind=timing は0x23。seq と boot_id で対応付ける。
   controls はPC側ソースに対応する参考設定。ファームから読み戻した値ではない。
+
+### 保護姿勢保持 (CoreS3 v20 capabilities=251)
+
+フレーム長と記録スキーマは変更しない。drive.mode=protective_hold は全選択軸を
+通電して最後に確認済みの中間指令に保持している機体報告であり、静止や安全を
+保証するものではない。旧 take / caps=250 は従来の停止動作を維持する。
+hold_requested は要求、commands dispatch op=hold/resume は送信準備、
+mode=protective_hold の observed は受信した機体報告。hold_exit は次に観測した
+状態への遷移、duration_ms は受信時刻の差（通信切断中の保持時間を推定しない）。
+lease bridge_decision の interval_ms は最後の正常な操作更新からの経過、
+timer_late_ms/rtt_ms はブラウザ申告値、core_interval_ms は Bridge の送信準備間隔。
+欠測から保持・トルクOFF・電源スイッチ操作を推定しない。

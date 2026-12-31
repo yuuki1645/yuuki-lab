@@ -30,8 +30,8 @@ struct Request {
     uint32_t request_id;
 };
 // All drive messages are bound to the current boot and HELLO request.
-enum class Op : uint8_t { Arm = 1, Zero = 2, Plus = 3, Minus = 4, Stop = 5, Lease = 6, Target = 7 };
-enum class DriveMode : uint8_t { Idle, Holding, Moving, Fault };
+enum class Op : uint8_t { Arm = 1, Zero = 2, Plus = 3, Minus = 4, Stop = 5, Lease = 6, Target = 7, Hold = 9, Resume = 10 };
+enum class DriveMode : uint8_t { Idle, Holding, Moving, Fault, ProtectiveHold };
 enum class Fault : uint8_t { None, Lease, Feedback, Range, NotStationary, Register, Following, Rejected, Timeout,
     HoldRange, FeedbackRange, RampRange, StepSize }; // 13 and 14 retired
 struct ControlRequest {

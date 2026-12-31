@@ -278,6 +278,63 @@ static void timing() {
     f.stopped();
 }
 
+// Exercise the actual mailbox guard (0=stop / 1=drive / 2=hold).
+static joint_control::Inbox holdBox;
+static int holdGuard(){return holdBox.status(now);}
+static void protectiveHold() {
+    using HDrive=joint_control::Controller<Fake,decltype(&holdGuard),decltype(&ticks)>;
+    Bus f; HDrive d(f,holdGuard,ticks);
+    now=0; holdBox=joint_control::Inbox{}; holdBox.hello(123); holdBox.cancelled=false;
+    auto accept=[&](v::Command c) { return holdBox.accept(c,42,now); };
+    auto service=[&]() {
+        d.service();
+        holdBox.holdReady=holdBox.held && d.protectiveHold();
+        if (holdBox.pending) { auto c=holdBox.command; holdBox.pending=false; d.execute(c); }
+        d.step();
+    };
+    assert(accept(cmd(Op::Arm,all,1))); service(); assert(d.active());
+    auto target=cmd(Op::Target,1,2); target.target=2300;
+    assert(accept(target)); service();
+    for(unsigned i=0;i<17;++i) { now+=50; service(); }
+    assert(f.goal[0]>2048 && f.goal[0]<2300);
+    uint16_t last=f.goal[0];
+    const auto writes=f.writes.size();
+    now=900;
+    // A late lease and target cannot revive an expired session.
+    assert(!accept(cmd(Op::Lease,0,3)));
+    assert(!accept(cmd(Op::Resume,0,4))); // bus has not confirmed hold yet
+    service();
+    assert(d.protectiveHold() && d.state.targets[0]==last && f.writes.size()==writes);
+    for(unsigned i=0;i<10;++i) { now+=50; service(); }
+    assert(d.protectiveHold() && f.goal[0]==last && f.writes.size()==writes);
+    for(auto t:f.torque) assert(t==1);
+    // New HELLO must not revive motion or drop torque.
+    holdBox.hello(321); service();
+    assert(d.protectiveHold());
+    assert(!accept(cmd(Op::Resume,0,5))); // old session
+    auto resume=cmd(Op::Resume,0,6); resume.session=321;
+    assert(accept(resume)); service();
+    assert(d.state.mode==uint8_t(ver002_usb::DriveMode::Holding));
+    assert(f.goal[0]==last && d.state.targets[0]==last);
+    auto hold=cmd(Op::Hold,0,7); hold.session=321;
+    assert(accept(hold)); service(); assert(d.protectiveHold());
+    // Local feedback watchdog remains authoritative while held.
+    f.temp[8]=56; now+=50; service();
+    assert(d.state.mode==3 && d.state.fault_ch==8); f.stopped();
+
+    Bus b; HDrive e(b,holdGuard,ticks);
+    holdBox=joint_control::Inbox{}; holdBox.hello(123); holdBox.cancelled=false;
+    assert(accept(cmd(Op::Arm,all,1))); holdBox.pending=false; e.execute(holdBox.command);
+    assert(e.active());
+    assert(accept(cmd(Op::Hold,0,2)));
+    e.service(); assert(e.protectiveHold());
+    assert(accept(cmd(Op::Stop,0,3)));
+    assert(!accept(cmd(Op::Resume,0,4)));
+    holdBox.hello(999); // queued explicit STOP survives new HELLO
+    assert(holdBox.pending && holdBox.command.op==uint8_t(Op::Stop));
+    e.execute(holdBox.command); b.stopped();
+}
+
 static v::Command receive(size_t n) {
     uint8_t frame[64]{};
     assert(fread(frame,1,n,stdin)==n);
@@ -317,12 +374,12 @@ int main() {
     const auto hello = [](uint8_t type, const void* data, size_t bytes) {
         assert(type==usb::kHello && bytes==sizeof(usb::Hello));
         const auto& h=*static_cast<const usb::Hello*>(data);
-        assert(h.version==20 && h.capabilities==250 && h.joints==10 && h.nodes==12);
+        assert(h.version==20 && h.capabilities==251 && h.joints==10 && h.nodes==12);
         return true;
     };
     assert(transport20::dispatch(usb::kHelloRequest,{20,1},42,usb::BusState::Ready,hello,123));
     assert(!transport20::dispatch(usb::kHelloRequest,{19,1},42,usb::BusState::Ready,hello,123));
-    masks(); splitLimits(); allAxisMargins(); independentMotion(); faults(); timing();
+    masks(); splitLimits(); allAxisMargins(); independentMotion(); faults(); timing(); protectiveHold();
     auto arm=receive(25), batch=receive(43), target=receive(25);
     joint_control::Inbox box;
     box.hello(123); box.cancelled=false;

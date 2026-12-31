@@ -8,11 +8,13 @@ from ver002_limits import COMMAND as LIMITS, COMMAND_DEG, HOLD, HOLD_DEG
 
 VERSION = 20
 CONTROL, TARGETS = 0xA6, 0xA7
-OPS = dict(v19.OPS, targets=8)
+OPS = dict(v19.OPS, targets=8, hold=9, resume=10)
 ALL = 0x3FF
 UNIFIED_CONTROL = 32
 SPLIT_LIMITS = 64
 LIMIT_MARGINS = 128
+PROTECTIVE_HOLD = 1
+DRIVE_MODES = v19.DRIVE_MODES + ("protective_hold",)
 # Frozen historical profile (caps=122), not derived from mutable current limits.
 PREVIOUS_COMMAND_DEG = ((-20, 45), (-110, 30), (0, 110), (-20, 90), (-30, 20)) * 2
 PREVIOUS_HOLD_DEG = ((-20, 45), (-110, 30), (-45, 111), (-20, 90), (-30, 20)) * 2
@@ -40,7 +42,7 @@ def control_frame(request_id, boot, session, op, mask=0, target=0):
         if not mask or mask & (mask - 1):
             raise ValueError("single joint required")
         _check(mask.bit_length() - 1, target)
-    elif op not in v19.OPS or target or (op == "arm") != bool(mask):
+    elif op not in (set(v19.OPS) | {"hold", "resume"}) or target or (op == "arm") != bool(mask):
         raise ValueError("invalid control")
     return encode_frame(CONTROL, CONTROL_STRUCT.pack(
         VERSION, request_id, boot, session, OPS[op], mask, target))
@@ -67,10 +69,10 @@ def decode_drive(snapshot, *, legacy=False, previous_limits=False):
         raise ValueError("expected v20 snapshot")
     req, mode, mask, pending, fault, ch, *targets = DRIVE_STRUCT.unpack_from(
         snapshot, v19.DRIVE_OFFSET)
-    if ((mask | pending) & ~ALL or mode >= len(v19.DRIVE_MODES)
+    if ((mask | pending) & ~ALL or mode >= len(DRIVE_MODES)
             or fault >= len(FAULTS) or (ch >= 10 and ch != 255)):
         raise ValueError("invalid drive state")
-    active = mode in (1, 2)
+    active = mode in (1, 2, 4)
     if active and (not mask or pending or fault):
         raise ValueError("inconsistent active state")
     for i,value in enumerate(targets):
@@ -81,7 +83,7 @@ def decode_drive(snapshot, *, legacy=False, previous_limits=False):
                 raise ValueError("invalid held endpoint")
         elif value != v19.NO_POSITION:
             raise ValueError("unexpected target")
-    return dict(request_id=req, mode=v19.DRIVE_MODES[mode], mask=mask,
+    return dict(request_id=req, mode=DRIVE_MODES[mode], mask=mask,
                 unconfirmed=pending, fault=FAULTS[fault], fault_ch=None if ch == 255 else ch,
                 targets=[None if x == v19.NO_POSITION else x for x in targets])
 
@@ -109,11 +111,12 @@ def decode_hello(payload):
     if (version != VERSION or caps not in (BASE_CAPS, BASE_CAPS | JOINT_CONTROL,
                                           BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL,
                                           BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS,
-                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS | LIMIT_MARGINS)
+                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS | LIMIT_MARGINS,
+                                          BASE_CAPS | JOINT_CONTROL | UNIFIED_CONTROL | SPLIT_LIMITS | LIMIT_MARGINS | PROTECTIVE_HOLD)
             or state >= len(v19.BUS_STATES) or count != len(v19.NODES) or joints != 10):
         raise ValueError("incompatible v20 HELLO")
     return dict(boot_id=boot, request_id=req, session=session, bus_state=v19.BUS_STATES[state],
-                control=bool(caps & LIMIT_MARGINS), split_limits=bool(caps & SPLIT_LIMITS))
+                control=bool(caps & LIMIT_MARGINS), split_limits=bool(caps & SPLIT_LIMITS), protective_hold=bool(caps & PROTECTIVE_HOLD))
 
 
 def decode_ack(payload):

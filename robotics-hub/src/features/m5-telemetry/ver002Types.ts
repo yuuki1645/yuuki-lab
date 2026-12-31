@@ -25,7 +25,7 @@ export type Ver002Node = {
 
 export type Ver002Drive = {
   request_id: number;
-  mode: "idle" | "holding" | "moving" | "fault";
+  mode: "idle" | "holding" | "moving" | "fault" | "protective_hold";
   mask: number;
   unconfirmed: number;
   fault: string;
@@ -33,7 +33,7 @@ export type Ver002Drive = {
   fault_ch: number | null;
   targets: Array<number | null>;
 };
-export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "lease" | "target"; reason?: string; value_ms?: number; mask?: number; ch?: number; deg?: number };
+export type DriveCommand = {op: "targets"; joints: {ch:number; deg:number}[]} | { op: "arm" | "zero" | "plus" | "minus" | "stop" | "hold" | "resume" | "lease" | "target"; reason?: string; value_ms?: number; timer_late_ms?: number; rtt_ms?: number; mask?: number; ch?: number; deg?: number };
 export type DriveReply = { ok: boolean; error?: string; rejected?: boolean };
 
 export type Ver002Timing = {
@@ -47,6 +47,11 @@ export type Ver002State = {
   protocol: 19 | 20;
   mode: "read_only" | "right_test" | "joint_control";
   control_enabled: boolean;
+  protective_hold?: boolean;
+  hold_latched?: boolean;
+  owner_age_ms?: number | null;
+  hold_age_ms?: number | null;
+  resume_ready?: boolean;
   control_owner: string | null;
   control_pending: boolean;
   drive: Ver002Drive | null;

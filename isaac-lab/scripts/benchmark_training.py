@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from summarize_benchmark import measurements, read, summarize
+from summarize_benchmark import case_name, cases, measurements, read, summarize
 from training_metrics import Monitor, append, versions, write_json
 
 HERE = Path(__file__).resolve().parent
@@ -17,7 +17,7 @@ TRAIN = HERE / "rsl_rl" / "train.py"
 TASK = "YuukiLab-BipedWalk-Ver002-v0"
 
 
-def command(spec, n, folder):
+def command(spec, n, folder, mb=None):
     return [
         sys.executable,
         "-u",
@@ -40,9 +40,10 @@ def command(spec, n, folder):
         "--log_project_name",
         "yuuki_biped_walk_ver002",
         "--run_name",
-        f"bench_v14_{n:04d}env_{spec['iterations']}iter",
+        f"bench_v14_{case_name(n, mb)}_{spec['iterations']}iter",
         "--benchmark_dir",
         str(folder.resolve()),
+        *(["--num_mini_batches", str(mb)] if mb is not None else []),
     ]
 
 
@@ -53,7 +54,7 @@ def environment(spec):
     env.update(
         WANDB_RUN_GROUP=spec["group"],
         WANDB_JOB_TYPE="benchmark",
-        WANDB_TAGS="benchmark,v14,scaling",
+        WANDB_TAGS="benchmark,v14,minibatch" if spec.get("mini_batches") else "benchmark,v14,scaling",
         PYTHONUTF8="1",
     )
     return env
@@ -81,19 +82,19 @@ def released(monitor, before):
     return False
 
 
-def run_case(root, spec, n, monitor):
-    folder = root / f"{n:04d}env"
+def run_case(root, spec, n, monitor, mb=None):
+    folder = root / case_name(n, mb)
     if folder.exists():
         state = folder / "status.json"
         if state.exists() and read(state)["status"] == "complete":
             try:
-                measurements(folder, spec, n)
+                measurements(folder, spec, n, mb)
                 return True
             except (ValueError, KeyError, OSError):
                 pass
         folder.rename(root / f"{folder.name}_previous_{time.time_ns()}")
     folder.mkdir()
-    args = command(spec, n, folder)
+    args = command(spec, n, folder, mb)
     before = monitor.sample().get("vram_mb")
     status = {"status": "running", "command": args, "launched": time.time(), "initial_vram_mb": before}
     write_json(folder / "status.json", status)
@@ -120,14 +121,14 @@ def run_case(root, spec, n, monitor):
         status["returncode"] = proc.returncode
         if proc.returncode:
             raise RuntimeError(f"train.py exited {proc.returncode}, see train.log")
-        measurements(folder, spec, n)
+        measurements(folder, spec, n, mb)
         status["status"] = "complete"
     except KeyboardInterrupt:
         status["status"] = "interrupted"
         raise
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         status.update(status="failed", error=str(exc))
-        print(f"{n}: {exc}", file=sys.stderr)
+        print(f"{folder.name}: {exc}", file=sys.stderr)
     finally:
         status["process_s"] = time.time() - status["launched"]
         write_json(folder / "status.json", status)
@@ -145,6 +146,9 @@ def run_case(root, spec, n, monitor):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--num_envs", nargs="+", type=int, default=[64, 128, 256, 512])
+    p.add_argument(
+        "--mini_batches", nargs="+", type=int, help="PPO minibatch sweep at one fixed environment count"
+    )
     p.add_argument("--iterations", type=int, default=50)
     p.add_argument("--warmup_iterations", type=int, default=10)
     p.add_argument("--seed", type=int, default=42)
@@ -159,12 +163,25 @@ def main(argv=None):
         p.error("environment counts must be positive and distinct")
     if opt.output and opt.resume:
         p.error("choose --output or --resume")
-    group = "benchmark_v14_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    prefix = "benchmark_v14_"
+    if opt.mini_batches:
+        if len(opt.num_envs) != 1:
+            p.error("--mini_batches requires exactly one --num_envs value")
+        if len(set(opt.mini_batches)) != len(opt.mini_batches):
+            p.error("duplicate minibatch counts")
+        # V14 preflight for dry-run. train.py also checks the actual rollout length.
+        rollout = opt.num_envs[0] * 24
+        if any(m <= 0 or rollout % m for m in opt.mini_batches):
+            p.error(f"--mini_batches must be positive divisors of {rollout}")
+        prefix += "minibatch_"
+    group = prefix + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     root = (opt.resume or opt.output or Path("logs/benchmarks") / group).resolve()
     options = {k: vars(opt)[k] for k in ("num_envs", "iterations", "warmup_iterations", "seed", "logger")}
+    if opt.mini_batches:
+        options["mini_batches"] = opt.mini_batches
     if opt.dry_run:
-        for n in opt.num_envs:
-            print(subprocess.list2cmdline(command(options, n, root / f"{n:04d}env")))
+        for n, mb in cases(options):
+            print(subprocess.list2cmdline(command(options, n, root / case_name(n, mb), mb)))
         return 0
     monitor = Monitor()
     try:
@@ -179,15 +196,17 @@ def main(argv=None):
         )
         if opt.resume:
             saved = read(root / "manifest.json")
-            if any(saved.get(k) != value for k, value in spec.items()):
+            if saved.get("mini_batches") != opt.mini_batches or any(
+                saved.get(k) != value for k, value in spec.items()
+            ):
                 p.error("settings or runtime changed, use a new output directory")
             spec = saved
         else:
             root.mkdir(parents=True, exist_ok=False)
             spec.update(group=group, git_status=git("status", "--short", "--untracked-files=no"))
             write_json(root / "manifest.json", spec)
-        for n in opt.num_envs:
-            if not run_case(root, spec, n, monitor):
+        for n, mb in cases(spec):
+            if not run_case(root, spec, n, monitor, mb):
                 return 1
         table = summarize(root)
         print(root / "report.md")

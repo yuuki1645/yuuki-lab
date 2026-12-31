@@ -27,6 +27,7 @@ parser.add_argument("--video_length", type=int, default=200, help="Length of the
 parser.add_argument("--video_every_iterations", type=int, default=None,
                     help="Ver_002 W&B rollout video period in PPO iterations (default 100; 0 disables).")
 parser.add_argument("--video_interval", type=int, default=2000, help="Interval between video recordings (in steps).")
+parser.add_argument("--num_mini_batches", type=int, help="Override automatic PPO minibatch count.")
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
 parser.add_argument("--task", type=str, default=None, help="Name of the task.")
 parser.add_argument(
@@ -139,9 +140,14 @@ torch.backends.cudnn.benchmark = True
 torch.set_float32_matmul_precision("high")
 
 
-def _scale_ppo_minibatches(agent_cfg: RslRlBaseRunnerCfg, num_envs: int) -> None:
-    """並列 env 数に応じてミニバッチ数を調整し、1 ミニバッチ ≈2048 サンプルを目標にする。"""
+def _scale_ppo_minibatches(agent_cfg: RslRlBaseRunnerCfg, num_envs: int, override: int | None = None) -> None:
+    """明示指定を優先し、未指定時は従来どおり 1 ミニバッチ約 2048 サンプルを目標にする。"""
     rollout = num_envs * agent_cfg.num_steps_per_env
+    if override is not None:
+        if override <= 0 or rollout % override:
+            raise ValueError(f"--num_mini_batches must be a positive divisor of {rollout}, got {override}")
+        agent_cfg.algorithm.num_mini_batches = override
+        return
     target = 2048
     agent_cfg.algorithm.num_mini_batches = max(8, rollout // target)
 
@@ -152,7 +158,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # override configurations with non-hydra CLI arguments
     agent_cfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
     env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
-    _scale_ppo_minibatches(agent_cfg, env_cfg.scene.num_envs)
+    _scale_ppo_minibatches(agent_cfg, env_cfg.scene.num_envs, args_cli.num_mini_batches)
     print(
         f"[INFO] Training with num_envs={env_cfg.scene.num_envs}, "
         f"num_mini_batches={agent_cfg.algorithm.num_mini_batches}, "
@@ -264,6 +270,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         runner = DistillationRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
     else:
         raise ValueError(f"Unsupported runner class: {agent_cfg.class_name}")
+    if args_cli.num_mini_batches is not None and runner.alg.num_mini_batches != args_cli.num_mini_batches:
+        raise RuntimeError("PPO did not apply the requested --num_mini_batches")
     if periodic_wrapper is not None:
         periodic_wrapper.runner_logger = runner.logger
     # write git state to logs

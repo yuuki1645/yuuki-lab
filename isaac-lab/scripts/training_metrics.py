@@ -37,11 +37,23 @@ def number(value):
         return None
 
 
+PPO_TAGS = {
+    "Loss/learning_rate": "learning_rate",
+    "Loss/value": "value_loss",
+    "Loss/surrogate": "surrogate_loss",
+    "Loss/entropy": "entropy",
+    "Policy/mean_std": "action_std",
+}
+
+
 def attach_metrics(logger, folder, cfg, envs, log_dir):
     """Tap only the benchmark logger instance. Never modify actions, buffers or rewards."""
     from inspect import signature
 
     steps = envs * cfg.num_steps_per_env
+    batches = cfg.algorithm.num_mini_batches
+    epochs = cfg.algorithm.num_learning_epochs
+    updates = epochs * batches
     write_json(
         folder / "config.json",
         {
@@ -51,8 +63,10 @@ def attach_metrics(logger, folder, cfg, envs, log_dir):
             "seed": cfg.seed,
             "iterations": cfg.max_iterations,
             "steps_per_env": cfg.num_steps_per_env,
-            "mini_batches": cfg.algorithm.num_mini_batches,
-            "epochs": cfg.algorithm.num_learning_epochs,
+            "mini_batches": batches,
+            "mini_batch_size": steps // batches,
+            "updates_per_iter": updates,
+            "epochs": epochs,
             "device": str(cfg.device),
             "logger": str(cfg.logger),
         },
@@ -83,7 +97,7 @@ def attach_metrics(logger, folder, cfg, envs, log_dir):
 
         def capture(tag, scalar_value, *rest, **options):
             # Reuse the values already reduced by the logger, once per iteration.
-            if tag.startswith(("Train/", "Training/", "Episode_Termination/")):
+            if tag in PPO_TAGS or tag.startswith(("Train/", "Training/", "Episode_Termination/")):
                 extras[tag] = scalar_value
             return forward(tag, scalar_value, *rest, **options)
 
@@ -107,8 +121,13 @@ def attach_metrics(logger, folder, cfg, envs, log_dir):
                 "elapsed_s": end - start,
                 "fps": steps / duration,
                 "collection_fps": steps / collect,
+                "seconds_per_update": learn / updates,
+                "ppo_samples_per_s": (steps // batches) * updates / learn,
             }
             for tag, value in extras.items():
+                if tag in PPO_TAGS:
+                    row[PPO_TAGS[tag]] = number(value)
+                    continue
                 key = tag.split("/")[-1]
                 if key in ("mean_reward", "mean_episode_length", "tilted", "fallen", "time_out"):
                     row[key] = number(value)

@@ -237,3 +237,42 @@ $result = 'logs\benchmarks\benchmark_v14_実際の日時'
   seconds_3000 は動画・起動・終了を含まない概算。VRAM は GPU 全体のサンプル最大値で、瞬間ピークは含まないことがある。
 - fallen、tilted、time_out は環境が出力した各終了指標。重複し得るため合算しない。
   経験数が並列数で変わるので、50 反復の報酬だけで歩行獲得の速さを判定しない。
+
+### 4,096 機で PPO ミニバッチ数を比較する
+
+`--mini_batches` を指定した場合だけ、1種類の環境数に対して指定順に比較する。
+通常学習で個別指定する引数は train.py の `--num_mini_batches`。
+未指定時は従来の自動設定（下限 8）を使用する。明示指定は 4 も可能。
+重複や 0 以下、ロールアウトの経験数を割り切れない値は受け付けない。
+
+```powershell
+Set-Location Z:\Projects\IsaacLab-3
+$bench = 'Z:\Projects\yuuki-lab\isaac-lab\scripts\benchmark_training.py'
+$sweep = @('--num_envs','4096','--mini_batches','48','24','12','8','4',
+           '--iterations','50','--warmup_iterations','10','--seed','42','--logger','wandb')
+.\isaaclab.bat -p $bench @sweep --dry-run
+.\isaaclab.bat -p $bench @sweep
+```
+
+V14 は 24 steps/env、5 エポック。各反復で 98,304 件を収集する。
+
+|ミニバッチ数|サンプル数/バッチ|更新回数/反復|
+|---:|---:|---:|
+|48|2,048|240|
+|24|4,096|120|
+|12|8,192|60|
+|8|12,288|40|
+|4|24,576|20|
+
+- 出力先と W&B グループは `benchmark_v14_minibatch_日時`。条件別に `4096env_mb048` などのフォルダを作る。
+  実効設定不一致は失敗扱い。再開時は同じ引数を使い、`.\isaaclab.bat -p $bench @sweep --resume $result`
+  で今回の出力先を指定する。従来の並列数比較と同じ手順で再集計できる。
+- speedup は実効 FPS 比、ppo_speedup は更新時間の短縮倍率。48 の完了結果がなければ両方とも算出しない。
+  seconds_per_update は PPO 時間を予定更新回数で割った値。ppo_samples_per_s は同じ経験の再利用を含む
+  5 エポック分の処理件数を PPO 時間で割った値。学習率・損失・エントロピー・行動標準偏差は
+  ロガーが出力した値を記録し、未出力は欠測とする。
+- final_reward は最終反復、last10_reward は末尾 10 反復の平均（短い実行では全反復）。
+  reward_at_30s などはロガー初期化後からの経過時間で、ウォームアップを含め各時点までに完了した
+  直近最大 5 反復の平均。対象に欠測があれば空欄。完了条件が 2 件以上のときに比較し、
+  reward_at_common は最短の完了時間に合わせる。比較時点で完了した反復数も併記する。
+  ミニバッチ数を減らすと学習率の調整機会も変わるため、処理速度と報酬推移を併せて評価する。

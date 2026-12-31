@@ -117,7 +117,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
       return;
     }
     // Never buffer motion across disconnect/reconnect. A dropped stop is backed
-    // up by the independent firmware lease expiry.
+    // up by the independent firmware lease expiry (protective hold on new firmware).
     socket.volatile.timeout(500).emit("ver002/control", cmd, (err: Error | null, result: DriveReply) => {
       reply?.(err || !result ? {ok:false,error:"指令応答なし（停止してください）"} : result);
     });

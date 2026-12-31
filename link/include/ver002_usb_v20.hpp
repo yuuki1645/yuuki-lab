@@ -9,7 +9,7 @@ namespace legacy = ver002_usb;
 constexpr uint8_t kVersion = 20;
 constexpr uint8_t kControl = 0xA6, kTargets = 0xA7;
 constexpr uint8_t kJointControl = 16, kUnifiedControl = 32; // all ten axes selectable at runtime
-constexpr uint8_t kSplitLimits = 64, kLimitMargins = 128;
+constexpr uint8_t kSplitLimits = 64, kLimitMargins = 128, kProtectiveHold = 1;
 constexpr uint8_t kCapabilities = legacy::kFullFeedback | legacy::kFootFeedback; // read only
 constexpr uint8_t kBatchOp = 8;
 #pragma pack(push,1)
@@ -63,7 +63,8 @@ inline bool valid(const Command& c) {
         return true;
     }
     if (c.op == uint8_t(legacy::Op::Arm)) return validMask(c.mask);
-    return c.mask==0 && c.op>=uint8_t(legacy::Op::Zero) && c.op<=uint8_t(legacy::Op::Lease);
+    return c.mask==0 && ((c.op>=uint8_t(legacy::Op::Zero) && c.op<=uint8_t(legacy::Op::Lease)) ||
+        c.op==uint8_t(legacy::Op::Hold) || c.op==uint8_t(legacy::Op::Resume));
 }
 
 // Accept exactly one complete envelope. Leave output unchanged on error.

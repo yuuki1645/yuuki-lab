@@ -136,7 +136,7 @@ export default function M5TelemetryPage() {
         className={"m5__tab" + (tab === t.id ? " m5__tab--on" : "")} onClick={() => setTab(t.id)}>{t.label}</button>)}
     </div>
     {replaying && drive && <div className="m5__meta">
-      記録時の状態 · {({idle:"停止", holding:"保持", moving:"移動", fault:"異常停止"})[drive.mode]}
+      記録時の状態 · {({idle:"停止", holding:"保持", moving:"移動", fault:"異常停止", protective_hold:"保護姿勢保持"})[drive.mode]}
       {drive.mask ? " · " + jointList(drive.mask) : ""}
       {drive.fault !== "none" && <div>異常 {drive.fault} {drive.fault_ch != null && jointList(1 << drive.fault_ch)}</div>}
       {drive.unconfirmed > 0 && <div>トルクOFF未確認 · {jointList(drive.unconfirmed)}</div>}

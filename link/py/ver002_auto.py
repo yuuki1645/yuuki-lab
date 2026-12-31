@@ -34,6 +34,7 @@ def revision():
 class Segment:
     boot: int
     limits_profile: str = "margins"
+    protective_hold: bool = False
     start: int = field(default_factory=time.monotonic_ns)
     wall: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     lost: Counter = field(default_factory=Counter)
@@ -55,11 +56,11 @@ class AutoRecorder:
         self.thread = Thread(target=self._run, name="ver002-writer", daemon=True)
         self.thread.start()
 
-    def begin(self, boot, *, limits_profile="margins"):
+    def begin(self, boot, *, limits_profile="margins", protective_hold=False):
         if self.segment and self.segment.boot == boot:
             return
         self.end("CORE_RESTART")
-        self.segment = Segment(boot, limits_profile=limits_profile)
+        self.segment = Segment(boot, limits_profile=limits_profile, protective_hold=protective_hold)
         self.emit("events", dict(source="bridge", reason="USB_HELLO", boot_id=boot))
 
     def emit(self, stream, data):
@@ -163,7 +164,7 @@ class AutoRecorder:
                     finish()
                     current = seg
                     take = Take(roots, boot_id=seg.boot, git_commit=commit, firmware=None,
-                                controls=CONTROLS, limits_profile=seg.limits_profile, start_ns=seg.start, started_at=seg.wall.astimezone())
+                                controls=({**CONTROLS, "owner_ms":1500, "owner_hold_ms":900, "owner_warn_ms":500, "recovery_ms":1000} if seg.protective_hold else CONTROLS), limits_profile=seg.limits_profile, start_ns=seg.start, started_at=seg.wall.astimezone())
                     atomic(take.path / ".open.json", encode(take.meta))
                     seg.folder = take.path.name
                     self.error = None

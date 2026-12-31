@@ -8,6 +8,7 @@ struct Profile {
     using Request = wire::Command;
     using State = wire::ControlState;
     using Mask = ver002::JointMask;
+    static constexpr bool protective = true;
     static constexpr unsigned count = ver002::kJointCount;
     // Provisional host-test ceiling, not hardware qualification.
     static constexpr uint32_t deadlineMs = 125;

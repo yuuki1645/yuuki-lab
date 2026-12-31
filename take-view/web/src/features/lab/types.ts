@@ -230,6 +230,7 @@ export type StopTrace = {
 };
 
 export type LabReview = {
+  holds?: {t:number; reason?:string; stage?:string; mode?:string; op?:string; request_id?:number; duration_ms?:number}[]; hold_count?:number; lease_peak?:Record<string,number>;
   traces: StopTrace[]; trace_count: number;
   all_missing: number; first_loss: number | null;
   first_reply: number | null; loss_after_reply: number | null;

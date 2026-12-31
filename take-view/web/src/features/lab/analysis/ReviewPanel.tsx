@@ -8,7 +8,7 @@ const reasons: Record<string, string> = {
   UNMOUNT: "画面終了", BACKGROUND: "バックグラウンド移行", UI_STATE_STALE: "画面更新遅延",
   UI_FEEDBACK_STALE: "実測更新遅延", UI_TIMEOUT: "処理結果待ち", UI_LINK_LOST: "接続断",
   UI_REJECTED: "要求拒否", UI_LEASE_FAILED: "操作権更新失敗", SOCKET_DISCONNECT: "操作元切断",
-  OWNER_EXPIRED: "操作更新切れ", FEEDBACK_STALE: "実測更新遅延", COMMAND_TIMEOUT: "指令応答待ち",
+  OWNER_DELAY: "操作更新遅延", OWNER_EXPIRED: "操作更新切れ", FEEDBACK_STALE: "実測更新遅延", COMMAND_TIMEOUT: "指令応答待ち",
   LINK_NOT_READY: "接続条件不足", HEARTBEAT_TIMEOUT: "ハートビート途絶",
 };
 
@@ -70,6 +70,13 @@ export function ReviewPanel({ review, analysis, jump }: Props) {
   return <section className="card lab-review">
     <h3 className="lab-section-title">停止・通信・負荷の分析</h3>
     <p className="lab-muted lab-small">記録全体を集計しています。時刻を選ぶと前後3秒を表示します。</p>
+    {(review.hold_count ?? 0)>0 && <details open>
+      <summary>通信異常・保護姿勢保持　{review.hold_count}イベント</summary>
+      <p className="lab-muted lab-small">保持要求と機体報告は別々に表示します。要求だけでは保持成功とは判断しません。</p>
+      <div className="lab-review-list">{review.holds?.map((item,i)=><div key={i}>{time(item.t,"bus")}
+        {item.stage==="hold_exit"?"保持終了 ("+item.mode+")":item.stage==="hold_requested"?"保持要求":item.mode==="protective_hold"?"機体の保護保持報告":item.op==="resume"?"操作再開送信":"保持送信"} · {reasons[item.reason??""]??item.reason??""} {item.request_id!=null?"#"+item.request_id:""} {item.duration_ms!=null?" · "+Math.round(item.duration_ms)+"ms (受信時刻差)":""}</div>)}</div>
+    </details>}
+    {review.lease_peak && Object.keys(review.lease_peak).length>0 && <p className="lab-muted lab-small">リース最大値 · {Object.entries(review.lease_peak).map(([k,v])=>({interval_ms:"更新間隔",timer_late_ms:"UIタイマー遅延",rtt_ms:"応答時間",core_interval_ms:"CoreS3への送信間隔"}[k]??k)+" "+Math.round(v)+"ms").join(" · ")}</p>}
     <details open={traces.length > 0}>
       <summary>停止要求とトルクOFF　{review.trace_count}件</summary>
       <p className="lab-muted lab-small">

@@ -12,7 +12,7 @@ type Props = {
   owns: (owner: string | null) => boolean;
   children: (control?: RightBarControl) => ReactNode;
 };
-const labels = { idle: "停止", holding: "現在位置保持", moving: "低速移動中", fault: "異常停止" };
+const labels = { idle: "停止", holding: "現在位置保持", moving: "低速移動中", fault: "異常停止", protective_hold: "保護姿勢保持" };
 const touchDevice = () => navigator.maxTouchPoints > 0;
 const foreground = () => !document.hidden && (touchDevice() || document.hasFocus());
 
@@ -51,7 +51,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
           return;
         }
         if (cmd.op !== "stop" && intent.current) {
-          intent.current = false; clearTargets(); send({op:"stop", reason:"UI_REJECTED"});
+          intent.current = false; clearTargets(); send({op:latest.current.state?.protective_hold?"hold":"stop", reason:"UI_REJECTED"});
         }
       }
     });
@@ -79,21 +79,31 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
         targetRaw[ch]!=null && Math.abs((targetRaw[ch]!-2048)*360/4096-deg)<0.13 ? null : deg);
       return next.every((v,i)=>v===old[i])?old:next;
     });
+    if ((state?.hold_latched || state?.drive?.mode==="protective_hold") &&
+        awaiting.current?.command.op!=="resume") {
+      if (intent.current || queue.current.size) { intent.current=false; clearTargets(); }
+      awaiting.current=null; setRequesting(false);
+    }
     if (intent.current && (!state?.linked || !state.streaming || !state.control_enabled ||
         state.session !== session.current || state.drive?.mode === "fault")) {
       intent.current = false; clearTargets();
       // On a fault, let the CoreS3 retain the reason; STOP is also the explicit reset.
-      if (state?.drive?.mode !== "fault") send({op:"stop", reason:"UI_LINK_LOST"});
+      if (state?.drive?.mode !== "fault") send({op:prior?.protective_hold || state?.protective_hold?"hold":"stop", reason:"UI_LINK_LOST"});
     }
   }, [state, send, clearTargets]);
   useEffect(() => {
     const stopIfOwned = (reason:string, value_ms?:number) => {
       if (intent.current) {
         intent.current = false; clearTargets();
-        send({op:"stop", reason, value_ms});
+        send({op:latest.current.state?.protective_hold?"hold":"stop", reason, value_ms});
       }
     };
+    let tickAt=performance.now();
+    let lastRtt:number|undefined;
     const timer = window.setInterval(() => {
+      const tickNow=performance.now();
+      const late=Math.max(0,tickNow-tickAt-180);
+      tickAt=tickNow;
       if (awaiting.current && performance.now() >= awaiting.current.deadline) {
         awaiting.current = null;
         setRequesting(false);
@@ -105,7 +115,7 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       const elapsed = performance.now()-sample.at;
       if (!foreground()) return stopIfOwned("BACKGROUND");
       if (!sample.state?.streaming) return stopIfOwned("UI_LINK_LOST");
-      if (elapsed > 650) return stopIfOwned("UI_STATE_STALE", elapsed);
+      if (elapsed > (sample.state?.protective_hold?900:650)) return stopIfOwned("UI_STATE_STALE", elapsed);
       if ((sample.state.age_ms ?? Infinity) >= 1000)
         return stopIfOwned("UI_FEEDBACK_STALE", sample.state.age_ms ?? undefined);
       // A target doubles as a lease renewal; only one volatile write per tick.
@@ -120,8 +130,11 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
           return;
         }
       }
-      send({op:"lease"}, result => {
-        if (!result.ok && intent.current && !result.error?.includes("指令応答なし")) {
+      const sentAt=performance.now();
+      send({op:"lease",timer_late_ms:late,rtt_ms:lastRtt}, result => {
+        lastRtt=performance.now()-sentAt;
+        if (!result.ok && intent.current && !result.error?.includes("指令応答なし") &&
+            (!latest.current.state?.protective_hold || result.error?.includes("保持") || result.error?.includes("失効"))) {
           stopIfOwned("UI_LEASE_FAILED");
           setError(result.error ?? "操作リース切れ");
         }
@@ -156,9 +169,15 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
   const canArm = Boolean(canSelect(state, mask) && state.streaming && (state.age_ms ?? Infinity) < 1000 && !busy &&
     !state.control_owner && drive?.mode === "idle" && !drive.unconfirmed &&
     !blocked.length && selected.length === selectedChannels(mask).length);
-  const activeMask = mine && intent.current && state.linked && session.current === state.session && state.streaming && (state.age_ms ?? Infinity) < 1000 &&
+  const activeMask = !state.hold_latched && mine && intent.current && state.linked && session.current === state.session && state.streaming && (state.age_ms ?? Infinity) < 1000 &&
     (drive?.mode === "holding" || drive?.mode === "moving") ? drive.mask : 0;
-  const canMove = Boolean(activeMask && !busy);
+  const canMove = Boolean(activeMask && !busy && !state.hold_latched);
+  const canResume=Boolean(state.protective_hold && drive?.mode==="protective_hold" && state.resume_ready &&
+    !busy && (!state.control_owner || mine));
+  const resume=()=>{
+    if (!canResume || !foreground() || awaiting.current) return;
+    clearTargets(); intent.current=true; session.current=state.session; sendAction({op:"resume"});
+  };
   const targets=Array.from({length:count},(_,ch)=>optimistic[ch] ??
     (drive?.targets[ch]!=null ? (drive.targets[ch]!-2048)*360/4096 : null));
   const onTarget = (ch:number,deg:number) => {
@@ -190,13 +209,15 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       駆動不可 · {blocked.join("、")}
     </p>}
     <div className="m5__toolbar">
+      {state.protective_hold && (state.hold_latched || drive?.mode==="protective_hold") &&
+        <button type="button" className="m5__btn" disabled={!canResume} onClick={resume}>操作再開（姿勢保持のまま）</button>}
       <button type="button" className="m5__btn" disabled={!canArm} onClick={arm}>トルクON（現在位置保持）</button>
       <button type="button" className="m5__btn" disabled={!canMove} onClick={()=>{clearTargets();sendAction({op:"zero"});}}>ゆっくり 0° へ</button>
       <button type="button" className="m5__btn" disabled={!canMove || !single(activeMask)} onClick={()=>{clearTargets();sendAction({op:"minus"});}}>−約2°</button>
       <button type="button" className="m5__btn" disabled={!canMove || !single(activeMask)} onClick={()=>{clearTargets();sendAction({op:"plus"});}}>＋約2°</button>
       <button type="button" className="m5__btn m5-right-test__stop" onClick={stop}>停止・トルクOFF{drive?.mode==="fault"&&!drive.unconfirmed?" / 異常解除":""}</button>
     </div>
-    <p className="m5__meta">トルクON後、選択した関節の指令バーを左右に相対ドラッグ（10pxで1°、タップでは動かない・移動中も更新可）。最大約6°/s · トルク制限設定25% · 指令バーは最終目標、グラフは実際の中間指令。通信断・画面離脱で停止を試みます。</p>
+    <p className="m5__meta">トルクON後、選択した関節の指令バーを左右に相対ドラッグ（10pxで1°、タップでは動かない・移動中も更新可）。最大約6°/s · トルク制限設定25% · 指令バーは最終目標、グラフは実際の中間指令。通信断・画面離脱時は {state.protective_hold?"保護姿勢保持":"停止"} を試みます。</p>
     <details className="m5__meta">
       <summary>角度制限（左右共通）</summary>
       <table className="m5-limit-table">
@@ -207,11 +228,15 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       </table>
       <p>指令バーの赤線は指令範囲外、実測・ズレの赤線は実測監視範囲外です。指令範囲外の保持からは明示操作で内向きに復帰します。</p>
     </details>
+    {state.protective_hold && (state.hold_latched || drive?.mode==="protective_hold") &&
+      <div className="m5__error" role="status">{drive?.mode==="protective_hold"?"保護姿勢保持中 — 移動指令は禁止。":"保護姿勢保持を要求中（機体応答未確認）"}{(state.hold_age_ms??0)>=30000?" 長時間保持中。実機を確認してください。":""} 通信復旧後、操作再開を押してください。</div>}
+    {state.protective_hold && !state.hold_latched && ((state.owner_age_ms??0)>=500 || (state.age_ms??0)>=750) &&
+      <p className="m5__meta" role="status">通信遅延 · 操作権 {Math.round(state.owner_age_ms??0)}ms · 実測 {Math.round(state.age_ms??0)}ms</p>}
     {drive?.fault && drive.fault!=="none" && <div className="m5__error">{drive.fault_ch!=null?jointList(1 << drive.fault_ch) + " · ":""}{faultMessage(drive)}</div>}
     {drive?.unconfirmed ? <div className="m5__error" role="alert">トルクOFF未確認 — 電源を遮断してください。{jointList(drive.unconfirmed)}</div> : null}
     {!state.streaming && <div className="m5__error">駆動状態未確認 — 電源遮断手段を使用してください。</div>}
     {error && <div className="m5__error">{error}</div>}
-    {(mine || drive?.mode==="moving" || drive?.mode==="holding" || (drive?.unconfirmed??0)>0) &&
+    {(mine || drive?.mode==="moving" || drive?.mode==="holding" || drive?.mode==="protective_hold" || state.hold_latched || (drive?.unconfirmed??0)>0) &&
       <button type="button" className="m5__btn m5-right-test__stop m5-right-test__stop-dock"
         aria-label="常時表示の停止・トルクOFF" onClick={stop}>停止・トルクOFF</button>}
   </section>{children({mask:activeMask,targets,onTarget})}</>;

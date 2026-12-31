@@ -28,6 +28,10 @@ RIGHT_LIMITS = ((1821,2560),(797,2389),(2048,3527),(1821,3072),(1707,2275))
 HEARTBEAT_SECONDS = 1.0
 STALE_SECONDS = 3.0
 REOPEN_SECONDS = 6.0
+OWNER_WARN = .5
+OWNER_HOLD = .9
+OWNER_EXPIRE = 1.5
+RECOVERY_SECONDS = 1.0
 
 def private_ipv4(value):
     try:
@@ -71,6 +75,7 @@ class Session:
         self.error = None
         self.events = deque(maxlen=5000)
         self.event_seq = 0
+        self.possibly_energized = False
         self._reset_link()
 
     def record(self, stream, **data):
@@ -87,6 +92,12 @@ class Session:
         self.last_detail = None
         self.can_drive = self.wire is proto
         self.split_limits = False
+        self.protective_hold = False
+        self.hold_latched = False
+        self.resume_id = None
+        self.healthy_since = None
+        self.held_since = None
+        self.owner_gap_ms = None
         self.boot = None
         self.hello_id = None
         self.owner = None
@@ -139,8 +150,25 @@ class Session:
                     mask=self.sample["drive"]["mask"] if self.sample else None)
         self.event("Stop requested: " + reason)
         self.owner = self.owner_at = None
+        self.resume_id = None
         self.control_pending = None
         self.control_queue = ("stop", 0, 0)
+
+    def _hold_drive(self, reason, source="bridge", value=None, threshold=None):
+        # Never replace an explicit STOP, and do not keep forwarding leases.
+        if not self.protective_hold:
+            return self._stop_drive(reason, source, value, threshold)
+        if self.stop_id is not None or (self.control_queue and self.control_queue[0]=="stop"):
+            return
+        if self.hold_latched:
+            return
+        self.record("events", source=source, reason=reason, stage="hold_requested",
+                    value=value, threshold=threshold, unit="ms" if threshold else None)
+        self.hold_latched = True
+        self.resume_id = None
+        self.healthy_since = None
+        self.control_pending = None
+        self.control_queue = ("hold", 0, 0)
 
     def _drive_fresh(self, now):
         return (self.boot is not None and self.hello_id is not None and
@@ -150,15 +178,21 @@ class Session:
 
     def _stale_stop(self, now):
         if self.sample_at is not None and now - self.sample_at >= 1:
-            self._stop_drive("FEEDBACK_STALE", value=(now-self.sample_at)*1000, threshold=1000)
+            self._hold_drive("FEEDBACK_STALE", value=(now-self.sample_at)*1000, threshold=1000)
         else:
-            self._stop_drive("LINK_NOT_READY")
+            self._hold_drive("LINK_NOT_READY")
 
     def request_control(self, sid, body):
         result = self._request_control(sid, body)
         op = body.get("op") if isinstance(body, dict) else None
-        if op in ("stop","lease","arm","zero","plus","minus","target","targets"):
+        if op in ("stop","hold","resume","lease","arm","zero","plus","minus","target","targets"):
             fields = {}
+            if op == "lease":
+                fields["interval_ms"] = self.owner_gap_ms if result["ok"] else None
+                for key in ("timer_late_ms", "rtt_ms"):
+                    value = body.get(key)
+                    if type(value) in (int,float) and math.isfinite(value) and 0 <= value <= 60000:
+                        fields[key] = value
             if result["ok"] and op in ("arm", "target", "targets"):
                 _, mask, raw = self.control_queue
                 fields["mask"] = mask
@@ -175,25 +209,45 @@ class Session:
         op = body.get("op")
         if not isinstance(op, str):
             return {"ok": False, "error": "不正な指令"}
-        if op == "stop":
+        if op in ("stop", "hold"):
             reason = body.get("reason")
             if reason not in ("USER_STOP", "PAGE_HIDE", "HIDDEN", "BLUR", "UNMOUNT",
                               "UI_TIMEOUT", "UI_FEEDBACK_STALE", "UI_STATE_STALE", "UI_LINK_LOST",
-                              "UI_REJECTED", "UI_LEASE_FAILED", "BACKGROUND"):
+                              "UI_REJECTED", "UI_LEASE_FAILED", "BACKGROUND", "USER_HOLD"):
                 reason = "UNKNOWN"
-            limit = {"UI_TIMEOUT":2000, "UI_FEEDBACK_STALE":1000, "UI_STATE_STALE":650}.get(reason)
+            limit = {"UI_TIMEOUT":2000, "UI_FEEDBACK_STALE":1000, "UI_STATE_STALE":900 if self.protective_hold else 650}.get(reason)
             value = body.get("value_ms")
             if type(value) not in (float,int) or not 0 <= value < 1e12:
                 value = None
-            self._stop_drive(reason, "hub", value, limit)
+            # Old Hub clients send STOP for automatic communication reasons.
+            if op == "hold" or (self.protective_hold and reason not in ("USER_STOP","UNKNOWN")):
+                if sid != self.owner and not self.hold_latched:
+                    return {"ok": False, "error": "操作権限なし"}
+                self._hold_drive(reason, "hub", value, limit)
+            else:
+                self._stop_drive(reason, "hub", value, limit)
             return {"ok": True}
         if not self._drive_fresh(now):
             if self.owner: self._stale_stop(now)
             return {"ok": False, "error": "実機フィードバック未取得"}
-        if self.owner and now - self.owner_at >= 0.65:
-            self._stop_drive("OWNER_EXPIRED", value=(now-self.owner_at)*1000, threshold=650)
-            return {"ok": False, "error": "操作リース失効"}
+        if self.owner and now - self.owner_at >= (OWNER_HOLD if self.protective_hold else .65):
+            self._hold_drive("OWNER_DELAY" if self.protective_hold else "OWNER_EXPIRED",
+                             value=(now-self.owner_at)*1000, threshold=900 if self.protective_hold else 650)
+            if not self.protective_hold:
+                return {"ok": False, "error": "操作リース失効"}
+            if now-self.owner_at >= OWNER_EXPIRE:
+                self.owner = self.owner_at = None
         drive = self.sample["drive"]
+        if op == "resume":
+            if (not self.protective_hold or drive["mode"]!="protective_hold" or
+                    not self.hold_latched or self.owner not in (None,sid) or self.control_queue or
+                    self.control_pending or self.stop_id is not None or self.healthy_since is None or
+                    now-self.healthy_since < RECOVERY_SECONDS or drive["unconfirmed"]):
+                return {"ok": False, "error": "保護保持からの復帰条件未成立", "rejected": True}
+            self.owner, self.owner_at = sid, now
+            self.hold_latched = False
+            self.control_queue = ("resume",0,0)
+            return {"ok": True}
         if op == "arm":
             mask = body.get("mask")
             if self.wire is v20 and any(n["status"] == "ok" and n["torque"]
@@ -217,11 +271,16 @@ class Session:
                         not (10 <= n["volt"] <= 13) or n["temp_c"] > 55 or n["current_raw"] > 230):
                     return {"ok": False, "error": f'ID {n["id"]} フィードバック異常'}
             self.owner, self.owner_at = sid, now
+            if self.protective_hold: self.possibly_energized = True
+            self.hold_latched = False
             self.control_queue = (op, mask, 0)
             return {"ok": True}
         if sid != self.owner:
             return {"ok": False, "error": "操作権限なし"}
+        if self.hold_latched:
+            return {"ok": False, "error": "保護姿勢保持中"}
         if op == "lease":
+            self.owner_gap_ms = (now-self.owner_at)*1000
             self.owner_at = now
             return {"ok": True}
         if drive["mode"] not in ("holding", "moving"):
@@ -270,21 +329,30 @@ class Session:
 
     def release(self, sid):
         if sid == self.owner:
-            self._stop_drive("SOCKET_DISCONNECT")
+            self._hold_drive("SOCKET_DISCONNECT")
+            self.owner = self.owner_at = None
 
     def _drive_tick(self, now):
         if not self.control_enabled or not self.can_drive or self.boot is None or self.hello_id is None:
             return None
-        if self.owner and (now - self.owner_at >= 0.65 or not self._drive_fresh(now) or
-                           (self.control_pending and now - self.control_pending[1] >= 1.5)):
-            if now - self.owner_at >= .65:
-                self._stop_drive("OWNER_EXPIRED", value=(now-self.owner_at)*1000, threshold=650)
-            elif not self._drive_fresh(now):
-                self._stale_stop(now)
-            else:
-                self._stop_drive("COMMAND_TIMEOUT", value=(now-self.control_pending[1])*1000, threshold=1500)
+        if self.owner:
+            gap = now-self.owner_at
+            if not self.hold_latched:
+                if gap >= (OWNER_HOLD if self.protective_hold else .65):
+                    self._hold_drive("OWNER_DELAY" if self.protective_hold else "OWNER_EXPIRED",
+                                     value=gap*1000, threshold=900 if self.protective_hold else 650)
+                elif not self._drive_fresh(now):
+                    self._stale_stop(now)
+                elif self.control_pending and now-self.control_pending[1]>=1.5:
+                    self._hold_drive("COMMAND_TIMEOUT", value=(now-self.control_pending[1])*1000, threshold=1500)
+            if self.protective_hold and self.hold_latched and gap>=OWNER_EXPIRE:
+                self.record("events", source="bridge", reason="OWNER_EXPIRED", stage="lease_expired",
+                            value=gap*1000, threshold=1500, unit="ms")
+                self.owner = self.owner_at = None
+        if self.hold_latched and self.control_pending and now-self.control_pending[1]>=1.5:
+            self.control_pending = None # CoreS3 local lease still expires independently.
         # Stop is highest priority and never waits for a command ACK.
-        if self.control_queue and (self.control_queue[0] == "stop" or not self.control_pending):
+        if self.control_queue and (self.control_queue[0] in ("stop","hold") or not self.control_pending):
             op, mask, target = self.control_queue
             self.control_queue = None
             req = self._new_id()
@@ -294,14 +362,17 @@ class Session:
                 self.stop_id = req
             else:
                 self.control_pending = (req, now)
-                if op == "arm": self.last_lease = now
+                if op in ("arm","resume"): self.last_lease = now
+                if op == "resume": self.resume_id = req
             if op == "targets":
                 return v20.targets_frame(req, self.boot, self.hello_id, target)
             return self.wire.control_frame(req, self.boot, self.hello_id, op, mask, target)
-        if self.owner and (self.last_lease is None or now - self.last_lease >= 0.2):
+        if self.owner and not self.hold_latched and (self.last_lease is None or now - self.last_lease >= 0.2):
+            interval = (now-self.last_lease)*1000 if self.last_lease is not None else None
             self.last_lease = now
             req = self._new_id()
-            self.record("commands", source="bridge", stage="dispatch", op="lease", request_id=req)
+            self.record("commands", source="bridge", stage="dispatch", op="lease", request_id=req,
+                        core_interval_ms=interval)
             return self.wire.control_frame(req, self.boot, self.hello_id, "lease")
         return None
 
@@ -347,10 +418,12 @@ class Session:
                     if self.recorder:
                         self.recorder.begin(self.boot, limits_profile=(
                             "margins" if h.get("control") and self.wire is v20 else
-                            "previous_split" if h.get("split_limits") else "unknown"))
+                            "previous_split" if h.get("split_limits") else "unknown"),
+                            protective_hold=h.get("protective_hold", False))
                     self.hello_id = h["session"]
                     self.can_drive = h.get("control", True)
                     self.split_limits = h.get("split_limits", False)
+                    self.protective_hold = h.get("protective_hold", False)
                     self.last_ack = now
                     self.rtt_ms = (now - self.last_sent) * 1000
                     self.pending = None
@@ -402,6 +475,11 @@ class Session:
                         if prior.get(n["id"]) != (n["status"], n["error"]):
                             self.event(f'RS485 ID {n["id"]}: {n["status"]} error={n["error"]}')
                     drive = s["drive"]
+                    if self.protective_hold or self.possibly_energized:
+                        if drive["mode"] in ("holding","moving","protective_hold") or drive["unconfirmed"] or any(n["torque"] for n in s["nodes"][:10]):
+                            self.possibly_energized = True
+                        elif drive["mode"]=="idle" and all(n["status"]=="ok" and n["torque"]==0 for n in s["nodes"][:10]) and not self.control_queue and not self.control_pending:
+                            self.possibly_energized = False
                     self.record("diagnostics", kind="usb", seq=s["seq"], epoch=self.epoch,
                                 rx_gaps=self.gaps, duplicates=self.duplicates, rtt_ms=self.rtt_ms,
                                 crc_errors=self.parser.crc_errors, header_errors=self.parser.header_errors,
@@ -411,6 +489,10 @@ class Session:
                     if (previous_drive and drive["mode"] == "fault" and "detail" in previous_drive
                             and all(previous_drive[k] == drive[k] for k in ("mode","fault","fault_ch","request_id"))):
                         drive["detail"] = previous_drive["detail"]
+                    if previous_drive and previous_drive["mode"]=="protective_hold" and drive["mode"]!="protective_hold":
+                        self.record("events", source="core", reason="HOLD_EXIT", stage="hold_exit",
+                                    mode=drive["mode"], request_id=drive["request_id"], seq=s["seq"],
+                                    duration_ms=(now-self.held_since)*1000 if self.held_since is not None else None)
                     if (not previous_drive or any(drive[k] != previous_drive[k]
                             for k in ("mode","fault","fault_ch","unconfirmed"))):
                         self.record("events", source="core", reason=drive["fault"] if drive["mode"]=="fault"
@@ -426,7 +508,21 @@ class Session:
                     if self.recorder:
                         # A later timing packet may mutate the live drive detail.
                         self.recorder.emit("telemetry", dict(s, drive=dict(drive)))
+                    if (self.sample_at is None or now-self.sample_at>=1 or self.healthy_since is None):
+                        self.healthy_since = now
                     self.sample, self.sample_at = s, now
+                    if drive["mode"]=="protective_hold":
+                        # A resume in flight must not be undone by the previous snapshot.
+                        if not (self.control_queue and self.control_queue[0]=="resume") and not (
+                                self.resume_id is not None):
+                            self.hold_latched = True
+                        if self.held_since is None:
+                            self.held_since = now
+                            self.healthy_since = now
+                    else:
+                        self.held_since = None
+                        if drive["mode"] in ("idle","fault") and not self.control_queue and not self.control_pending:
+                            self.hold_latched=False
                     if ((self.control_pending and drive["request_id"] == self.control_pending[0])
                             or (self.stop_id is not None and drive["request_id"] == self.stop_id)):
                         self.record("events", source="core", reason="REQUEST_OBSERVED",
@@ -434,6 +530,9 @@ class Session:
                                     request_id=drive["request_id"], mode=drive["mode"], seq=s["seq"])
                     if self.control_pending and drive["request_id"] == self.control_pending[0]:
                         self.control_pending = None
+                        if drive["request_id"] == self.resume_id:
+                            self.resume_id = None
+                            if drive["mode"]=="protective_hold": self.hold_latched=True
                     if self.stop_id is not None and drive["request_id"] == self.stop_id:
                         self.stop_id = None
                     if drive["mode"] == "fault":
@@ -483,7 +582,13 @@ class Session:
                 state["auto_record"] = self.recorder.status()
             state["timing"] = (self.timing if sample and self.timing
                                and self.timing["seq"] == sample["seq"] else None)
-        state.update(control_enabled=self.control_enabled and self.can_drive, control_owner=self.owner,
+        state.update(protective_hold=self.protective_hold,
+                     hold_latched=self.hold_latched,
+                     owner_age_ms=(now-self.owner_at)*1000 if self.owner_at is not None else None,
+                     hold_age_ms=(now-self.held_since)*1000 if self.held_since is not None else None,
+                     resume_ready=bool(self.protective_hold and self.hold_latched and self._drive_fresh(now)
+                                       and self.healthy_since is not None and now-self.healthy_since>=RECOVERY_SECONDS),
+                     control_enabled=self.control_enabled and self.can_drive, control_owner=self.owner,
                      drive=sample["drive"] if sample else None,
                      control_pending=(self.control_queue is not None or self.control_pending is not None or
                                       self.stop_id is not None))
@@ -535,7 +640,7 @@ def read_usb(session, lock, stop, watch_id=None):
 
 def release_for_upload(session):
     """Called under the session lock. Never tear down an active control lease."""
-    if (session.owner or session.control_pending or session.control_queue or session.stop_id):
+    if (session.possibly_energized or session.owner or session.control_pending or session.control_queue or session.stop_id):
         return False
     if session.sample:
         drive = session.sample["drive"]

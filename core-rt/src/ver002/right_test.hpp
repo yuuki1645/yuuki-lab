@@ -35,6 +35,7 @@ struct RightProfile {
     using Request = u::ControlRequest;
     using State = u::ControlState;
     using Mask = uint8_t;
+    static constexpr bool protective = false;
     static constexpr unsigned count = 5;
     static constexpr uint32_t deadlineMs = 0;
     static bool validRequest(const Request& r) { return r.version==u::kVersion; }
@@ -50,18 +51,23 @@ template<class Profile>
 struct Mailbox {
     using Request = typename Profile::Request;
     uint32_t session = 0, last = 0, lease = 0, stopAt = 0;
-    bool connected = false, seen = false, live = false, pending = false, cancelled = false;
+    bool connected = false, seen = false, live = false, pending = false, cancelled = false, held = false, holdReady = false;
     Request command{};
     void hello(uint32_t id) {
+        const bool stopPending = Profile::protective && pending && command.op==uint8_t(u::Op::Stop);
+        if (Profile::protective && !stopPending && live) { held = true; holdReady = false; }
         session = id; connected = true; seen = false; live = false;
-        pending = false; cancelled = true;
+        pending = stopPending; cancelled = true;
     }
     bool valid(uint32_t now) {
         if (live && uint32_t(now - lease) >= kLeaseMs) {
             live = false; pending = false; cancelled = true;
+            if (Profile::protective) { held = true; holdReady = false; }
         }
         return live && !cancelled;
     }
+    // 0: hard stop, 1: move allowed, 2: monitored hold only.
+    int status(uint32_t now) { return valid(now) ? 1 : (Profile::protective && held ? 2 : 0); }
     bool accept(const Request& r, uint32_t boot, uint32_t now) {
         if (!connected || !Profile::validRequest(r) || r.boot_id != boot || r.session != session ||
             (seen && (uint32_t(r.request_id - last) == 0 || uint32_t(r.request_id - last) >= 0x80000000u)))
@@ -71,7 +77,13 @@ struct Mailbox {
         if (op != u::Op::Target && r.target != 0) return false;
         if (op == u::Op::Stop && r.mask == 0) {
             if (!pending || command.op!=r.op) stopAt=now;
-            live = false; cancelled = true; command = r; pending = true;
+            live = false; held = false; holdReady = false; cancelled = true; command = r; pending = true;
+        } else if (Profile::protective && op == u::Op::Hold && r.mask==0 &&
+                   (live || held) && !(pending && command.op==uint8_t(u::Op::Stop))) {
+            live=false; held=true; holdReady=false; cancelled=true; command=r; pending=true;
+        } else if (Profile::protective && op == u::Op::Resume && r.mask==0 &&
+                   held && holdReady && !pending) {
+            held=false; holdReady=false; live=true; cancelled=false; lease=now; command=r; pending=true;
         } else if (op == u::Op::Arm && !pending && !live && !cancelled && Profile::allowed(r.mask)) {
             live = true; lease = now; command = r; pending = true;
         } else if (op == u::Op::Lease && r.mask == 0 && valid(now)) {
@@ -106,7 +118,8 @@ public:
     }
     typename Profile::State state{};
     uint32_t faultDetail=0; // frozen raw reading or increment
-    bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving); }
+    bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving) || protectiveHold(); }
+    bool protectiveHold() const { return Profile::protective && state.mode==uint8_t(u::DriveMode::ProtectiveHold); }
     Mask pollMask() const { return active() ? state.mask : 0; }
     // A CoreS3 reboot may leave a servo holding its last goal. Never adopt
     // that old motion. If idle feedback reports energized torque, turn it off
@@ -133,7 +146,11 @@ public:
         at=readAt_[ch]; out=cache_[ch]; return true;
     }
     void service() {
-        if (active() && !guard_()) fail(u::Fault::Lease);
+        if (active()) {
+            const int g=guard_();
+            if (!g) fail(u::Fault::Lease);
+            else if (g==2) protect();
+        }
         if (Profile::deadlineMs && active() && overdue()) fail(u::Fault::Timeout);
         if (state.unconfirmed && uint32_t(clock_()-lastOff_) >= 250) off();
     }
@@ -148,7 +165,16 @@ public:
             if (!state.unconfirmed && !state.fault) { state.mask = 0; faultDetail=0; }
             return;
         }
-        if (!guard_()) { if (active()) fail(u::Fault::Lease); return; }
+        if (Profile::protective && op==u::Op::Hold) { if (active() && guardStatus()==2) protect(); return; }
+        if (Profile::protective && op==u::Op::Resume) {
+            if (protectiveHold() && guardStatus()==1) state.mode=uint8_t(u::DriveMode::Holding);
+            return;
+        }
+        if (guardStatus()!=1) {
+            if (active()) { if (guardStatus()==2) protect(); else fail(u::Fault::Lease); }
+            return;
+        }
+        if (protectiveHold()) return;
         if (op == u::Op::Arm) {
             if (state.mode != 0 || state.unconfirmed || !Profile::allowed(r.mask)) return;
             arm(r.mask);
@@ -200,6 +226,8 @@ public:
             actual[ch]=p.rawPosition;
         }
         if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout); return; }
+        service();
+        if (!active()) return;
         const double seconds=fmin(dt,50u)/1000.0;
         bool moving=false;
         for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
@@ -214,6 +242,7 @@ public:
                 position_[ch]=goal_[ch]; velocity_[ch]=0; moving=true; continue;
             }
             lagging_[ch]=false;
+            if (protectiveHold()) continue;
             const double target=state.targets[ch];
             const double remain=target-position_[ch];
             if (fabs(remain)<1e-6) { velocity_[ch]=0; continue; }
@@ -234,7 +263,13 @@ public:
             }
             if (next!=goal_[ch]) {
                 if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
-                if (!write(ch,kFtRegGoal,next,2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
+                // Check movement permission immediately before the bus write.
+                const int g=guard_();
+                if (g==2) { protect(); return; }
+                if (!g) { fail(u::Fault::Lease,ch); return; }
+                // No second guard check inside write: failure of an attempted
+                // transaction is a real register fault, not a hold request.
+                if (!write(ch,kFtRegGoal,next,2,true)) { fail(u::Fault::Register,ch); return; }
                 goal_[ch]=next;
             }
             moving |= fabs(target-position_[ch])>1e-6;
@@ -242,7 +277,7 @@ public:
         // Do not require sub-degree encoder convergence or an exact zero
         // speed flag. Residual angle remains visible; sustained >3deg lag
         // still stops, as do communication, current and temperature faults.
-        state.mode=uint8_t(moving ? u::DriveMode::Moving : u::DriveMode::Holding);
+        if (!protectiveHold()) state.mode=uint8_t(moving ? u::DriveMode::Moving : u::DriveMode::Holding);
     }
 private:
     Bus& bus_;
@@ -252,6 +287,17 @@ private:
     double position_[count]{}, velocity_[count]{};
     uint32_t lastOff_=0,lastStep_=0,lagSince_[count]{};
     bool lagging_[count]{};
+    int guardStatus() { return int(guard_()); }
+    void protect() {
+        if (!Profile::protective || !active() || protectiveHold()) return;
+        // No new goal write: retain the last acknowledged intermediate goal,
+        // never the old endpoint or an unverified sample.
+        for (unsigned ch=0;ch<count;++ch) if (selected(ch)) {
+            if (!ver002::canHold(ch,goal_[ch])) { fail(u::Fault::HoldRange,ch,goal_[ch]); return; }
+            state.targets[ch]=goal_[ch]; position_[ch]=goal_[ch]; velocity_[ch]=0;
+        }
+        state.mode=uint8_t(u::DriveMode::ProtectiveHold);
+    }
     void clearTargets() {
         for (unsigned ch=0;ch<count;++ch) { state.targets[ch]=u::kNoPosition; velocity_[ch]=0; lagging_[ch]=false; }
     }
@@ -308,13 +354,16 @@ private:
             (size==1?reply.data[0]:ftU16Le(reply.data))==value;
     }
     bool write(unsigned ch,uint8_t addr,uint16_t value,uint8_t size,bool stopping=false) {
-        if (ch>=count || (!stopping && !guard_())) return false;
+        if (ch>=count || (!stopping && guardStatus()!=1)) return false;
         uint8_t params[]={addr,uint8_t(value),uint8_t(value>>8)}; FtPacket reply{};
         return bus_.transact(ver002::jointId(ch),kFtWrite,params,1+size,&reply) &&
             reply.id==ver002::jointId(ch) && reply.inst==0 && reply.len==0;
     }
     bool check(unsigned ch,const ver002::ProbeResult& p,bool enabled) {
-        if (!guard_()) { fail(u::Fault::Lease,ch); return false; }
+        const int g=guard_();
+        if (!g || (g==2 && !active())) { fail(u::Fault::Lease,ch); return false; }
+        if (g==2) protect();
+        if (state.mode==uint8_t(u::DriveMode::Fault)) return false;
         if (p.status!=ver002::ProbeStatus::Ok || p.servo_status || p.voltage_dv<100 ||
             p.voltage_dv>130 || p.temp_c>55 || p.current_raw>230 || p.torque!=unsigned(enabled)) {
             fail(u::Fault::Feedback,ch); return false;
@@ -363,6 +412,7 @@ private:
         }
         if (Profile::deadlineMs && !refreshArmed(count)) return;
         // unconfirmed is only published for stopping, not while intentionally on.
+        if (guardStatus()!=1) { fail(u::Fault::Lease); return; }
         energized_=state.unconfirmed; state.unconfirmed=0;
         state.mode=uint8_t(u::DriveMode::Holding); lastStep_=clock_();
     }

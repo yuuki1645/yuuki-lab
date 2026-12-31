@@ -60,6 +60,7 @@ function cellValue(channel: string, value: number | null, uprightDeg: number): s
 
 type TableProps = {
   rows: LabRows | null;
+  jointIds?: number[];
   loading: boolean;
   cursorIndex: number | null;
   thresholds: Record<string, number>;
@@ -69,7 +70,7 @@ type TableProps = {
   onPage: (delta: number) => void;
 };
 
-export const DataTable = memo(function DataTable({ rows, loading, cursorIndex, thresholds, uprightDeg, onPickIndex, onPage }: TableProps) {
+export const DataTable = memo(function DataTable({ rows, loading, cursorIndex, thresholds, uprightDeg, jointIds, onPickIndex, onPage }: TableProps) {
   const cursorRef = useRef<HTMLTableRowElement>(null);
 
   // Keep the cursor row in sight without yanking the whole page.
@@ -108,7 +109,7 @@ export const DataTable = memo(function DataTable({ rows, loading, cursorIndex, t
                 <th>seq</th>
                 {rows.channels.map((channel) => (
                   <th key={channel} title={channel}>
-                    {channelLabel(channel)}
+                    {channelLabel(channel, jointIds)}
                   </th>
                 ))}
               </tr>

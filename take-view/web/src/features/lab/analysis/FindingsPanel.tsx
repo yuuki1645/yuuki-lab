@@ -1,3 +1,4 @@
+import { jointLabel, jointNumber, eventLabel } from "./jointLabels";
 /**
  * Findings list: every detected problem, grouped by (kind, lane), with
  * its intervals. Clicking a finding zooms the plots to it, focuses its
@@ -18,6 +19,7 @@ type Sort = "severity" | "time";
 type Props = {
   findings: LabFinding[];
   jointNames: string[];
+  jointIds?: number[];
   thresholds: Record<string, number>;
   selectedId: string | null;
   activeInterval: { id: string; index: number } | null;
@@ -54,13 +56,13 @@ function peakText(kind: string, value: number): string {
   return formatNumber(value, 3);
 }
 
-export function laneName(lane: string, joint: number | null, jointNames: string[]): string {
-  if (joint != null) return `${joint} ${jointNames[joint] ?? ""}`;
+export function laneName(lane: string, joint: number | null, jointNames: string[], jointIds?: number[]): string {
+  if (joint != null) return jointLabel(joint, jointNames, jointIds);
   return LANE_LABEL[lane] ?? lane;
 }
 
 /** One-line facts under the title, specific to the kind. */
-function detailLines(finding: LabFinding, jointNames: string[]): string[] {
+function detailLines(finding: LabFinding, jointNames: string[], jointIds?: number[]): string[] {
   const out: string[] = [];
   const detail = finding.detail;
   const unit = PEAK_UNIT[finding.kind];
@@ -79,21 +81,22 @@ function detailLines(finding: LabFinding, jointNames: string[]): string[] {
   if (detail.i2c_total != null) out.push(`${L.i2cTotal} ${detail.i2c_total}`);
   if (finding.periodic_sec != null) out.push(fmt(L.periodicEvery, { sec: finding.periodic_sec.toFixed(2) }));
   if (detail.related?.length) {
-    const text = detail.related.map((item) => `${laneName(`j${item.joint}`, item.joint, jointNames)} ${formatPct(item.ratio)}`);
+    const text = detail.related.map((item) => `${laneName(`j${item.joint}`, item.joint, jointNames, jointIds)} ${formatPct(item.ratio)}`);
     out.push(`${L.related}: ${text.join(", ")}`);
   }
   if (detail.mentioned?.length) {
-    const text = detail.mentioned.map((item) => `${item.joint} (${item.count})`);
+    const text = detail.mentioned.map((item) => `${jointNumber(item.joint, jointIds)} (${item.count})`);
     out.push(`${L.mentioned}: ${text.join(", ")}`);
   }
   if (detail.stop_reason) out.push(detail.stop_reason);
-  for (const text of detail.texts ?? []) out.push(text);
+  for (const text of detail.texts ?? []) out.push(eventLabel(text, jointIds));
   return out;
 }
 
 export const FindingsPanel = memo(function FindingsPanel({
   findings,
   jointNames,
+  jointIds,
   thresholds,
   selectedId,
   activeInterval,
@@ -179,7 +182,7 @@ export const FindingsPanel = memo(function FindingsPanel({
         {shown.map((finding) => {
           const expanded = open[finding.id] ?? false;
           const selected = finding.id === selectedId;
-          const lines = detailLines(finding, jointNames);
+          const lines = detailLines(finding, jointNames, jointIds);
           return (
             <li key={finding.id} className={selected ? "lab-finding is-selected" : "lab-finding"}>
               <div className="lab-finding-row">
@@ -187,7 +190,7 @@ export const FindingsPanel = memo(function FindingsPanel({
                 <button type="button" className="lab-finding-main" onClick={() => onSelect(finding)}>
                   <span className="lab-finding-title">
                     <strong>{KIND_LABEL[finding.kind] ?? finding.kind}</strong>
-                    <span className="lab-finding-lane">{laneName(finding.lane, finding.joint, jointNames)}</span>
+                    <span className="lab-finding-lane">{laneName(finding.lane, finding.joint, jointNames, jointIds)}</span>
                   </span>
                   <span className="lab-finding-meta">
                     {formatOffset(finding.first_offset, 0.1)}

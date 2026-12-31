@@ -1,3 +1,4 @@
+import { jointLabel } from "./jointLabels";
 /**
  * Sample inspector: everything recorded at the picked instant.
  *
@@ -250,7 +251,7 @@ export const SampleInspector = memo(function SampleInspector({
         {flags.length === 0 ? <span className="lab-muted lab-small">{L.noFlags}</span> : null}
         {flags.map(([lane, flag]) => {
           const joint = lane.startsWith("j") ? Number(lane.slice(1)) : null;
-          const name = joint != null ? `${joint} ${analysis.joint_names[joint] ?? ""}` : LANE_LABEL[lane] ?? lane;
+          const name = joint != null ? jointLabel(joint, analysis.joint_names, analysis.joint_ids) : LANE_LABEL[lane] ?? lane;
           return (
             <span key={lane} className="lab-flag-chip" style={{ borderColor: SEV_COLOR[flag.sev] }}>
               <span className="lab-sev-dot" style={{ background: SEV_COLOR[flag.sev] }} />
@@ -288,7 +289,7 @@ export const SampleInspector = memo(function SampleInspector({
               <tr key={joint} className={joint === focusJoint ? "is-selected" : undefined}>
                 <td>
                   <button type="button" className="lab-take-link" onClick={() => onFocusJoint(joint)}>
-                    {joint} {analysis.joint_names[joint]}
+                    {jointLabel(joint, analysis.joint_names, analysis.joint_ids)}
                   </button>
                 </td>
                 {cells.map((cell) => {
@@ -359,9 +360,8 @@ export const SampleInspector = memo(function SampleInspector({
           {sample.policy?.row ? (
             <PolicyReadout
               policy={sample.policy}
-              focusJoint={focusJoint}
               policyIndex={analysis.context?.policy_of_fw?.[focusJoint] ?? -1}
-              jointName={analysis.joint_names[focusJoint] ?? ""}
+              jointName={jointLabel(focusJoint, analysis.joint_names, analysis.joint_ids)}
               uprightDeg={uprightDegOf(focusJoint, analysis.context)}
             />
           ) : (
@@ -400,13 +400,11 @@ export const SampleInspector = memo(function SampleInspector({
  */
 function PolicyReadout({
   policy,
-  focusJoint,
   policyIndex,
   jointName,
   uprightDeg,
 }: {
   policy: LabPolicySample;
-  focusJoint: number;
   policyIndex: number;
   jointName: string;
   uprightDeg: number;
@@ -451,7 +449,7 @@ function PolicyReadout({
         </div>
         <div>
           <dt>
-            {focusJoint} {jointName}
+            {jointName}
           </dt>
           <dd>
             {L.sObs} {angleText("obs")}

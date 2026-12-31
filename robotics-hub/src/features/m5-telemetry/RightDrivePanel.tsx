@@ -1,3 +1,4 @@
+import { commandDeg, holdDeg, feedbackDeg } from "./ver002Limits";
 import { canSelect, selectedChannels, servoId, single, takeTargets } from "./jointControlRules";
 import { JointSelection, jointList } from "./JointSelection";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -196,6 +197,16 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       <button type="button" className="m5__btn m5-right-test__stop" onClick={stop}>停止・トルクOFF{drive?.mode==="fault"&&!drive.unconfirmed?" / 異常解除":""}</button>
     </div>
     <p className="m5__meta">トルクON後、選択した関節の指令バーを左右に相対ドラッグ（10pxで1°、タップでは動かない・移動中も更新可）。最大約6°/s · トルク制限設定25% · 指令バーは最終目標、グラフは実際の中間指令。通信断・画面離脱で停止を試みます。</p>
+    <details className="m5__meta">
+      <summary>角度制限（左右共通）</summary>
+      <table className="m5-limit-table">
+        <thead><tr><th>関節</th><th>指令</th><th>保持</th><th>実測監視</th></tr></thead>
+        <tbody>{["股ロール", "股ピッチ", "ひざ", "かかとピッチ", "かかとロール"].map((name, i) =>
+          <tr key={name}><td>{name}</td>{[commandDeg, holdDeg, feedbackDeg].map((limits, j) =>
+            <td key={j}>{limits[i]!.join("〜")}°</td>)}</tr>)}</tbody>
+      </table>
+      <p>指令バーの赤線は指令範囲外、実測・ズレの赤線は実測監視範囲外です。指令範囲外の保持からは明示操作で内向きに復帰します。</p>
+    </details>
     {drive?.fault && drive.fault!=="none" && <div className="m5__error">{drive.fault_ch!=null?jointList(1 << drive.fault_ch) + " · ":""}{faultMessage(drive)}</div>}
     {drive?.unconfirmed ? <div className="m5__error" role="alert">トルクOFF未確認 — 電源を遮断してください。{jointList(drive.unconfirmed)}</div> : null}
     {!state.streaming && <div className="m5__error">駆動状態未確認 — 電源遮断手段を使用してください。</div>}

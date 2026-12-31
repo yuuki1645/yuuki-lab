@@ -19,3 +19,16 @@ test("both knees can hold at -45 degrees with separate feedback checks",()=>{
   }
   assert.match(faultMessage({fault:"step_size",detail:6}),/6カウント/);
 });
+
+test("all ten joints have strict margins and unchanged feedback limits", () => {
+  const expected = [[-17,42],[-107,27],[0,110],[-17,87],[-27,17]];
+  assert.deepEqual(commandDeg, expected);
+  for (let ch=0; ch<10; ch++) {
+    const i=ch%5, [cmin,cmax]=commandRaw[i], [hmin,hmax]=holdRaw[i], [fmin,fmax]=feedbackRaw[i];
+    assert.ok(fmin<hmin && hmin<cmin && cmax<hmax && hmax<fmax);
+    const node={ch,id:ch<5?11+ch:16+ch,status:"ok",torque:0,moving:0,speed_raw:0,
+      servo_status:0,volt:12,temp_c:32,current_raw:0};
+    for (const raw of [hmin,hmax]) assert.equal(holdProblem({...node,raw}),null);
+    for (const raw of [hmin-1,hmax+1]) assert.ok(holdProblem({...node,raw}));
+  }
+});

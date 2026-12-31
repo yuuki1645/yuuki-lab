@@ -4,8 +4,11 @@ from math import isfinite
 
 
 class Review:
-    def __init__(self, ids):
+    def __init__(self, ids, joints, neutral, counts_per_turn):
         self.ids = ids
+        self.joints = joints
+        self.neutral = neutral
+        self.counts_per_turn = counts_per_turn
         self.nodes = {node: Counter() for node in [*ids, 19, 29]}
         self.first_error = {}
         self.previous = None
@@ -18,7 +21,7 @@ class Review:
         self.first_loss = None
         self.stop_records = []
 
-    def sample(self, t, data, row):
+    def sample(self, t, data, row, index):
         for node in data["joints"] + data["feet"]:
             key, status = node["id"], node["status"]
             self.nodes[key][status] += 1
@@ -46,7 +49,7 @@ class Review:
             self.change_count += 1
             self.changes.append(dict(t=t, mode=mode, off=off, fault=drive.get("fault"),
                                      ch=drive.get("fault_ch"), pending=drive.get("unconfirmed"),
-                                     request_id=drive.get("request_id"), seq=data["seq"]))
+                                     request_id=drive.get("request_id"), seq=data["seq"], _sample_index=index))
         self.previous, self.previous_drive = torque, state
 
     def record(self, t, data):
@@ -90,8 +93,42 @@ class Review:
         rows.sort(key=lambda row: row["t"])
         return rows[-200:], len(rows) + self.change_count - len(self.changes)
 
+    def range_fault(self, change, detail):
+        fault, ch = change.get("fault"), change.get("ch")
+        key = {"hold_range": "hold_deg", "feedback_range": "feedback_deg",
+               "ramp_range": "command_deg"}.get(fault)
+        if key is None or type(ch) is not int or not 0 <= ch < len(self.joints):
+            return None
+        # The take's own configuration, not the current checked-out firmware.
+        limits = self.joints[ch].get(key)
+        if not (isinstance(limits, (list, tuple)) and len(limits) == 2 and
+                all(type(x) in (int, float) and isfinite(x) for x in limits) and limits[0] <= limits[1]):
+            limits = None
+        result = dict(id=self.ids[ch], limits_deg=limits, raw=None, angle_deg=None)
+        if (not isfinite(detail) or detail != int(detail) or not 0 <= detail < 4096 or
+                self.neutral != 2048 or self.counts_per_turn != 4096):
+            return result
+        angle = (int(detail) - self.neutral) * 360 / self.counts_per_turn
+        result.update(raw=int(detail), angle_deg=angle)
+        # A ramp fault can also be a wrong-direction step within the hold
+        # range; don't claim angle overrun from the command window alone.
+        if limits is not None and fault != "ramp_range":
+            if angle < limits[0]:
+                result.update(boundary="lower", excess_deg=limits[0] - angle)
+            elif angle > limits[1]:
+                result.update(boundary="upper", excess_deg=angle - limits[1])
+        return result
+
     def summary(self, columns):
         traces, total = self.trace()
+        details = columns.values("sys.fault_detail")
+        for change in traces:
+            index = change.pop("_sample_index", None)
+            if index is not None:
+                diagnostic = self.range_fault(change, details[index])
+                if diagnostic is not None:
+                    change["range_fault"] = diagnostic
+
         nodes = []
         for ch, (node, counts) in enumerate(self.nodes.items()):
             entry = dict(id=node, counts=dict(counts), first_error=self.first_error.get(node))

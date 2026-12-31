@@ -248,7 +248,12 @@ class USBTests(unittest.TestCase):
             self.assertEqual((math.ceil(2048 + low*4096/360), math.floor(2048 + high*4096/360)),
                              RIGHT_LIMITS[i])
             if i != 2:
-                self.assertEqual(v20.LIMITS[i], RIGHT_LIMITS[i])
+                from ver002_limits import HOLD, FEEDBACK
+                self.assertEqual(FEEDBACK[i], RIGHT_LIMITS[i])
+                self.assertLess(FEEDBACK[i][0], HOLD[i][0])
+                self.assertLess(HOLD[i][0], v20.LIMITS[i][0])
+                self.assertLess(v20.LIMITS[i][1], HOLD[i][1])
+                self.assertLess(HOLD[i][1], FEEDBACK[i][1])
 
     def test_control_session_ownership_and_stop(self):
         self.session.control_enabled = True

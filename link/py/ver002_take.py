@@ -11,6 +11,7 @@ import uuid
 from private_storage import Roots, check_tree
 from ver002_limits import COMMAND_DEG, FEEDBACK_DEG, HOLD_DEG
 from ver002_usb_proto import NODES
+from ver002_usb_v20 import PREVIOUS_COMMAND_DEG, PREVIOUS_HOLD_DEG, PREVIOUS_FEEDBACK_DEG
 
 FORMAT = "ver002_take_v1"
 DOCS = Path(__file__).resolve().parents[1] / "schema"
@@ -67,19 +68,26 @@ def allocate(root: Path, now: datetime):
 
 class Take:
     def __init__(self, roots: Roots, *, boot_id: int, git_commit: str | None,
-                 firmware: str | None, controls: dict, name="", notes="", start_ns=None, started_at=None):
+                 firmware: str | None, controls: dict, name="", notes="", start_ns=None, started_at=None,
+                 limits_profile="margins"):
         now = started_at or datetime.now().astimezone()
         self.start_ns = time.monotonic_ns() if start_ns is None else start_ns
         self.path = allocate(roots.local, now)
         self.meta = dict(format_id=FORMAT, experiment_id=uuid.uuid4().hex,
                          started_at=now.isoformat(), name=name, notes=notes)
         self.boot_id = boot_id
+        command, hold, feedback = {
+            "margins": (COMMAND_DEG, HOLD_DEG, FEEDBACK_DEG),
+            "previous_split": (PREVIOUS_COMMAND_DEG, PREVIOUS_HOLD_DEG, PREVIOUS_FEEDBACK_DEG),
+            "unknown": ((None,) * 10,) * 3,
+        }[limits_profile]
         joints = [dict(ch=ch, id=node_id, name=label, servo="SM105BL",
-                       command_deg=COMMAND_DEG[ch], hold_deg=HOLD_DEG[ch],
-                       feedback_deg=FEEDBACK_DEG[ch])
+                       command_deg=command[ch], hold_deg=hold[ch],
+                       feedback_deg=feedback[ch])
                   for node_id, kind, ch, label in NODES if kind == "servo"]
         context = dict(format_id=FORMAT, boot_id=boot_id, usb_version=20,
                        git_commit=git_commit, firmware=firmware, controls=controls,
+                       limits_profile=limits_profile,
                        joints=joints, neutral=2048, counts_per_turn=4096,
                        foot_ids=[node[0] for node in NODES if node[1] == "foot"])
         atomic(self.path / "context.json", encode(context))

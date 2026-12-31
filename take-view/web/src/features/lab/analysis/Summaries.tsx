@@ -1,3 +1,4 @@
+import { jointNumber, eventLabel } from "./jointLabels";
 /**
  * Take-level summaries: per-joint health table, link / timing card and
  * the event + command log. All numbers here cover the whole take; the
@@ -34,11 +35,12 @@ type JointProps = {
   focusJoint: number;
   /** Servo model per axis. SM105BL hides magnet and AGC. Current and voltage stay. */
   servos?: string[];
+  jointIds?: number[];
   onFocusJoint: (joint: number) => void;
   onPickIndex: (index: number) => void;
 };
 
-export const JointTable = memo(function JointTable({ stats, thresholds: th, focusJoint, servos, onFocusJoint, onPickIndex }: JointProps) {
+export const JointTable = memo(function JointTable({ stats, thresholds: th, focusJoint, servos, jointIds, onFocusJoint, onPickIndex }: JointProps) {
   const allServo = servos?.length === 10 && servos.every(s => s === "SM105BL");
   return (
     <section className="lab-card-block">
@@ -92,7 +94,7 @@ export const JointTable = memo(function JointTable({ stats, thresholds: th, focu
                   <td>
                     <button type="button" className="lab-take-link" onClick={() => onFocusJoint(item.index)}>
                       <span className="lab-sev-dot" style={{ background: worst ? SEV_COLOR[worst] : "rgba(61, 220, 132, 0.7)" }} />
-                      {item.index} {item.name}
+                      {jointNumber(item.index, jointIds)} {item.name}
                     </button>
                   </td>
                   <td>{formatPct(item.online_ratio)}</td>
@@ -206,6 +208,7 @@ export const SystemCard = memo(function SystemCard({ analysis }: { analysis: Lab
 
 type LogProps = {
   events: LabMarkerEvent[];
+  jointIds?: number[];
   eventsTotal: number;
   commands: LabCommand[];
   commandsTotal: number;
@@ -217,7 +220,7 @@ type LogProps = {
 /** Rows shown at once. The rest is reachable by narrowing the view. */
 const LOG_LIMIT = 600;
 
-export const EventLog = memo(function EventLog({ events, eventsTotal, commands, commandsTotal, view, cursorT, onPickTime }: LogProps) {
+export const EventLog = memo(function EventLog({ events, eventsTotal, commands, commandsTotal, view, cursorT, jointIds, onPickTime }: LogProps) {
   const [tab, setTab] = useState<"events" | "commands">("events");
   const [levels, setLevels] = useState<Record<LabEventLevel, boolean>>({ error: true, warn: true, info: true });
   const [inView, setInView] = useState(false);
@@ -287,7 +290,7 @@ export const EventLog = memo(function EventLog({ events, eventsTotal, commands, 
                 >
                   {event.offset == null ? L.dash : formatOffset(event.offset, 0.01)}
                 </button>
-                <span>{event.text}</span>
+                <span>{eventLabel(event.text, jointIds)}</span>
               </li>
             );
           })}
@@ -301,8 +304,8 @@ export const EventLog = memo(function EventLog({ events, eventsTotal, commands, 
                 {formatOffset(command.offset, 0.01)}
               </button>
               <span>
-                {command.text}
-                {command.ch != null ? ` ch=${command.ch}` : ""}
+                {eventLabel(command.text, jointIds)}
+                {command.ch != null ? ` ${jointIds ? jointNumber(command.ch, jointIds) + " (ch=" + command.ch + ")" : "ch=" + command.ch}` : ""}
                 {command.deg != null ? ` deg=${command.deg}` : ""}
                 {command.on != null ? ` on=${String(command.on)}` : ""}
                 {command.mode != null ? ` mode=${command.mode}` : ""}

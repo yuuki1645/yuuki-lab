@@ -210,6 +210,7 @@ def get_analysis(day: str, take_id: str, *, buckets: int = DEFAULT_BUCKETS, side
         "kinds": list(KINDS),
         "lanes": list(LANES),
         "joint_names": _joint_names(columns),
+        **({"joint_ids": columns.memo["joint_ids"]} if "joint_ids" in columns.memo else {}),
         "health": health,
         "findings": detection["findings"],
         "joint_stats": detection["joint_stats"],

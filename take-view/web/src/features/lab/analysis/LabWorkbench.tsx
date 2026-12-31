@@ -1,3 +1,4 @@
+import { jointNumber } from "./jointLabels";
 /**
  * Analysis workbench for one take.
  *
@@ -307,7 +308,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
     }
     const base =
       modeEff === "compare"
-        ? comparePanels(metric, th, analysis.joint_names, ver002)
+        ? comparePanels(metric, th, analysis.joint_names, ver002, analysis.joint_ids)
         : jointPanels(joint, th, medianErr, showRaw, (analysis.context?.servos?.[joint] ?? "") === "SM105BL", ver002).filter((panel) =>
             panelsOn.has(panel.id)
           );
@@ -318,7 +319,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
     const anchor = base.findIndex((panel) => panel.id === "angle" || panel.id === "compare");
     if (anchor < 0) return [...base, ...pads];
     return [...base.slice(0, anchor + 1), ...pads, ...base.slice(anchor + 1)];
-  }, [modeEff, metric, th, analysis.joint_names, analysis.gamepad, analysis.context, joint, medianErr, showRaw, panelsOn, side, ver002]);
+  }, [modeEff, metric, th, analysis.joint_names, analysis.joint_ids, analysis.gamepad, analysis.context, joint, medianErr, showRaw, panelsOn, side, ver002]);
 
   const channels = useMemo(() => panelChannels(panels), [panels]);
   const { data, loading: windowLoading } = useWindowData(day, takeId, channels, view, Math.max(0, plotsWidth - 76), side);
@@ -798,7 +799,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
               >
                 <span className="lab-sev-dot" style={{ background: SEV_COLOR[finding.severity] }} />
                 {KIND_LABEL[finding.kind] ?? finding.kind}
-                <span className="lab-muted">{laneName(finding.lane, finding.joint, analysis.joint_names)}</span>
+                <span className="lab-muted">{laneName(finding.lane, finding.joint, analysis.joint_names, analysis.joint_ids)}</span>
               </button>
             ))}
           </div>
@@ -877,6 +878,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           <FindingsPanel
             findings={analysis.findings}
             jointNames={analysis.joint_names}
+            jointIds={analysis.joint_ids}
             thresholds={th}
             selectedId={selectedId}
             activeInterval={activeInterval}
@@ -962,7 +964,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
                         title={item.name}
                       >
                         <span className="lab-sev-dot" style={{ background: worst ? SEV_COLOR[worst] : "rgba(61, 220, 132, 0.7)" }} />
-                        {item.index} {item.name}
+                        {jointNumber(item.index, analysis.joint_ids)} {item.name}
                       </button>
                     );
                   })}
@@ -1080,6 +1082,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
         </section>
         <section className="card">
           <DataTable
+            jointIds={analysis.joint_ids}
             rows={rows}
             loading={rowsLoading}
             cursorIndex={sample?.index ?? null}
@@ -1097,6 +1100,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
 
       <section className="card">
         <JointTable
+          jointIds={analysis.joint_ids}
           stats={analysis.joint_stats}
           thresholds={th}
           focusJoint={joint}
@@ -1115,6 +1119,7 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
         </section>
         <section className="card">
           <EventLog
+            jointIds={analysis.joint_ids}
             events={analysis.events}
             eventsTotal={analysis.events_total}
             commands={analysis.commands}

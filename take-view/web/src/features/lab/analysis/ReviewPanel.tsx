@@ -1,3 +1,4 @@
+import { jointLabel } from "./jointLabels";
 import type { LabAnalysis, LabReview, StopTrace } from "../types";
 import type { PanelId } from "./panels";
 import { formatOffset } from "./plotMath";
@@ -11,13 +12,19 @@ const reasons: Record<string, string> = {
   LINK_NOT_READY: "接続条件不足", HEARTBEAT_TIMEOUT: "ハートビート途絶",
 };
 
-function description(row: StopTrace) {
+const rangeReasons: Record<string, string> = {
+  feedback_range: "実測角度範囲超過",
+  hold_range: "保持開始範囲外",
+  ramp_range: "中間指令の復帰経路異常",
+};
+
+function description(row: StopTrace, analysis: LabAnalysis) {
   if (row.off) {
     const fault = row.fault && row.fault !== "none" ? row.fault : null;
     return [
       row.mode, row.off.length ? "トルクOFFを観測 ID " + row.off.join(", ") : "制御状態の変化",
-      row.ch != null ? "ch " + row.ch : "",
-      fault || (row.dispatch == null ? "原因不明" : "停止指令とID一致"), row.report,
+      row.ch != null ? jointLabel(row.ch, analysis.joint_names, analysis.joint_ids) + " (ch " + row.ch + ")" : "",
+      (fault && (rangeReasons[fault] ? rangeReasons[fault] + " (" + fault + ")" : fault)) || (row.dispatch == null ? "原因不明" : "停止指令とID一致"), row.report,
       row.pending ? "OFF未確認マスク " + row.pending : "",
     ].filter(Boolean).join(" · ");
   }
@@ -26,6 +33,20 @@ function description(row: StopTrace) {
   const response = row.observed == null ? "機体応答未確認" :
     "機体応答 +" + formatOffset(row.observed, 0.001) + " " + row.mode;
   return [label, dispatch, response].join(" → ");
+}
+
+function RangeFaultDetail({ row }: { row: StopTrace }) {
+  const detail = row.range_fault;
+  if (!detail) return null;
+  const ramp = row.fault === "ramp_range";
+  const label = ramp ? "異常時の中間指令" : "異常検出時の実測角";
+  const range = row.fault === "hold_range" ? "保持範囲" : ramp ? "通常指令範囲" : "実測監視範囲";
+  return <div className="lab-small">
+    {label} {detail.angle_deg == null ? "診断欠測" : `${detail.angle_deg.toFixed(3)}° (raw ${detail.raw})`}
+    {" · "}{range} {detail.limits_deg ? detail.limits_deg.join("〜") + "°" : "記録なし"}
+    {detail.excess_deg != null && <strong className="lab-cell-bad"> · {detail.boundary === "lower" ? "下限" : "上限"}超過 {detail.excess_deg.toFixed(3)}°</strong>}
+    <span className="lab-muted">（記録時の設定・同一サンプルの診断値）</span>
+  </div>;
 }
 
 type Props = {
@@ -59,7 +80,7 @@ export function ReviewPanel({ review, analysis, jump }: Props) {
       <div className="lab-review-list">
         {traces.map((row, i) => <div key={i}>
           {time(row.t, "bus", offAxis(row))}
-          <span>{row.request_id != null && <strong>#{row.request_id}　</strong>}{description(row)}</span>
+          <div>{row.request_id != null && <strong>#{row.request_id}　</strong>}{description(row, analysis)}<RangeFaultDetail row={row} /></div>
         </div>)}
       </div>
     </details>
@@ -88,7 +109,7 @@ export function ReviewPanel({ review, analysis, jump }: Props) {
           const c = node.counts;
           const j = analysis.joint_stats[i];
           return <tr key={node.id}>
-            <td>{node.id} {analysis.joint_names[i] ?? (node.id === 19 ? "右足圧" : "左足圧")}</td>
+            <td>ID {node.id} {analysis.joint_names[i] ?? (node.id === 19 ? "右足圧" : "左足圧")}</td>
             <td>{c.ok ?? 0}</td><td>{c.timeout ?? 0}</td><td>{c.device_error ?? 0}</td>
             <td>{(c.invalid_reply ?? 0) + (c.unknown ?? 0)}</td>
             <td>{node.first_error == null ? "—" : time(node.first_error, "bus", i < 10 ? i : undefined)}</td>

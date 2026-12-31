@@ -4,14 +4,14 @@
 
 意味を変えるときは、このページと、ページが指しているコードを同じ変更で直す。数値の表はここへ写さない。
 
-## 新機体 Ver_002（2026-12-18）
+## 新機体 Ver_002（2026-12-31）
 
 全10軸 SM105BL の新機体を Isaac Lab に追加する。既存シミュレーション実験のタスク・URDF・ログは維持するが、新機体の実機コードとしては残さない。
 新機体用 Gym ID は `YuukiLab-BipedWalk-Ver002-v0` と `YuukiLab-BipedWalk-Ver002-Play-v0`。
-形状は `fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf`。
+機体設定は [ver002_model.json](../config/ver002_model.json)。形状は `fusion-urdf-export/Ver_002/BipedAssembly2_v14/BipedAssembly2_description/urdf/BipedAssembly2.urdf`。
 Fusion の骨盤原点と関節方向を保持し、足裏寸法と座標を衝突 STL とゼロ姿勢から測る。
-全軸 4.9 N·m / 6.3 rad/s、可動範囲と PD は暫定。ログは `yuuki_biped_walk_ver002_centered` に分離する。
-Hub 手動操作は [PR1_centered](../robot_description/README.md) を使用。CoreS3 の方策は未対応。実機に出す前に新機体として検証する。
+全軸 4.9 N·m / 6.3 rad/s、可動範囲と PD は暫定。ログは `yuuki_biped_walk_ver002_v14` に分離する。
+Hub 手動操作は [BipedAssembly2_v14](../isaac-sim/README.md) を使用。CoreS3 の方策は未対応。実機に出す前に新機体として検証する。
 起動手順は [isaac-lab/README.md](../isaac-lab/README.md#ver_002新機体)。
 Isaac Sim/実機での検証や学習結果とは区別し、まず新機体で短い物理起動テストを行う。
 
@@ -23,7 +23,7 @@ CoreS3 が U094 1 台を介して 12 機器を直接制御する単一 RS485 バ
 
 学習は Isaac Lab の `YuukiLab-BipedWalk-v0`、再生は `YuukiLab-BipedWalk-Play-v0`。仕様は `isaac-lab/source/yuuki_isaac_lab/yuuki_isaac_lab/tasks/manager_based/biped_walk/biped_walk_env_cfg.py`。
 
-機体は `yuuki_legs_cfg.py` の `FUSION_LEGS_CFG`。形状は `fusion-urdf-export/BipedAssembly_description/urdf/BipedAssembly.urdf`。カゴは地面に固定しない。自己衝突は切る。股のホーンと骨盤が重なって跳ねるため。
+機体は `yuuki_legs_cfg.py` の `FUSION_LEGS_CFG`。機体設定は [ver002_model.json](../config/ver002_model.json)。形状は `fusion-urdf-export/BipedAssembly_description/urdf/BipedAssembly.urdf`。カゴは地面に固定しない。自己衝突は切る。股のホーンと骨盤が重なって跳ねるため。
 
 書き出した URDF は手で直さない。角度、軸、トルク、速度は `fusion2URDF/core/yuuki_joint_names.py` の `apply_yuuki_servo_limits` が次の書き出しで入れる。ディスク上の `effort` と `velocity` が初期値のままでも、学習のアクチュエータ設定が先に効く。
 

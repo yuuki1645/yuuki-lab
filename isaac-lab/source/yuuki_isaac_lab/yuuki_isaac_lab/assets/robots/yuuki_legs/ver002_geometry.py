@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import math
 import os
 import struct
@@ -15,7 +16,6 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
-PACKAGE_NAME = "BipedAssembly2_description"
 FOOT_NAMES = ("L_Foot", "R_Foot")
 JOINT_NAMES = tuple(
     f"{side}_{kind}"
@@ -25,9 +25,14 @@ JOINT_NAMES = tuple(
 EFFORT_NM = 4.9
 VELOCITY_RAD_S = 6.3
 REPO_ROOT = Path(__file__).resolve().parents[7]
-DESCRIPTION = REPO_ROOT / "fusion-urdf-export" / "Ver_002" / "PR1_centered" / PACKAGE_NAME
-SOURCE_URDF = DESCRIPTION / "urdf" / "BipedAssembly2.urdf"
-CACHE_DIR = REPO_ROOT / "isaac-lab" / "outputs" / "ver002_asset"
+_CONFIG = json.loads((REPO_ROOT / "config/ver002_model.json").read_text(encoding="utf-8"))
+MODEL = _CONFIG["model_id"]
+EXPERIMENT_NAME = _CONFIG["experiment_name"]
+EXPECTED_MASS_KG = _CONFIG["expected_mass_kg"]
+SOURCE_URDF = REPO_ROOT / _CONFIG["urdf"]
+DESCRIPTION = SOURCE_URDF.parent.parent
+PACKAGE_NAME = DESCRIPTION.name
+CACHE_DIR = REPO_ROOT / "isaac-lab" / "outputs" / "ver002_asset" / MODEL
 
 Vec = tuple[float, float, float]
 Mat = tuple[Vec, Vec, Vec]
@@ -139,6 +144,7 @@ def _link_collision_points(link: ET.Element, description: Path) -> list[Vec]:
 class Geometry:
     # (center, forward, left, up), in each foot link frame; in L/R order.
     foot_frames: tuple[tuple[Vec, Vec, Vec, Vec], ...]
+    mass_kg: float
     sole_below_origin_m: float
     plate_length_m: float
     plate_width_m: float
@@ -151,8 +157,18 @@ def measure(robot: ET.Element, description: Path) -> Geometry:
     poses = zero_poses(robot)
     links = {link.get("name"): link for link in robot.findall("link")}
     joints = {joint.get("name"): joint for joint in robot.findall("joint")}
-    if len(robot.findall("joint")) != 10 or set(joints) != set(JOINT_NAMES) or len(links) != 11:
+    if len(robot.findall("joint")) != 10 or set(joints) != set(JOINT_NAMES) or len(links) != 11 or len(robot.findall("link")) != 11:
         raise ValueError("Expected Ver_002 11 links / 10 joints")
+    masses = []
+    for name, link in links.items():
+        nodes = link.findall("inertial/mass")
+        mass = float(nodes[0].get("value", "nan")) if len(nodes) == 1 else math.nan
+        if not math.isfinite(mass) or mass <= 0:
+            raise ValueError(f"{MODEL}: expected one positive mass for {name}")
+        masses.append(mass)
+    mass_kg = math.fsum(masses)
+    if not math.isclose(mass_kg, EXPECTED_MASS_KG, abs_tol=0.001):
+        raise ValueError(f"{MODEL}: expected {EXPECTED_MASS_KG} kg, got {mass_kg} kg")
     limits = {}
     for name, joint in joints.items():
         limit = joint.find("limit")
@@ -195,7 +211,7 @@ def measure(robot: ET.Element, description: Path) -> Geometry:
         raise ValueError("Ver_002 sole dimensions changed; update pressure/reward geometry")
     if abs(heights[0]-heights[1]) > 1e-4 or abs(gap-.210) > 1e-4:
         raise ValueError("Ver_002 zero stance is not level with 40 mm clearance")
-    return Geometry(tuple(frames), -min(heights), lengths[0], widths[0], gap, shift,
+    return Geometry(tuple(frames), mass_kg, -min(heights), lengths[0], widths[0], gap, shift,
                     tuple((name, *limits[name]) for name in JOINT_NAMES))
 
 
@@ -212,7 +228,7 @@ def prepare_asset(description: Path = DESCRIPTION, cache_dir: Path = CACHE_DIR) 
 
     DAE は Git 管理外。無いメッシュのみ同じ姿勢・スケールの衝突 STL で表示する。
     """
-    source = description / "urdf" / "BipedAssembly2.urdf"
+    source = description / "urdf" / SOURCE_URDF.name
     robot = ET.parse(source).getroot()
     geometry = measure(robot, description)
     missing = []
@@ -245,7 +261,7 @@ def prepare_asset(description: Path = DESCRIPTION, cache_dir: Path = CACHE_DIR) 
     fingerprint.update(data)
     asset_dir = cache_dir / fingerprint.hexdigest()
     asset_dir.mkdir(parents=True, exist_ok=True)
-    output = asset_dir / "BipedAssembly2.urdf"
+    output = asset_dir / SOURCE_URDF.name
     if not output.exists() or output.read_bytes() != data:
         with tempfile.NamedTemporaryFile(dir=asset_dir, delete=False) as handle:
             handle.write(data)

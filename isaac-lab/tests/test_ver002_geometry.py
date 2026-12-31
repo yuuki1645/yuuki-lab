@@ -40,6 +40,23 @@ class Ver002GeometryTest(unittest.TestCase):
         self.cache = Path(self.tmp.name) / "cache"
         self.robot = ET.parse(self.source).getroot()
 
+    def test_v14_asset_and_cache(self):
+        self.assertEqual(geometry.MODEL, "BipedAssembly2_v14")
+        self.assertEqual(geometry.CACHE_DIR.name, geometry.MODEL)
+        self.assertEqual(geometry.EXPERIMENT_NAME, "yuuki_biped_walk_ver002_v14")
+        asset = geometry.prepare_asset(self.description, self.cache)
+        self.assertAlmostEqual(asset.geometry.mass_kg, 5.040997, places=6)
+        self.source.unlink()
+        with self.assertRaises(FileNotFoundError):
+            geometry.prepare_asset(self.description, self.cache)
+
+    def test_reject_invalid_or_stale_mass(self):
+        mass = self.robot.find("link/inertial/mass")
+        for value in ("nan", "inf", "0", "-1", "6.2"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, geometry.MODEL):
+                mass.set("value", value)
+                geometry.measure(self.robot, self.description)
+
     def test_geometry_and_axes(self):
         g = geometry.measure(self.robot, self.description)
         self.assertAlmostEqual(g.sole_below_origin_m, .76840, places=5)
@@ -54,6 +71,7 @@ class Ver002GeometryTest(unittest.TestCase):
     def test_fusion_directions_and_hub_contract(self):
         import runpy
         hub = runpy.run_path(str(geometry.REPO_ROOT / "robot_description" / "hub_link.py"))
+        self.assertEqual(geometry.SOURCE_URDF, hub["SOURCE"])
         self.assertEqual(geometry.DESCRIPTION.parent.name, hub["MODEL"])
         self.assertEqual(tuple(hub["joint_names"]()), geometry.JOINT_NAMES)
         asset = geometry.prepare_asset(self.description, self.cache)

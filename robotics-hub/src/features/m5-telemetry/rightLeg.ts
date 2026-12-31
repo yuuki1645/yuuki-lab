@@ -1,8 +1,10 @@
 import { commandDeg, feedbackDeg } from "./ver002Limits";
-import urdf from "../../../../fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf?raw";
+import urdf from "ver002-urdf?raw";
 
-/** PR1_centered, logical channels only. RS485 IDs are assigned on hardware. */
-export const MANUAL_MODEL = "PR1_centered";
+declare const __VER002_MODEL__: string;
+
+/** Ver_002, logical channels only. RS485 IDs are assigned on hardware. */
+export const MANUAL_MODEL = __VER002_MODEL__;
 export const SERVO_NEUTRAL_DEG = 0;
 export const LEG_BAR = {
   cmd: "#f7c948",

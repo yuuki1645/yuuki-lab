@@ -15,6 +15,8 @@ import psutil
 
 _children: dict[str, psutil.Popen] = {}
 ROOT = Path(__file__).resolve().parents[3]
+_MODEL = json.loads((ROOT / "config/ver002_model.json").read_text(encoding="utf-8"))
+MODEL_ID = _MODEL["model_id"]
 STATE = (
     Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local/state")
     / "yuuki-lab"
@@ -106,10 +108,7 @@ def doctor():
         "Bridge": Path(command("bridge")[1][-1]).is_file(),
         "Isaac Sim Python": Path(command("isaac")[1][0]).is_file(),
         "Isaac Sim script": Path(command("isaac")[1][1]).is_file(),
-        "Ver_002 URDF": (
-            ROOT
-            / "fusion-urdf-export/Ver_002/PR1_centered/BipedAssembly2_description/urdf/BipedAssembly2.urdf"
-        ).is_file(),
+        "Ver_002 URDF": (ROOT / _MODEL["urdf"]).is_file(),
     }
     for label, ok in checks.items():
         print("OK" if ok else "NG", label)
@@ -160,7 +159,7 @@ def states():
     status = OFF
     if connected:
         status = (
-            LINKED if data.get("manual_model") == "PR1_centered" else "接続・機体未確認"
+            LINKED if data.get("manual_model") == MODEL_ID else "接続・機体未確認"
         )
     elif proc or manual_play():
         status = WAIT

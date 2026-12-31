@@ -68,7 +68,7 @@ def prepare():
     digest = hashlib.sha256(xml)
     for mesh in root.iter("mesh"):
         digest.update(mesh_path(mesh).read_bytes())
-    cache = HERE / ".usd_centered" / digest.hexdigest()[:16]
+    cache = HERE / ".usd_centered" / MODEL / digest.hexdigest()[:16]
     cache.mkdir(parents=True, exist_ok=True)
     urdf = cache / SOURCE.name
     if not urdf.exists() or urdf.read_bytes() != xml:

@@ -1,4 +1,4 @@
-"""PR1_centered kinematics and reset logic. All public poses use Hub order."""
+"""Ver_002 kinematics and reset logic. All public poses use Hub order."""
 import json
 import math
 from pathlib import Path

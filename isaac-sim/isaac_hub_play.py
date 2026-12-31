@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isaac Sim manual playback for PR1_centered."""
+"""Isaac Sim manual playback for Ver_002."""
 from __future__ import annotations
 
 import json
@@ -479,7 +479,7 @@ class _TcpClient:
 
 if __name__ == "__main__":
     if "--box" in sys.argv:
-        raise SystemExit("Only PR1_centered is supported")
+        raise SystemExit(f"Only {MODEL} is supported")
     if "--self-check" in sys.argv:
         _self_check()
         raise SystemExit(0)

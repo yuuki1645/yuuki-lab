@@ -112,6 +112,7 @@ class Session:
         self.bus_state = None
         self.sample = None
         self.sample_at = None
+        self.live_feet = deque(maxlen=16)
         self.sample_wall = None
         self.last_ack = None
         self.last_sent = None
@@ -417,6 +418,7 @@ class Session:
                     if self.pending != (proto.HELLO_REQUEST, h["request_id"]):
                         continue  # stale/unrequested HELLO
                     self.epoch += 1
+                    self.live_feet.clear()
                     self.waist = imu.Waist(self.calibration)
                     self.boot, self.bus_state = h["boot_id"], h["bus_state"]
                     if self.recorder:
@@ -517,6 +519,8 @@ class Session:
                         self.recorder.emit("telemetry", dict(s, drive=dict(drive)))
                     if (self.sample_at is None or now-self.sample_at>=1 or self.healthy_since is None):
                         self.healthy_since = now
+                    if self.wire is v20:
+                        self.live_feet.append((s["seq"], time.monotonic_ns(), s["nodes"][10:]))
                     self.sample, self.sample_at = s, now
                     if drive["mode"]=="protective_hold":
                         # A resume in flight must not be undone by the previous snapshot.
@@ -709,8 +713,11 @@ def main():
     def get_state():
         with lock:
             state = session.snapshot()
+            if mirror:
+                epoch = session.epoch
+                history = tuple(session.live_feet) if state["streaming"] else ()
         if mirror:
-            state["sim_sync"] = mirror.status()
+            state["sim_sync"] = mirror.status(epoch, history)
         elif mirror_error:
             state["sim_sync"] = {"state": "config_error", "mode": "standby", "enabled": False}
         return state

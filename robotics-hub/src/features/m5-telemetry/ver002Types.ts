@@ -43,6 +43,15 @@ export type Ver002Timing = {
 };
 
 export type SimAction = "connect" | "off" | "standby" | "preview" | "follow" | "align" | "reset" | "crouch";
+export type LiveFeet = {
+  status: "follow" | "reference" | "held" | "fallen" | "waiting" | "outside_window" | "stale_sim" | "no_recent_usb";
+  real_seq?: number;
+  lag_ms?: number;
+  age_ms?: number;
+} & Partial<Record<"left" | "right" | "total" | "left_pct" |
+  "sim_left" | "sim_right" | "sim_total" | "sim_left_pct" |
+  "left_diff" | "right_diff" | "total_diff" | "left_pct_diff", number | null>>;
+
 export type SimDetail = {
   age_ns?: number; limit_ns?: number; stage?: "bridge" | "isaac";
   waist?: "level" | "raw" | "calibrated"; command_id?: string; pose_held?: boolean;
@@ -52,6 +61,7 @@ export type SimDetail = {
 export type Ver002State = {
   imu_error?: string | null;
   sim_sync?: SimDetail & {
+    feet?: LiveFeet;
     result?: (SimDetail & {action: SimAction; state: string}) | null;
     enabled: boolean; state: string; reason?: string | null; mode: SimAction; applied?: string;
     rtt_ms?: number; offset_ms?: number; sim_seq?: number; rtf?: number | null;

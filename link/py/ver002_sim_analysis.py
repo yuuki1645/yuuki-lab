@@ -29,6 +29,22 @@ def load_kg(node):
     return None
 
 
+def foot_values(real_feet, sim_feet):
+    row = {}
+    for i, side in enumerate(("right", "left")):
+        row[side] = load_kg(real_feet[i]) if real_feet else None
+        force = num(sim_feet[side].get("normal_n")) if sim_feet else None
+        row["sim_"+side] = force / 9.80665 if force is not None else None
+    for prefix in ("", "sim_"):
+        left, right = row[prefix+"left"], row[prefix+"right"]
+        total = left + right if left is not None and right is not None else None
+        row[prefix+"total"] = total
+        row[prefix+"left_pct"] = 100 * left / total if total is not None and total >= .02 else None
+    for name in ("left", "right", "total", "left_pct"):
+        row[name+"_diff"] = delta(row[name], row["sim_"+name])
+    return row
+
+
 def project(sample, pair, usb):
     p = sample["packet"]
     if ([j["id"] for j in p["joints"]] != list(IDS)
@@ -50,17 +66,7 @@ def project(sample, pair, usb):
         row[key+"sim_goal"] = num(j["goal_deg"])
         row[key+"torque"] = num(j.get("torque_nm"))
         row[key+"diff"] = delta(row[key+"actual"], row[key+"sim"])
-    for i, side in enumerate(("right", "left")):
-        row[side] = load_kg(usb["feet"][i]) if usb else None
-        force = num(p["feet"][side].get("normal_n"))
-        row["sim_"+side] = force / 9.80665 if force is not None else None
-    for prefix in ("", "sim_"):
-        left, right = row[prefix+"left"], row[prefix+"right"]
-        total = left + right if left is not None and right is not None else None
-        row[prefix+"total"] = total
-        row[prefix+"left_pct"] = 100 * left / total if total is not None and total >= .02 else None
-    for name in ("left", "right", "total", "left_pct"):
-        row[name+"_diff"] = delta(row[name], row["sim_"+name])
+    row.update(foot_values(usb["feet"] if usb else None, p["feet"]))
     return row
 
 

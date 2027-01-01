@@ -150,6 +150,7 @@ export default function M5TelemetryPage() {
     {tab === "right-leg" && (() => {
       const renderLeg = (control?: RightBarControl) => <RightLegTab physicalControl={control} canCmd={manualCmd} frame={frame} history={history} send={stream.send}
       physical={physical || Boolean(frame?.rs485_nodes)}
+      liveFeet={!replaying && linked && state?.sim_sync?.enabled ? state.sim_sync.feet : undefined}
       sweepClockSec={replaying ? frame?.t ?? null : null} sweepLive={!replaying}
       cameraPane={<M5CameraPane camera={camera} replaying={replaying} replayCamera={rec.meta?.camera}
         playheadSec={replaying && rec.frame && typeof rec.meta?.camera?.video_t0_unix === "number"

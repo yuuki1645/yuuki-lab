@@ -8,6 +8,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "robot_description"))
 from hub_link import LIMITS
+from ver002_sim_record import match_usb
+from ver002_sim_analysis import foot_values
 from ver002_limits import FEEDBACK_DEG
 from ver002_compare import IDS, valid_sim
 from ver002_sync import (ACTIONS, LEVEL, MEASURED, PRESETS, fallen, MODEL, NAMES,
@@ -134,6 +136,34 @@ class Clock:
         return delay, min(self.history)[1]
 
 
+def live_feet(history, packet, aligned, now, mode, info, reply_ns=None):
+    """Read-only projection. Never combine a held pose with contact forces."""
+    if packet is None:
+        return dict(status="waiting")
+    if reply_ns is not None and aligned > reply_ns:
+        return dict(status="outside_window")
+    if packet.get("pose_held") or packet.get("sync_mode") in MEASURED:
+        return dict(status="held")
+    if fallen(packet):
+        return dict(status="fallen")
+    match, reason = match_usb(history, aligned, now)
+    if not match:
+        return dict(status=reason)
+    seq, stamp, feet = match
+    if [f["id"] for f in feet] != [19, 29]:
+        return dict(status="no_recent_usb")
+    values = foot_values(feet, packet["feet"])
+    comparing = (mode == packet.get("sync_mode") == "follow"
+                 and info["state"] in ("sent", "ready") and not info.get("issue"))
+    if not comparing:
+        for key in values:
+            if key.endswith("_diff"):
+                values[key] = None
+    return dict(status="follow" if comparing else "reference", real_seq=seq,
+                lag_ms=round((aligned - stamp)/1e6, 1), age_ms=round((now - aligned)/1e6, 1),
+                **values)
+
+
 class Mirror:
     def __init__(self, url, auto, read, stop, record=None):
         self.record = record
@@ -147,11 +177,17 @@ class Mirror:
         self.result = None
         self.info = {"state": "connecting" if auto else "off"}
         self.latest = None
+        self.live_epoch = self.aligned_ns = self.reply_ns = None
 
-    def status(self):
+    def status(self, epoch=None, history=()):
         with self.lock:
-            return dict(self.info, mode=self.mode, enabled=self.enabled, reason=self.reason,
+            info = dict(self.info, mode=self.mode, enabled=self.enabled, reason=self.reason,
                         result=self.result)
+            if epoch is not None and self.enabled:
+                packet = self.latest if self.live_epoch == epoch else None
+                info["feet"] = live_feet(history, packet, self.aligned_ns, time.monotonic_ns(),
+                                         self.mode, self.info, self.reply_ns)
+            return info
 
     def select(self, action):
         with self.lock:
@@ -302,6 +338,9 @@ class Mirror:
                 if self.enabled:
                     self.info = info
                     self.latest = new
+                    self.reply_ns = t3
+                    self.live_epoch = epoch
+                    self.aligned_ns = new["received_ns"] - offset if new else None
                 if generation == self.generation:
                     if action in ("align", *PRESETS):
                         self.mode = "standby"

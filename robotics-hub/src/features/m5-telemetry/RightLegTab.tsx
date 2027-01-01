@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { RightLegSchematic } from "./RightLegSchematic";
 import { JointTripleBar } from "./JointTripleBar";
+import { FootComparison } from "./FootComparison";
+import type { LiveFeet } from "./ver002Types";
 import { RightFootSole } from "./RightFootSole";
 import { PolicyObservePanel } from "./PolicyObservePanel";
 import { StickCommandPad } from "./StickCommandPad";
@@ -25,6 +27,7 @@ type Props = {
   frame: M5Frame | null;
   history: M5HistoryPoint[];
   send: (cmd: M5Cmd) => void;
+  liveFeet?: LiveFeet;
   physical?: boolean;
   physicalControl?: {mask: number; targets: Array<number | null>; onTarget: (ch:number,deg:number)=>void};
   /** 再生中は記録の時刻。ライブは null で、タイムラインが壁時計で進む。 */
@@ -54,6 +57,7 @@ export function RightLegTab({
   frame,
   history,
   send,
+  liveFeet,
   physical = false,
   physicalControl,
   cameraPane,
@@ -177,6 +181,7 @@ export function RightLegTab({
             onSelect={id => setSelected("right-" + id)}
           />}
           {policyOwned && frame?.stick ? <StickCommandPad stick={frame.stick} /> : null}
+          {liveFeet && <FootComparison data={liveFeet} />}
           <div className="m5-leg__foot m5-leg__feet">
             <RightFootSole title="左足裏" sample={frame?.foot_left} identity={physical ? frame?.rs485_nodes?.find(n => n.id === 29) : undefined} large />
             <RightFootSole title="右足裏" sample={frame?.foot} identity={physical ? frame?.rs485_nodes?.find(n => n.id === 19) : undefined} large />

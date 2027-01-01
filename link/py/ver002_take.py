@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 import uuid
 
+from ver002_sim_record import SimCapture, FILES as SIM_FILES
 from private_storage import Roots, check_tree
 from ver002_limits import COMMAND_DEG, FEEDBACK_DEG, HOLD_DEG
 from ver002_usb_proto import NODES
@@ -93,6 +94,7 @@ class Take:
         atomic(self.path / "context.json", encode(context))
         atomic(self.path / "schema.md", (DOCS / (FORMAT + ".md")).read_text(encoding="utf-8"))
         self.counts = dict.fromkeys(STREAMS, 0)
+        self.sim = SimCapture(self, encode)
         self.handles = {}
         try:
             for stream in STREAMS:
@@ -112,6 +114,8 @@ class Take:
         row = encode(dict(t_ns=stamp - self.start_ns, data=data))
         self.handles[stream].write(row)
         self.counts[stream] += 1
+        if stream == "telemetry":
+            self.sim.observe(data.get("seq"), stamp)
 
     def snapshot(self, sample, *, received_ns=None):
         """Accept a decoded USB v20 snapshot, not the Hub compatibility frame."""
@@ -133,6 +137,7 @@ class Take:
 
     def abort(self):
         """Leave unfinished files for inspection. A missing manifest excludes them."""
+        self.sim.close()
         from contextlib import ExitStack
         with ExitStack() as stack:
             for f in self.handles.values():
@@ -140,18 +145,24 @@ class Take:
             self.handles.clear()
 
     def flush(self):
+        self.sim.flush()
         for f in self.handles.values():
             f.flush()
 
     def finish(self, reason: str, *, dropped=0, end_ns=None, ended_at=None):
         if not self.handles:
             raise ValueError("Already closed")
+        has_sim = bool(self.sim.handles)
         self.abort()
+        files = FILES
+        if has_sim and not self.sim.failed:
+            files += SIM_FILES
+            self.counts.update(self.sim.counts)
         self.meta.update(ended_at=(ended_at or datetime.now().astimezone()).isoformat(), reason=reason,
                          duration_ns=(end_ns or time.monotonic_ns()) - self.start_ns,
                          counts=self.counts, dropped=dropped)
         atomic(self.path / "meta.json", encode(self.meta))
         manifest = dict(format_id=FORMAT, experiment_id=self.meta["experiment_id"],
-                        files={name: digest(self.path / name) for name in FILES})
+                        files={name: digest(self.path / name) for name in files})
         atomic(self.path / "manifest.json", encode(manifest))
         return self.path

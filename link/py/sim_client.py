@@ -7,7 +7,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "robot_description"))
 from ver002_compare import IDS, valid_sim
-from ver002_sync import MODEL, NAMES, NS, MAX_AGE, lan_ip, valid_pose
+from ver002_sync import fallen, MODEL, NAMES, NS, MAX_AGE, lan_ip, valid_pose
 
 CONFIG = Path.home() / ".yuuki-lab" / "sim_compare.yaml"
 
@@ -70,7 +70,9 @@ class Clock:
 
 
 class Mirror:
-    def __init__(self, url, auto, read, stop):
+    def __init__(self, url, auto, read, stop, record=None):
+        self.record = record
+        self.connection = 0
         self.url, self.read, self.stop = url, read, stop
         self.lock = threading.Lock()
         self.enabled = auto
@@ -101,6 +103,21 @@ class Mirror:
             self.generation += 1
             return True
 
+    def _capture(self, epoch, stamp, state, selected, packet=None, offset=None, delay=None):
+        if self.record is None:
+            return
+        try:
+            event = dict(connection=self.connection, state=state, selected=selected)
+            sample = None
+            if packet is not None:
+                event.update(revision=packet["revision"], applied=packet.get("sync_mode"),
+                             fallen=fallen(packet))
+                sample = dict(packet=packet, connection=self.connection, selected=selected,
+                              offset_ns=offset, rtt_ns=delay)
+            self.record(epoch, event, sample, stamp)
+        except Exception:
+            logging.exception("Sim recording callback failed")
+
     def run(self):
         import socketio
         import requests
@@ -116,6 +133,7 @@ class Mirror:
                     try:
                         client.connect(self.url, namespaces=[NS], transports=["polling"],
                                        auth={"model": MODEL}, wait_timeout=2)
+                        self.connection += 1
                         self.exchange(client)
                     finally:
                         client.disconnect()
@@ -126,6 +144,7 @@ class Mirror:
                 self.latest = None
                 self.reason = None
                 self.info = {"state": "disconnected" if self.enabled else "off"}
+            self._capture(self.read()[0], time.monotonic_ns(), self.info["state"], "standby")
             self.stop.wait(1)
 
     def exchange(self, client):
@@ -156,6 +175,7 @@ class Mirror:
             reply = client.call("exchange", command, namespace=NS, timeout=.7)
             t3 = time.monotonic_ns()
             state = reply["status"]
+            delay = None
             new = reply.get("packet")
             info = dict(state=state)
             if new is not None:
@@ -170,6 +190,7 @@ class Mirror:
                                 applied=new.get("sync_mode", "waiting"))
                     if note and state in ("ready", "fallen"):
                         info["state"] = note
+            self._capture(epoch, t3, info["state"], action, new, offset, delay)
             with self.lock:
                 if self.enabled:
                     self.info = info
@@ -193,10 +214,17 @@ def start(session, lock, stop, config):
             fresh = (session.usb_open and session._drive_fresh(now)
                      and now - session.sample_at < .4)
             return session.epoch, session.sample if fresh else None
+
+    def record(epoch, event, sample, stamp):
+        # Never hold the mirror lock here. Ignore replies crossing a USB restart.
+        with lock:
+            if session.epoch == epoch and session.recorder is not None:
+                session.recorder.record_sim(event, sample, stamp)
+
     url, auto = settings(config) or (None, False)
     if not url:
         return None
     import requests, socketio  # Fail before starting the thread if dependencies are missing.
-    mirror = Mirror(url, auto, read, stop)
+    mirror = Mirror(url, auto, read, stop, record)
     threading.Thread(target=mirror.run, daemon=True, name="sim-only").start()
     return mirror

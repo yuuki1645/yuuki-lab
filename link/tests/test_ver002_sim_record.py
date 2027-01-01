@@ -46,6 +46,21 @@ class Recording(unittest.TestCase):
         self.addCleanup(t.abort)
         return t
 
+    def test_held_selection_is_not_physical_follow(self):
+        t = self.take()
+        a = t.start_ns
+        t.snapshot(real(1), received_ns=a+100)
+        for i in range(2):
+            sample = sim(a+200+i, i)
+            sample["selected"] = sample["packet"]["sync_mode"] = "follow"
+            if not i:
+                sample["sync_held"] = True
+            t.sim.append((None, sample), a+300+i)
+        folder = t.finish("USB_DISCONNECT", end_ns=a+1000)
+        report = json.loads((folder / "analysis/summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["matched"], 2)
+        self.assertEqual(report["follow"], 1)
+
     def test_alignment_and_verified_copy(self):
         t = self.take()
         a = t.start_ns

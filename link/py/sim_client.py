@@ -1,11 +1,14 @@
 """Optional, outbound-only Sim mirror. Never owns the serial port or a drive lease."""
 import logging
+import math
 from pathlib import Path
 import sys
 import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "robot_description"))
+from hub_link import LIMITS
+from ver002_limits import FEEDBACK_DEG
 from ver002_compare import IDS, valid_sim
 from ver002_sync import fallen, MODEL, NAMES, NS, MAX_AGE, lan_ip, valid_pose
 
@@ -33,27 +36,53 @@ def settings(path):
     return f"http://{host}:{port}", opts.get("auto_connect", "true") == "true"
 
 
-def pose(sample, action):
+# Only project small measured overshoots onto the simulator's joint stops.
+# A larger discrepancy is useful feedback, but not a reproducible Sim pose.
+SIM_MARGIN_DEG = 2.0
+CONTINUOUS = ("preview", "follow")
+
+
+def review_pose(sample, action):
+    """Return Sim-only angles and a diagnostic. Never modify the USB sample."""
     if action == "reset":
-        return [0.] * 10
+        return [0.] * 10, {}
     if sample is None:
-        return None
+        return None, dict(issue="usb")
     nodes = sample["nodes"][:10]
-    if ([n["id"] for n in nodes] != list(IDS) or
-            any(n["status"] != "ok" or n["error"] or n["ch"] != i for i, n in enumerate(nodes))):
-        return None
+    if [n["id"] for n in nodes] != list(IDS):
+        return None, dict(issue="layout")
+    for i, n in enumerate(nodes):
+        if n["status"] != "ok" or n["error"] or n["ch"] != i:
+            return None, dict(issue="node", axis=IDS[i])
     drive = sample["drive"]
     if drive["fault"] != "none" or drive["unconfirmed"]:
-        return None
-    key = "delta_deg"
-    if action == "follow":
-        # A mixed measured/goal pose would silently invalidate a physics comparison.
-        if (drive["mode"] not in ("holding", "moving", "protective_hold")
-                or drive["mask"] != 0x3ff or any(n["torque"] != 1 for n in nodes)):
-            return None
-        key = "goal_deg"
-    values = [n[key] for n in nodes]
-    return values if valid_pose(values) else None
+        return None, dict(issue="fault")
+    follow = action == "follow"
+    if follow and (drive["mode"] not in ("holding", "moving", "protective_hold")
+                   or drive["mask"] != 0x3ff or any(n["torque"] != 1 for n in nodes)):
+        return None, dict(issue="drive")
+    values, corrections = [], []
+    for i, node in enumerate(nodes):
+        raw = node["goal_deg" if follow else "delta_deg"]
+        if type(raw) not in (int, float) or not math.isfinite(raw):
+            return None, dict(issue="missing", axis=IDS[i])
+        lo, hi = LIMITS[i]
+        lower, upper = FEEDBACK_DEG[i]
+        value = min(hi, max(lo, raw))
+        if not follow and not lower <= raw <= upper:
+            return None, dict(issue="feedback", axis=IDS[i], degrees=raw)
+        if value != raw:
+            if follow or abs(value - raw) > SIM_MARGIN_DEG:
+                return None, dict(issue="range", axis=IDS[i], degrees=raw)
+            corrections.append(dict(axis=IDS[i], measured=raw, simulated=value))
+        values.append(value)
+    if not valid_pose(values):
+        return None, dict(issue="range")
+    return values, dict(corrections=corrections) if corrections else {}
+
+
+def pose(sample, action):
+    return review_pose(sample, action)[0]
 
 
 class Clock:
@@ -79,12 +108,14 @@ class Mirror:
         self.mode = "standby"
         self.generation = 0
         self.reason = None
+        self.result = None
         self.info = {"state": "connecting" if auto else "off"}
         self.latest = None
 
     def status(self):
         with self.lock:
-            return dict(self.info, mode=self.mode, enabled=self.enabled, reason=self.reason)
+            return dict(self.info, mode=self.mode, enabled=self.enabled, reason=self.reason,
+                        result=self.result)
 
     def select(self, action):
         with self.lock:
@@ -100,20 +131,25 @@ class Mirror:
                     return False
                 self.mode = action
             self.reason = None
+            self.result = None
             self.generation += 1
             return True
 
-    def _capture(self, epoch, stamp, state, selected, packet=None, offset=None, delay=None):
+    def _capture(self, epoch, stamp, state, selected, packet=None, offset=None, delay=None, detail=None):
         if self.record is None:
             return
         try:
             event = dict(connection=self.connection, state=state, selected=selected)
+            if detail:
+                event.update(detail)
             sample = None
             if packet is not None:
                 event.update(revision=packet["revision"], applied=packet.get("sync_mode"),
                              fallen=fallen(packet))
                 sample = dict(packet=packet, connection=self.connection, selected=selected,
                               offset_ns=offset, rtt_ns=delay)
+                if state in ("no_sample", "stale", "rejected") or event["fallen"]:
+                    sample["sync_held"] = True
             self.record(epoch, event, sample, stamp)
         except Exception:
             logging.exception("Sim recording callback failed")
@@ -140,69 +176,94 @@ class Mirror:
             except Exception as exc:
                 logging.warning("Sim comparison disconnected: %s", exc)
             with self.lock:
+                if self.mode != "standby":
+                    self.reason = "link_lost"
                 self.mode = "standby"
                 self.latest = None
-                self.reason = None
                 self.info = {"state": "disconnected" if self.enabled else "off"}
             self._capture(self.read()[0], time.monotonic_ns(), self.info["state"], "standby")
             self.stop.wait(1)
 
     def exchange(self, client):
+        from socketio.exceptions import TimeoutError as ReplyTimeout
         clock = Clock()
-        packet = previous = offset = last_epoch = None
+        timeouts = 0
+        packet = previous = offset = last_epoch = revision = None
         while client.connected and self.enabled and not self.stop.is_set():
-            with self.lock:
-                action, generation = self.mode, self.generation
             epoch, sample = self.read()
-            if last_epoch is not None and last_epoch != epoch:
-                action = "standby"
-                self.select(action)
+            with self.lock:
+                if last_epoch is not None and last_epoch != epoch:
+                    self.mode, self.reason, self.result = "standby", "session", None
+                    self.generation += 1
+                action, generation = self.mode, self.generation
             last_epoch = epoch
-            command = None
-            note = None
+            command, detail = None, {}
             if action != "standby" and packet is not None:
-                values = pose(sample, action)
-                if values is None:
-                    note = "no_sample"
-                else:
-                    key = (generation, epoch, sample["seq"] if sample else None)
-                    if key != previous:
-                        command = dict(op="sim_sync", model=MODEL, names=NAMES, action=action,
-                                       deg=values, revision=packet["revision"],
-                                       sent_ns=time.monotonic_ns() + offset)
-                        previous = key
+                values, detail = review_pose(sample, action)
+                key = (generation, epoch, sample["seq"] if sample else None)
+                if values is not None and key != previous:
+                    command = dict(op="sim_sync", model=MODEL, names=NAMES, action=action,
+                                   deg=values, revision=revision, sent_ns=time.monotonic_ns() + offset)
+                    # A missed reply never justifies re-stamping an old USB frame.
+                    previous = key
             t0 = time.monotonic_ns()
-            reply = client.call("exchange", command, namespace=NS, timeout=.7)
+            try:
+                reply = client.call("exchange", command, namespace=NS, timeout=.7)
+                timeouts = 0
+            except ReplyTimeout:
+                # Skip an isolated missing ACK. A persistent failure needs a new link.
+                timeouts += 1
+                if timeouts >= 3 or not client.connected:
+                    raise
+                reply = {"status": "waiting"}
             t3 = time.monotonic_ns()
             state = reply["status"]
             delay = None
             new = reply.get("packet")
-            info = dict(state=state)
             if new is not None:
                 if not valid_sim(new, new.get("revision")):
                     raise ValueError("Sim model/schema mismatch")
-                delay, offset = clock.update(t0, reply["t1"], reply["t2"], t3)
-                if t3 + offset - new["bridge_received_ns"] > MAX_AGE:
-                    new, info = None, dict(state="waiting")
+                if t3 - t0 >= MAX_AGE:
+                    new, state = None, "waiting"
                 else:
-                    info.update(rtt_ms=round(delay/1e6, 2), offset_ms=round(offset/1e6, 2),
-                                sim_seq=new["seq"], rtf=new["real_time_factor"],
-                                applied=new.get("sync_mode", "waiting"))
-                    if note and state in ("ready", "fallen"):
-                        info["state"] = note
-            self._capture(epoch, t3, info["state"], action, new, offset, delay)
+                    delay, offset = clock.update(t0, reply["t1"], reply["t2"], t3)
+                    if t3 + offset - new["bridge_received_ns"] > MAX_AGE:
+                        new, state = None, "waiting"
+            changed = new is not None and revision is not None and new["revision"] != revision
+            if new is not None:
+                revision = new["revision"]
+            if changed and action in CONTINUOUS:
+                detail = dict(issue="session")
+            if detail.get("issue") and state in ("ready", "fallen"):
+                state = "no_sample"
+            info = dict(state=state, **detail)
+            if new is not None:
+                info.update(rtt_ms=round(delay/1e6, 2), offset_ms=round(offset/1e6, 2),
+                            sim_seq=new["seq"], rtf=new["real_time_factor"],
+                            applied=new.get("sync_mode", "waiting"))
+            self._capture(epoch, t3, state, action, new, offset, delay, detail)
             with self.lock:
                 if self.enabled:
                     self.info = info
                     self.latest = new
-                if generation == self.generation and (
-                        new is None or note or state == "stale" or
-                        (state == "fallen" and action == "follow") or
-                        action in ("align", "reset") or
-                        (packet and new and new["revision"] != packet["revision"])):
-                    self.mode = "standby"
-                    if note or state in ("stale", "fallen"):
-                        self.reason = note or state
+                if generation == self.generation:
+                    if action in ("align", "reset"):
+                        # These buttons are one-shot, even when delivery is uncertain.
+                        self.mode = "standby"
+                        self.result = dict(action=action, state=state, **detail)
+                        if command and state == "sent":
+                            self.result["sent_ns"] = command["sent_ns"]
+                    elif action in CONTINUOUS:
+                        # Missing USB/Sim frames and expired commands skip this
+                        # update only. Never cross a Sim reset or follow a fall.
+                        if changed or state == "rejected" or (
+                                action == "follow" and new and fallen(new)):
+                            self.mode = "standby"
+                            self.reason = "session" if changed else (
+                                "rejected" if state == "rejected" else "fallen")
+                    if (self.result and new and "sent_ns" in self.result and
+                            new.get("applied_ns") == self.result["sent_ns"]):
+                        self.result = dict(self.result, state="applied")
             packet = new
             self.stop.wait(max(.002, .05 - (time.monotonic_ns()-t0)/1e9))
 

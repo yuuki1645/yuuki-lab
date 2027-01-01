@@ -138,3 +138,5 @@ client.wait()
   ソルバー、床材、接触条件までの同等性は未検証です。
 
 Kit を使わない回帰テストはルートで `python -m unittest discover -s isaac-sim/tests` を実行します。
+
+実機と連携する場合は [サブPCからのSim同期（Phase 3〜4）](../docs/ver002_sim_sync.md) を参照してください。

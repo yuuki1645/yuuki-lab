@@ -15,6 +15,7 @@ import { M5RecordLibrary } from "./M5RecordLibrary";
 import { useM5Camera } from "./useM5Camera";
 import { useM5Recording } from "./useM5Recording";
 import { useM5TelemetryStream } from "./useM5TelemetryStream";
+import { SimSync } from "./SimSync";
 import { EventsLog } from "./EventsLog";
 
 const TABS = [
@@ -125,6 +126,8 @@ export default function M5TelemetryPage() {
       <a className="m5__btn" href="?source=isaac">Isaac Sim</a>
       <button type="button" className="m5__btn" onClick={stream.reconnect}>再接続</button>
     </div>
+    {!replaying && state?.sim_sync && stream.wsStatus === "connected" &&
+      <SimSync sync={state.sim_sync} send={stream.sendSim} fresh={fresh} />}
     <M5RecordBar rec={rec} camera={camera} atomOk={physical && fresh && !replaying} />
     <M5RecordLibrary open={rec.libraryOpen} onClose={() => rec.setLibraryOpen(false)}
       rows={rec.library} loading={rec.libraryLoading} error={rec.libraryError} busy={rec.busy}

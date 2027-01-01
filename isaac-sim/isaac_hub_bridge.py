@@ -2,7 +2,7 @@
 """robotics-hub と Isaac 再生スクリプトのあいだに立つ橋。
 
 Hub とは実機と同じ Socket.IO イベント（m5/frame, m5/cmd, m5/control）。
-ポートは 8795。実機の ver002_bridge.py（8794）とは同時に使わない。
+ポートは 8795。--compare-peer 指定時のみ実機ブリッジから専用経路で同期する。
 
 Isaac とは 127.0.0.1:8796 の TCP で JSON を 1 行ずつやり取りする。
 度とラジアンの変換はここだけで行う。Isaac 側に flask は入れない。
@@ -163,6 +163,7 @@ class Bridge:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self.relay = None
         self.manual = False
         self.cmd_deg = [0.0] * JOINT_COUNT
         self.revision = None
@@ -232,7 +233,7 @@ class Bridge:
             # delayed feedback cannot overwrite a subsequent slider command.
             revision = msg.get("revision")
             degrees = msg.get("manual_deg")
-            if (self.manual and type(revision) is int and revision != self.revision
+            if (self.manual and type(revision) is int and (self.relay or revision != self.revision)
                     and isinstance(degrees, list) and len(degrees) == JOINT_COUNT
                     and all(valid_target(i, x) for i, x in enumerate(degrees))):
                 self.cmd_deg = list(degrees)
@@ -247,12 +248,16 @@ class Bridge:
         self._emit(EVT_CONTROL, control)
         self._emit(EVT_STATUS, status)
 
+        packet = None
         if comparison is not None and valid_sim(comparison, revision):
-            self._emit(COMPARE_EVENT, dict(comparison, bridge_received_ns=received_ns))
+            packet = dict(comparison, bridge_received_ns=received_ns)
+            self._emit(COMPARE_EVENT, packet)
+        if self.relay:
+            self.relay.update(packet)
 
     def on_hub_cmd(self, payload: dict) -> None:
         with self._lock:
-            if not self.manual or payload.get("model") != MODEL:
+            if self.relay or not self.manual or payload.get("model") != MODEL:
                 return
             if payload.get("op") == "joint":
                 ch, deg = payload.get("ch"), payload.get("deg")
@@ -278,6 +283,8 @@ class Bridge:
             }
 
     def mark_isaac(self, connected: bool) -> None:
+        if self.relay:
+            self.relay.update(None)
         with self._lock:
             self.revision = None
             self.isaac_connected = connected
@@ -390,7 +397,7 @@ class IsaacTcp(threading.Thread):
         self.listening = threading.Event()
         self._client: socket.socket | None = None
         self._buf = b""
-        self._send_lock = threading.Lock()
+        self._send_lock = threading.RLock()
 
     def send(self, payload: dict) -> None:
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
@@ -465,13 +472,23 @@ class IsaacTcp(threading.Thread):
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    import argparse
+    from ver002_sync import lan_ip
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--compare-peer", type=lan_ip, help="Allow one Sim follower from this sub-PC IPv4")
+    args = parser.parse_args()
     bridge = Bridge()
     tcp = IsaacTcp(bridge)
-    tcp.start()
 
     app = Flask("isaac_hub_bridge")
     socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading", async_handlers=False)
     bridge.set_emitters(socketio, tcp.send)
+    if args.compare_peer:
+        from sim_relay import Relay, register
+        bridge.relay = Relay(args.compare_peer, tcp.send)
+        register(socketio, bridge.relay)
+        LOG.info("Sim sync from %s only; manual Hub commands disabled", args.compare_peer)
+    tcp.start()
     # 比較は実機の橋と同じ API。再生中はこちらが起きている。
     import sys
     from pathlib import Path

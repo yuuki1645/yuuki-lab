@@ -48,6 +48,7 @@ export type SimDetail = {
   corrections?: {axis: number; measured: number; simulated: number}[];
 };
 export type Ver002State = {
+  imu_error?: string | null;
   sim_sync?: SimDetail & {
     result?: (SimDetail & {action: SimAction; state: string}) | null;
     enabled: boolean; state: string; reason?: string | null; mode: SimAction; applied?: string;

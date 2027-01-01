@@ -1,3 +1,4 @@
+import type { ImuLink } from "./WaistImu";
 import { compatible } from "./jointControlRules";
 import type { DriveCommand, DriveReply, SimAction } from "./ver002Types";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -41,7 +42,7 @@ function applyHelloRecord(
   if (hello.record) setRecordStatus(hello.record);
 }
 
-export type M5TelemetryStream = {
+export type M5TelemetryStream = ImuLink & {
   wsStatus: M5WsStatus;
   /** つながった側。未接続のあいだは null */
   source: M5LinkSource | null;
@@ -110,6 +111,21 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     // Simulator policy / manual commands remain independent.
     if (source === "isaac") socket.emit("m5/cmd", cmd);
   }, [source]);
+
+  // Keep the 25 Hz channel local to the IMU panel, outside the joint UI.
+  const subscribeImu = useCallback<ImuLink["subscribeImu"]>(receive => {
+    const socket = socketRef.current;
+    socket?.on("ver002/imu", receive);
+    return () => { socket?.off("ver002/imu", receive); };
+  }, []);
+  const calibrateImu = useCallback<ImuLink["calibrateImu"]>((session, action, done) => {
+    const socket = socketRef.current;
+    if (!socket?.connected || !ver002Ref.current) return done("実機未接続");
+    socket.volatile.timeout(2500).emit("ver002/imu/calibrate", {session, action},
+      (err: Error | null, result?: DriveReply) => done(err ? "応答を確認できません" :
+        result?.ok ? (action === "yaw" ? "Yaw をリセットしました" : "補正設定を保存しました") :
+          result?.error ?? "補正できません"));
+  }, []);
 
   const sendSim = useCallback((action: SimAction, reply: (ok: boolean) => void) => {
     const socket = socketRef.current;
@@ -355,6 +371,8 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     send,
     sendDrive,
     sendSim,
+    subscribeImu,
+    calibrateImu,
     ownsDrive,
     reconnect,
   };

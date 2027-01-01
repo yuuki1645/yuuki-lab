@@ -1,6 +1,7 @@
 """CoreS3 v20 wire codec. No serial I/O or automatic protocol negotiation."""
 import math
 import struct
+import ver002_imu as imu
 
 from usb_frame import encode_frame
 import ver002_usb_proto as v19
@@ -92,7 +93,8 @@ BASE_CAPS = v19.FULL_FEEDBACK | v19.FOOT_FEEDBACK
 JOINT_CONTROL = 16
 TIMING = 0x23
 TIMING_STRUCT = struct.Struct("<B8I10H")
-SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size}
+SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size,
+         imu.FRAME: imu.BATCH.size}
 
 
 class FrameParser(v19.FrameParser):

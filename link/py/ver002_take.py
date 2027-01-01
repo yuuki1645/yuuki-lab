@@ -113,6 +113,9 @@ class Take:
         if stream == "telemetry" and "joints" not in data:
             raise ValueError("Use snapshot() for decoded v20 samples")
         row = encode(dict(t_ns=stamp - self.start_ns, data=data))
+        if stream == "imu" and stream not in self.handles:
+            self.handles[stream] = (self.path / "imu.jsonl").open("x", encoding="utf-8")
+            self.counts[stream] = 0
         self.handles[stream].write(row)
         self.counts[stream] += 1
         if stream == "telemetry":
@@ -155,7 +158,7 @@ class Take:
             raise ValueError("Already closed")
         has_sim = bool(self.sim.handles)
         self.abort()
-        files = FILES
+        files = FILES + (("imu.jsonl",) if "imu" in self.counts else ())
         if has_sim and not self.sim.failed:
             files += SIM_FILES
             self.counts.update(self.sim.counts)

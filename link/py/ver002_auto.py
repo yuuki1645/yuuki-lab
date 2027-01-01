@@ -69,7 +69,9 @@ class AutoRecorder:
         seg = self.segment
         if seg is None:
             return
-        if stream != "events" and self.queue.qsize() >= self.capacity:
+        # A burst of IMU frames must not displace drive events or joint snapshots.
+        limit = max(1, self.capacity // 3) if stream == "imu" else self.capacity
+        if stream != "events" and self.queue.qsize() >= limit:
             seg.lost[stream] += 1
             return
         try:

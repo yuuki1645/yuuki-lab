@@ -8,6 +8,7 @@
 #include <soc/rtc_cntl_reg.h>
 #include "../grove_power.hpp"
 #include "probe.hpp"
+#include "imu.hpp"
 #include "foot_sample.hpp"
 #include "ver002_usb.hpp"
 #include "right_test.hpp"
@@ -79,7 +80,7 @@ static void usbTask(void*) {
     bool active = false;
     bool sent = false;
     uint32_t lastHeartbeat = 0;
-    uint32_t lastSeq = 0;
+    uint32_t lastSeq = 0, imuSeq = 0;
     uint32_t drops = 0;
     for (;;) {
         // Bound input work so a noisy host can't starve snapshot transmission.
@@ -99,6 +100,8 @@ static void usbTask(void*) {
                     }
                     const bool ok = wire::dispatch(type, request, gBootId, gBusState, sendUsb, session);
                     if (ok && type == u::kHelloRequest) {
+                        waist::Batch prior{};
+                        if (waist::take(prior, imuSeq)) imuSeq = prior.sequence;
                         active = true;
                         sent = false; // deliver latest complete sweep after HELLO
                         lastHeartbeat = now;
@@ -141,6 +144,10 @@ static void usbTask(void*) {
                 sent = true;
                 if (!sendUsb(u::kSnapshot, &snap, sizeof(snap))) ++drops;
                 else sendUsb(wire::kTiming,&timing,sizeof(timing));
+            } else {
+                waist::Batch batch{};
+                if (waist::take(batch, imuSeq) && sendUsb(waist::kFrame, &batch, sizeof(batch)))
+                    imuSeq = batch.sequence;
             }
         }
         vTaskDelay(pdMS_TO_TICKS(2));
@@ -165,6 +172,8 @@ void setup() {
     }
     // Like legacy core-s3, USB runs independently on core 0.
     xTaskCreatePinnedToCore(usbTask, "ver002-usb", 4096, nullptr, 2, nullptr, 0);
+    if (gBusState == u::BusState::Ready)
+        xTaskCreatePinnedToCore(waist::sampleTask, "waist-imu", 4096, &gBootId, 1, nullptr, 0);
 }
 
 void loop() {

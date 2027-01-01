@@ -106,3 +106,19 @@ Sim ストリームを含む新規実験では、記録ワーカーが次の6フ
   t_s は同じ開始基準の換算Sim採取時刻。j0～9 は ID 11～15、21～25。実機 actual / goal、Sim sim / sim_goal、
   diff は度、amp は A、torque は N·m。床反力は 9.80665 で割って kg 相当とし、左足比率は合計20g相当以上で算出。
   base_z と com_x/y/z は m。非対応・欠測は空欄。follow_pair が0の行は姿勢比較の統計に含めない。
+
+## 腰 IMU（任意）
+
+- USB v20 の 0x24 は little endian の 80 B。boot_id・バッチ連番・累積エラー各 u32、
+  4件の (device_us u32, raw i16×6)、version・有効ビット・初期化済み・予約0 各 u8。
+  関節スナップショットと独立。機体で100 Hz設定、USBでは4計測ずつまとめる。
+- imu.jsonl は1計測につき1行。t_ns はサブPC側の受信処理時刻で、同一バッチの4行はほぼ同時。
+  device_us はCoreS3が読んだ時刻（µs、2^32で周回）。seq はバッチ連番、index は0〜3。
+  boot_idと連番で区別し、関節のseqとは結合しない。errors は取得失敗累計、gaps はホスト検出の欠落バッチ数。
+- raw はチップ軸の加速度3軸（8192 count/g）・角速度3軸（32768 count/2000 deg/s）。
+  calibration.matrix はチップから機体への回転行列、bias はチップ軸の静止ジャイロ補正値（rad/s）。
+  level/forward/gyro は各補正の実施状況。events.jsonl の source=imu に補正操作を残す。
+- 機体軸は前・左・上。accel_m_s2 は比力（水平静止で +Z に 9.80665）、gyro_rad_s は補正後の角速度。
+  orientation_wxyz は機体からワールドへの単位四元数、projected_gravity は機体座標の単位重力方向。
+  roll_deg / pitch_deg / yaw_deg は度。Yaw は相対角で再初期化時にゼロとなる。
+  valid=false では issue に init / read / gravity を残し、推定姿勢は出さない。

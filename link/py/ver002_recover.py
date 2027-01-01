@@ -29,7 +29,8 @@ def recover(roots, relative):
         check_tree(folder / "schema.md")
         atomic(take.path / "schema.md", (folder / "schema.md").read_text(encoding="utf-8"))
         last = skipped = 0
-        for stream in STREAMS:
+        streams = STREAMS + (("imu",) if (folder / "imu.jsonl").is_file() else ())
+        for stream in streams:
             path = folder / (stream + ".jsonl")
             check_tree(path)
             with path.open("rb") as source:

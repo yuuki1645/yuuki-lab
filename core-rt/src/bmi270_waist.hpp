@@ -25,3 +25,6 @@ bool bmi270Read(float specific_force_g[3], float gyro_rad_s[3]);
 
 /** 最後に読めたサンプルからのミリ秒。未取得は 65535。 */
 uint16_t bmi270AgeMs();
+
+// Chip coordinates, no cached fallback. 1=fresh, 0=waiting, -1=I2C error.
+int bmi270Fresh(int16_t counts[6]);

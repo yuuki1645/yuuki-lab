@@ -1,16 +1,34 @@
 import { useState } from "react";
-import type { SimAction, Ver002State } from "./ver002Types";
+import type { SimAction, SimDetail, Ver002State } from "./ver002Types";
 
 const states: Record<string, string> = {
   off: "切断中", connecting: "接続中", disconnected: "再接続待ち・接続先と許可IPを確認",
   waiting: "Sim 起動・再生待ち", ready: "接続済み", sent: "送信済み", fallen: "転倒・再同期が必要",
   no_sample: "送信保留・10軸の応答、角度範囲と駆動状態を確認",
-  stale: "同期切れ・モードを再選択", config_error: "sim_compare.yaml と依存関係を確認",
+  stale: "古い指令を破棄", applied: "反映済み", rejected: "接続拒否",
+  link_lost: "Sim 接続が切れました。再接続後にモードを再選択してください",
+  session: "USB または Sim が再初期化されました。モードを再選択してください", config_error: "sim_compare.yaml と依存関係を確認",
 };
 const modes: Record<string, string> = {
   preview: "実測姿勢再現（評価対象外）", follow: "目標角追従", standby: "待機",
   reset: "直立リセット", align: "実測から初期化", waiting: "待機",
 };
+
+const issues: Record<string, string> = {
+  session: "セッション変更", usb: "新しい実機データ待ち", layout: "10軸の構成を確認", node: "応答異常",
+  fault: "実機の異常・停止確認待ち", drive: "全10軸の保持待ち",
+  missing: "角度データなし", feedback: "実測監視範囲外", range: "Sim で再現できない角度",
+};
+
+function Detail({ data }: { data: SimDetail }) {
+  return <>
+    {data.issue && <> · {data.axis != null && `ID ${data.axis} `}
+      {data.degrees != null && `${data.degrees.toFixed(2)}° `}{issues[data.issue] ?? data.issue}</>}
+    {data.corrections?.map(c => <span key={c.axis}>
+      {" · "}Sim のみ補正 ID {c.axis} 実測 {c.measured.toFixed(2)}° → {c.simulated.toFixed(2)}°
+    </span>)}
+  </>;
+}
 
 type Props = {
   sync: NonNullable<Ver002State["sim_sync"]>;
@@ -21,15 +39,28 @@ type Props = {
 export function SimSync({ sync, send, fresh }: Props) {
   const [error, setError] = useState(false);
   const ready = sync.sim_seq != null;
+  const continuous = sync.mode === "preview" || sync.mode === "follow";
+  const pending = continuous && (sync.issue || !ready || sync.applied !== sync.mode || sync.state === "stale");
+  const result = sync.result;
   const button = (action: SimAction, label: string, disabled = false) =>
     <button type="button" className="m5__btn" disabled={disabled}
+      aria-pressed={action === "preview" || action === "follow" ? action === sync.mode : undefined}
+      style={action === sync.mode && continuous ? {boxShadow: "inset 0 0 0 2px #38bdf8"} : undefined}
       onClick={() => send(action, ok => setError(!ok))}>{label}</button>;
   return <section aria-label="Sim 同期">
     <div className="m5__meta">
-      Sim 同期 · {states[sync.state] ?? sync.state} · 選択 {modes[sync.mode]}
+      Sim 同期 · {pending ? "送信保留・選択を維持" : continuous && ready ? "接続済み" : states[sync.state] ?? sync.state} · 選択 {modes[sync.mode]}
       {sync.applied && <> · Sim 側 {modes[sync.applied]}</>}
       {ready && <> · #{sync.sim_seq} · RTT {sync.rtt_ms} ms · RTF {sync.rtf?.toFixed(2) ?? "—"}</>}
     </div>
+    {continuous && <div className="m5__meta">
+      {pending ? "有効なデータで自動再開" : "同期中"}<Detail data={sync} />
+      {sync.state === "stale" && " · 古い指令を破棄"}
+    </div>}
+    {result && <div role="status" className="m5__meta">
+      {modes[result.action]}（1回） · {result.state === "sent" ? "送信済み・反映未確認" :
+        result.state === "applied" ? "反映済み" : "未確認・必要なら再操作"}<Detail data={result} />
+    </div>}
     {sync.state !== "config_error" && <div className="m5__toolbar">
       {sync.enabled ? button("off", "Sim 切断") : button("connect", "Sim 接続")}
       {sync.enabled && <>

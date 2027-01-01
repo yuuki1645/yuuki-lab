@@ -43,8 +43,13 @@ export type Ver002Timing = {
 };
 
 export type SimAction = "connect" | "off" | "standby" | "preview" | "follow" | "align" | "reset";
+export type SimDetail = {
+  issue?: string; axis?: number; degrees?: number;
+  corrections?: {axis: number; measured: number; simulated: number}[];
+};
 export type Ver002State = {
-  sim_sync?: {
+  sim_sync?: SimDetail & {
+    result?: (SimDetail & {action: SimAction; state: string}) | null;
     enabled: boolean; state: string; reason?: string | null; mode: SimAction; applied?: string;
     rtt_ms?: number; offset_ms?: number; sim_seq?: number; rtf?: number | null;
   };

@@ -119,7 +119,8 @@ class Report:
             self.misses[why if why in ("no_recent_usb", "stale_sim", "outside_window") else "unknown"] += 1
         for key, stat in self.sync.items():
             stat.add(row[key])
-        eligible = bool(usb and mode == "follow" and pair["selected"] == "follow")
+        eligible = bool(usb and mode == "follow" and pair["selected"] == "follow"
+                        and not sample.get("sync_held"))
         if eligible:
             self.follow += 1
             for ch, stat in enumerate(self.axes):

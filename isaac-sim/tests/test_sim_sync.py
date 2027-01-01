@@ -19,7 +19,7 @@ from test_compare import simulated
 from isaac_hub_bridge import Bridge
 from ver002_sync import MAX_AGE, MODEL, NAMES, NS, valid_command
 from sim_relay import Follower, Relay, register
-from sim_client import Mirror, Clock, pose, settings
+from sim_client import Mirror, Clock, pose, review_pose, settings
 
 
 def real():
@@ -72,6 +72,131 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(pose(s, "preview"), [2.]*10)
         s["nodes"][1]["status"] = "timeout"
         self.assertIsNone(pose(s, "preview"))
+
+    def test_measured_limits_leave_raw_and_goals_unchanged(self):
+        s = real()
+        s["nodes"][2].update(delta_deg=-.615, goal_deg=-.615)
+        s["nodes"][7]["delta_deg"] = -2.
+        for action in ("preview", "align"):
+            values, detail = review_pose(s, action)
+            self.assertEqual(values[2::5], [0., 0.])
+            self.assertEqual([c["axis"] for c in detail["corrections"]], [13, 23])
+            self.assertEqual(s["nodes"][2]["delta_deg"], -.615)
+        self.assertIsNone(pose(s, "follow"))
+        for raw, issue in [(-2.001, "range"), (-45, "range"), (-46.1, "feedback"),
+                           (114, "feedback"), (None, "missing"), (math.nan, "missing")]:
+            s["nodes"][2]["delta_deg"] = raw
+            values, detail = review_pose(s, "preview")
+            self.assertIsNone(values)
+            self.assertEqual((detail["axis"], detail["issue"]), (13, issue))
+
+    def test_sync_gaps_and_boundaries(self):
+        from socketio.exceptions import TimeoutError as ReplyTimeout
+        sample = real()
+        epoch = 1
+        current = sample
+        sent, events = [], []
+        stop = Mock()
+        stop.is_set.return_value = False
+        mirror = Mirror("", True, lambda: (epoch, current), stop,
+                        record=lambda *args: events.append(args[1]))
+        client = Mock(connected=True)
+        revision = 51
+        state = "ready"
+        applied = -1
+
+        def exchange(_, cmd, **kwargs):
+            if cmd:
+                sent.append(cmd)
+            if state == "timeout":
+                raise ReplyTimeout()
+            if state == "waiting":
+                return dict(status="waiting")
+            packet = dict(awake(), revision=revision, applied_ns=applied)
+            if state == "fallen":
+                packet["base"]["position_m"][2] = .2
+            now = time.monotonic_ns()
+            return dict(status="sent" if cmd and state == "ready" else state,
+                        packet=packet, t1=now, t2=now)
+
+        def steps():
+            nonlocal epoch, current, state, revision, applied
+            self.assertTrue(mirror.select("follow"))
+            yield
+            self.assertEqual(len(sent), 1)
+            # With 300 ms USB sweeps and one missed frame, the last 200 ms
+            # of a 600 ms gap fail the 400 ms freshness check.
+            current = None
+            for _ in range(4):
+                yield
+                self.assertEqual(mirror.status()["mode"], "follow")
+                self.assertEqual(mirror.status()["issue"], "usb")
+            current = sample
+            yield
+            self.assertEqual(len(sent), 1)
+            current["seq"] += 2
+            yield
+            self.assertEqual(len(sent), 2)
+            for state in ("waiting", "timeout", "ready"):
+                yield
+                self.assertEqual(mirror.status()["mode"], "follow")
+            state = "stale"
+            current["seq"] += 1
+            yield
+            self.assertEqual(mirror.status()["mode"], "follow")
+            state = "ready"
+            yield
+            self.assertEqual(len(sent), 3)
+            current["seq"] += 1
+            yield
+            self.assertEqual(len(sent), 4)
+            self.assertTrue(mirror.select("preview"))
+            current["nodes"][2]["delta_deg"] = -4.
+            yield
+            self.assertEqual(mirror.status()["axis"], 13)
+            self.assertEqual(mirror.status()["mode"], "preview")
+            current["nodes"][2]["delta_deg"] = -.615
+            current["seq"] += 1
+            yield
+            self.assertEqual(events[-1]["corrections"][0]["measured"], -.615)
+            self.assertEqual(sent[-1]["deg"][2], 0.)
+            self.assertTrue(mirror.select("standby"))
+            current["seq"] += 1
+            yield
+            self.assertEqual(len(sent), 5)
+            self.assertTrue(mirror.select("align"))
+            yield
+            self.assertEqual(mirror.status()["result"]["state"], "sent")
+            applied = sent[-1]["sent_ns"]
+            revision += 1
+            yield
+            self.assertEqual(mirror.status()["result"]["state"], "applied")
+            self.assertEqual(len(sent), 6)
+            self.assertTrue(mirror.select("follow"))
+            state = "waiting"
+            yield
+            revision += 1
+            state = "ready"
+            yield
+            self.assertEqual(mirror.status()["reason"], "session")
+            self.assertEqual(mirror.status()["mode"], "standby")
+            self.assertTrue(mirror.select("preview"))
+            epoch += 1
+            yield
+            self.assertEqual(mirror.status()["mode"], "standby")
+            self.assertTrue(mirror.select("follow"))
+            state = "fallen"
+            yield
+            self.assertEqual(mirror.status()["reason"], "fallen")
+            self.assertEqual(mirror.status()["mode"], "standby")
+            client.connected = False
+            yield
+
+        client.call.side_effect = exchange
+        script = steps()
+        stop.wait.side_effect = lambda _: next(script)
+        mirror.exchange(client)
+        self.assertFalse(client.connected)
 
     def test_follow_mapping_and_expiry(self):
         f = Follower()

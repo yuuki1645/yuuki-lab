@@ -1,10 +1,9 @@
 """Single-peer Sim-only Socket.IO channel. No hardware commands or USB imports."""
 import math
 import threading
-import time
 
 from hub_link import MODEL
-from ver002_sync import LEVEL, MAX_AGE, MEASURED, NS, PRESETS, fallen, command_issue
+from ver002_sync import LEVEL, MAX_AGE, MEASURED, NS, PRESETS, fallen, command_issue, expiry_detail, sync_now_ns
 
 
 class Relay:
@@ -24,7 +23,7 @@ class Relay:
                     not isinstance(auth, dict) or auth.get("model") != MODEL):
                 return False
             self.owner = sid
-            self.last_sent = time.monotonic_ns()
+            self.last_sent = sync_now_ns()
             return True
 
     def disconnect(self, sid):
@@ -33,7 +32,7 @@ class Relay:
                 self.owner = None
 
     def exchange(self, sid, command):
-        now = time.monotonic_ns()
+        now = sync_now_ns()
         with self.lock:
             packet = self.latest
             if sid != self.owner:
@@ -52,7 +51,8 @@ class Relay:
                         state, issue = "waiting", "tcp"
                     else:
                         state = "sent"
-            return dict(status=state, issue=issue, packet=packet, t1=now, t2=time.monotonic_ns())
+            detail = expiry_detail(command, now, "bridge") if issue == "expired" else {}
+            return dict(status=state, issue=issue, packet=packet, t1=now, t2=sync_now_ns(), **detail)
 
 
 def register(socketio, relay):
@@ -85,6 +85,8 @@ class Follower:
                         status="rejected")
         if not self.accept(msg, revision, now, hold, mapping):
             self.ack["issue"] = command_issue(msg, revision, now) or "duplicate"
+            if self.ack["issue"] == "expired":
+                self.ack.update(expiry_detail(msg, now, "isaac"))
             return hold
         placement = None
         if self.mode != "follow":

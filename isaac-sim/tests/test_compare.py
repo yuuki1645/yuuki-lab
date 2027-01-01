@@ -80,7 +80,7 @@ class ComparisonTest(unittest.TestCase):
         self.assertIsNone(contact_summary(None)["right"]["contact"])
 
     def test_reset_and_pause(self):
-        with patch("compare_sample.time.monotonic_ns", side_effect=[0, 10**9, 10**10, 11*10**9, 12*10**9, 13*10**9]):
+        with patch("compare_sample.sync_now_ns", side_effect=[0, 10**9, 10**10, 11*10**9, 12*10**9, 13*10**9]):
             clock = PhysicsClock()
             clock.step(1.)
             self.assertEqual(clock.sample()[-1], 1.)

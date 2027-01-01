@@ -129,3 +129,37 @@ RTF の補正と角速度の不整合調査は保留中です。初回は静止�
 python -m unittest discover -s isaac-sim/tests
 python -m unittest discover -s link/tests
 ```
+
+## メインPC単体で同期経路を確認する
+
+実機・USB・サブPCは不要です。実行中の比較ブリッジと Sim を終了し、同じコミットで
+起動し直します。以下はリポジトリ直下でそれぞれ別の PowerShell から実行します。
+テスト中は Sim の姿勢を変更します。
+
+1. メインPC自身だけを比較クライアントとして許可します。
+
+   ```powershell
+   & "$HOME\.venvs\yuuki-hardware\Scripts\python.exe" .\isaac-sim\isaac_hub_bridge.py --compare-peer 127.0.0.1
+   ```
+
+2. Sim を起動し、COMPARE / FREE で再生中になるまで待ちます。
+
+   ```powershell
+   C:\isaacsim\python.bat .\isaac-sim\isaac_hub_play.py --compare
+   ```
+
+3. 次のコマンドを1回実行します。
+
+   ```powershell
+   & "$HOME\.venvs\yuuki-hardware\Scripts\python.exe" .\isaac-sim\check_sim_sync.py
+   ```
+
+   `PASS reset` と `PASS crouch` は各指令IDに対する Isaac の反映応答、
+   `PASS expired` は500msを超えた直立指令をブリッジで破棄したことを表します。
+   静止維持や足圧の一致は判定しません。失敗時は表示された段階と時刻差を確認します。
+   通常運用に戻すにはテスト用ブリッジを終了し、上記「1. メイン PC」の
+   `--compare-peer` にサブPCのIPv4を指定して再起動します。
+
+メインPC内の比較用時刻には両プロセスとも perf_counter_ns（Windows の QPC）を使用します。
+Python 3.12 の GetTickCount64 と 3.13 の QPC の差を固定値で補正しません。
+サブPCの記録時計とPC間の時計差推定、PhysXの経過時間は従来どおりです。

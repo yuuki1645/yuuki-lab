@@ -15,6 +15,7 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "robot_description"))
 
+from ver002_sync import sync_now_ns
 from hub_link import MODEL, ISAAC_TCP_HOST, ISAAC_TCP_PORT, JOINT_COUNT, joint_names
 from centered_model import PACKAGE, ROOT, prepare
 from workbench import Geometry, UPRIGHT, CROUCH, capture, load_pose, reset_robot, save_pose, targets
@@ -172,7 +173,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
     pending = True
     measured = None
     hold = [0.] * JOINT_COUNT
-    revision = time.monotonic_ns() // 1000
+    revision = sync_now_ns() // 1000
     was_connected = False
     was_paused = False
     while simulation_app.is_running():
@@ -261,7 +262,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
             pending = False
         for msg in link.take_messages():
             if compare and isinstance(msg, dict) and msg.get("op") == "sim_sync":
-                hold = follower.apply(msg, revision, time.monotonic_ns(), hold, mapping, geometry, robot)
+                hold = follower.apply(msg, revision, sync_now_ns(), hold, mapping, geometry, robot)
                 if follower.ack["status"] == "rejected":
                     panel.status.text = "Sim sync / rejected: " + follower.ack["issue"]
                     continue
@@ -276,7 +277,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
                 if compare:
                     follower = Follower()
         if compare:
-            hold = follower.target(hold, time.monotonic_ns())
+            hold = follower.target(hold, sync_now_ns())
             if follower.pin:
                 panel.status.text = "Sim sync / pose held (no physics comparison)"
             elif follower.mode == "waiting" and panel.status.text.startswith("Sim sync"):

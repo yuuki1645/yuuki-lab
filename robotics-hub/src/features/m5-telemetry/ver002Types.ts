@@ -44,6 +44,7 @@ export type Ver002Timing = {
 
 export type SimAction = "connect" | "off" | "standby" | "preview" | "follow" | "align" | "reset" | "crouch";
 export type SimDetail = {
+  age_ns?: number; limit_ns?: number; stage?: "bridge" | "isaac";
   waist?: "level" | "raw" | "calibrated"; command_id?: string; pose_held?: boolean;
   issue?: string; axis?: number; degrees?: number;
   corrections?: {axis: number; measured: number; simulated: number}[];

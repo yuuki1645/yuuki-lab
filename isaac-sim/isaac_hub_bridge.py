@@ -30,6 +30,7 @@ sys.path.insert(0, str(_HERE.parent / "robot_description"))
 from flask import Flask
 from flask_socketio import SocketIO, emit
 
+from ver002_sync import sync_now_ns
 from ver002_compare import EVENT as COMPARE_EVENT, valid_sim
 from hub_link import (
     HUB_PORT,
@@ -194,7 +195,7 @@ class Bridge:
 
     def on_isaac_line(self, line: str) -> None:
         """Isaac からの 1 行。関節角を覚えて Hub へフレームを出す。"""
-        received_ns = time.monotonic_ns()
+        received_ns = sync_now_ns()
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:

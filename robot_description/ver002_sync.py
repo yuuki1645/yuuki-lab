@@ -1,6 +1,7 @@
 """Shared simulation-only protocol. All times are monotonic, in ns."""
 import ipaddress
 import math
+import time
 from hub_link import MODEL, joint_names, valid_target
 
 NS = "/sim-sync"
@@ -10,6 +11,22 @@ MEASURED = ("preview", "align")
 PRESETS = {"reset": (0.,) * 10, "crouch": (0., -12., 24., -12., 0.) * 2}
 ACTIONS = (*MEASURED, "follow", *PRESETS)
 LEVEL = (1., 0., 0., 0.)
+
+
+def sync_now_ns():
+    """Main PC clock shared by Kit and bridge (Windows QPC even on Python 3.12).
+
+    The USB host keeps its own recording clock and estimates the offset to this one.
+    """
+    return time.perf_counter_ns()
+
+
+def expiry_detail(msg, now, stage):
+    """Keep signed age in ns. Negative means future, not slow delivery."""
+    sent = msg.get("sent_ns")
+    if type(sent) is not int:
+        return {}
+    return dict(age_ns=now - sent, limit_ns=MAX_AGE, stage=stage)
 
 
 def valid_rotation(q):

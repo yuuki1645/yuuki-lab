@@ -37,11 +37,96 @@ def command(now):
 def awake():
     data = simulated()
     data["base"]["position_m"][2] = .76
-    data["bridge_received_ns"] = time.monotonic_ns()
+    data["bridge_received_ns"] = time.perf_counter_ns()
     return data
 
 
 class SyncTest(unittest.TestCase):
+    def test_clock_mismatch_and_expiry_boundaries(self):
+        from unittest.mock import patch
+        from compare_sample import PhysicsClock
+        from ver002_sync import sync_now_ns
+        now = 10_000_000_000
+        with patch("time.monotonic_ns", return_value=now - 1_236_606_400), \
+                patch("time.perf_counter_ns", return_value=now):
+            self.assertEqual(PhysicsClock().sample()[2], now)
+            self.assertEqual(sync_now_ns(), now)
+            self.assertTrue(valid_command(command(now - MAX_AGE), 51, now))
+            self.assertTrue(valid_command(command(now), 51, now))
+            for age in (-1_236_606_400, -1, MAX_AGE + 1):
+                sent = now - age
+                msg = dict(command(sent), action="crouch", command_id=str(sent))
+                follower = Follower()
+                robot = Mock()
+                follower.apply(msg, 51, sync_now_ns(), [0.]*10, {}, None, robot)
+                self.assertFalse(robot.mock_calls)
+                result = dict(state="sent", action="crouch", command_id=str(sent), deadline=now+1)
+                result = confirmation(result, dict(sync_ack=follower.ack), now)
+                self.assertEqual((result["state"], result["issue"], result["stage"],
+                                  result["age_ns"], result["limit_ns"]),
+                                 ("rejected", "expired", "isaac", age, MAX_AGE))
+
+    def test_local_check_with_physics_ack(self):
+        from check_sim_sync import check
+        from workbench import Geometry
+        pending = []
+        relay = Relay("127.0.0.1", pending.append)
+        self.assertTrue(relay.connect("local", relay.peer, None, dict(model=MODEL)))
+        follower, geo, robot = Follower(), Geometry(), Mock()
+        applied = []
+
+        def exchange(event, msg, **kwargs):
+            if pending:
+                cmd = pending.pop()
+                follower.apply(cmd, 51, time.perf_counter_ns(), [0.]*10,
+                               dict(enumerate(range(10))), geo, robot)
+                applied.append(cmd["action"])
+            relay.update(dict(awake(), sync_ack=follower.ack))
+            return relay.exchange("local", msg)
+
+        check(Mock(call=exchange))
+        self.assertEqual(applied, ["reset", "crouch"])
+        self.assertEqual(pending, [])
+        self.assertEqual(robot.set_world_poses.call_count, 2)
+
+    def test_expired_event_reaches_hub_and_recorder(self):
+        for stage in ("bridge", "isaac"):
+            events = []
+            stop = threading.Event()
+            mirror = Mirror("local", True, lambda: (1, None), stop)
+            client = Mock(connected=True)
+            ack = None
+            detail = dict(issue="expired", stage=stage, limit_ns=MAX_AGE, age_ns=-1236606400)
+
+            def exchange(event, cmd, **kwargs):
+                nonlocal ack
+                now = time.perf_counter_ns()
+                reply = dict(status="ready", packet=dict(awake(), sync_ack=ack), t1=now, t2=now)
+                if cmd:
+                    if stage == "bridge":
+                        stop.set()
+                        reply.update(status="stale", **detail)
+                    else:
+                        reply.update(status="sent")
+                        ack = dict(command_id=cmd["command_id"], action="crouch",
+                                   status="rejected", **detail)
+                elif ack:
+                    stop.set()
+                return reply
+
+            client.call.side_effect = exchange
+            def capture(epoch, event, sample, stamp):
+                events.append(event)
+                if len(events) == 1:
+                    self.assertTrue(mirror.select("crouch"))
+                if len(events) >= 4:
+                    stop.set()
+            mirror.record = capture
+            mirror.exchange(client)
+            for key, value in detail.items():
+                self.assertEqual(mirror.status()["result"][key], value)
+                self.assertEqual(events[-1][key], value)
+
     def test_config(self):
         with TemporaryDirectory() as tmp:
             p = Path(tmp)/"sim_compare.yaml"
@@ -83,7 +168,7 @@ class SyncTest(unittest.TestCase):
         mapping = dict(enumerate(range(10)))
         q = [math.cos(.3), 0, math.sin(.3), 0]
         for release in ("follow", "reset", "crouch"):
-            now = time.monotonic_ns()
+            now = time.perf_counter_ns()
             msg = dict(command(now), action="align", orientation_wxyz=q, command_id=str(now))
             hold = follower.apply(msg, 51, now, [0.]*10, mapping, geo, robot)
             self.assertEqual(follower.ack["status"], "applied")
@@ -180,7 +265,7 @@ class SyncTest(unittest.TestCase):
             packet = dict(awake(), revision=revision, applied_ns=applied)
             if state == "fallen":
                 packet["base"]["position_m"][2] = .2
-            now = time.monotonic_ns()
+            now = time.perf_counter_ns()
             return dict(status="sent" if cmd and state == "ready" else state,
                         packet=packet, t1=now, t2=now)
 
@@ -295,7 +380,7 @@ class SyncTest(unittest.TestCase):
                                         manual_deg=[0.]*10, comparison=awake())))
         b.on_hub_cmd(dict(op="home", model=MODEL))
         time.sleep(.001)
-        msg = command(time.monotonic_ns())
+        msg = command(time.perf_counter_ns())
         self.assertEqual(r.exchange("a", msg)["status"], "sent")
         self.assertEqual(r.exchange("a", msg)["status"], "stale")
         time.sleep(.001)
@@ -307,7 +392,7 @@ class SyncTest(unittest.TestCase):
         data = awake()
         data["base"]["position_m"][2] = .14
         r.update(data)
-        self.assertEqual(r.exchange("b", command(time.monotonic_ns()))["status"], "fallen")
+        self.assertEqual(r.exchange("b", command(time.perf_counter_ns()))["status"], "fallen")
         b.mark_isaac(False)
         self.assertEqual(r.exchange("b", None)["status"], "waiting")
         send.assert_called_once()

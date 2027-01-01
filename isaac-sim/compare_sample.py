@@ -4,6 +4,7 @@ import time
 
 import numpy as np
 
+from ver002_sync import sync_now_ns
 from ver002_compare import IDS, SIDES, foot, frame, joint
 
 
@@ -18,7 +19,7 @@ class PhysicsClock:
         self.resume()
 
     def resume(self):
-        self.anchor = time.monotonic_ns()
+        self.anchor = sync_now_ns()
         self.start = self.elapsed
 
     def step(self, dt):
@@ -26,12 +27,12 @@ class PhysicsClock:
 
     def pace(self):
         # Cap only a faster-than-wall simulation. Never fabricate missing steps.
-        ahead = self.elapsed - self.start - (time.monotonic_ns() - self.anchor) / 1e9
+        ahead = self.elapsed - self.start - (sync_now_ns() - self.anchor) / 1e9
         if ahead > 0:
             time.sleep(min(ahead, 0.05))
 
     def sample(self):
-        now = time.monotonic_ns()
+        now = sync_now_ns()
         self.seq += 1
         rate = (self.elapsed - self.start) * 1e9 / (now - self.anchor) if now > self.anchor else None
         return self.seq, round(self.elapsed * 1e9), now, rate

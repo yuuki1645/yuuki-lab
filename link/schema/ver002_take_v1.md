@@ -122,3 +122,10 @@ Sim ストリームを含む新規実験では、記録ワーカーが次の6フ
   orientation_wxyz は機体からワールドへの単位四元数、projected_gravity は機体座標の単位重力方向。
   roll_deg / pitch_deg / yaw_deg は度。Yaw は相対角で再初期化時にゼロとなる。
   valid=false では issue に init / read / gravity を残し、推定姿勢は出さない。
+
+## Sim 指令の時刻診断
+
+メインPCの指令判定・採取・受信は perf_counter_ns 基準。サブPCは従来の記録時計を使用する。
+sim_events.jsonl の issue が expired の場合、時刻を取得できた指令では判定箇所 stage
+（bridge または isaac）、age_ns（判定時刻 − 送信時刻）、limit_ns（500000000）を記録する。
+負値は未来、上限超過は期限切れ。Isaac での拒否は packet.sync_ack にも同じ情報を含む。

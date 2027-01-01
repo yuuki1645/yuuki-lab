@@ -95,13 +95,17 @@ def placement(sample, action):
     return values, dict(orientation_wxyz=list(q), imu_seq=imu["seq"]), dict(detail, waist=source)
 
 
+def timing_fields(source):
+    return {key: source[key] for key in ("age_ns", "limit_ns", "stage") if key in source}
+
+
 def confirmation(result, packet, now):
     if not result or result["state"] != "sent":
         return result
     ack = (packet or {}).get("sync_ack")
     if ack and ack.get("command_id") == result["command_id"] and ack.get("action") == result["action"]:
         if ack["status"] == "rejected":
-            return dict(result, state="rejected", issue=ack.get("issue"))
+            return dict(result, state="rejected", issue=ack.get("issue"), **timing_fields(ack))
         if ack["status"] == "applied":
             return dict(result, state="applied")
     # Old peers attest only joint goals. Never report an IMU pose applied by them.
@@ -278,6 +282,7 @@ class Mirror:
                 detail["issue"] = "waiting"
             if reply.get("issue"):
                 detail["issue"] = reply["issue"]
+                detail.update(timing_fields(reply))
             info = dict(state=state, **detail)
             if new is not None:
                 info.update(rtt_ms=round(delay/1e6, 2), offset_ms=round(offset/1e6, 2),
@@ -285,7 +290,10 @@ class Mirror:
                             pose_held=new.get("pose_held", False),
                             applied=new.get("sync_mode", "waiting"))
                 ack = new.get("sync_ack")
-                if action in CONTINUOUS and ack and ack.get("action") == action and ack["status"] == "rejected":
+                if (action in CONTINUOUS and not detail.get("issue") and ack
+                        and ack.get("action") == action and ack["status"] == "rejected"):
+                    detail.update(timing_fields(ack))
+                    info.update(timing_fields(ack))
                     info["issue"] = detail["issue"] = ack.get("issue")
             event = dict(detail)
             if command and action not in CONTINUOUS:
@@ -316,7 +324,8 @@ class Mirror:
                     if result is not self.result:
                         self.result = result
                         event.update(command_id=result["command_id"], outcome=result["state"],
-                                     action=result["action"], issue=result.get("issue"))
+                                     action=result["action"], issue=result.get("issue"),
+                                     **timing_fields(result))
             self._capture(epoch, t3, state, action, new, offset, delay, event)
             packet = new
             self.stop.wait(max(.002, .05 - (time.monotonic_ns()-t0)/1e9))

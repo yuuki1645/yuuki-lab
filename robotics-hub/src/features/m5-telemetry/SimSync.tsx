@@ -22,11 +22,23 @@ const issues: Record<string, string> = {
   missing: "角度データなし", feedback: "実測監視範囲外", range: "Sim で再現できない角度",
 };
 
+function issueText(data: SimDetail) {
+  const { issue, age_ns, limit_ns, stage } = data;
+  if (!issue) return "";
+  if (issue !== "expired" || age_ns == null || limit_ns == null)
+    return issues[issue] ?? issue;
+  const where = stage === "bridge" ? "ブリッジ" : "Isaac Sim";
+  const ms = (Math.abs(age_ns) / 1e6).toFixed(2);
+  return age_ns < 0
+    ? `${where}で指令時刻が ${ms} ms 未来です`
+    : `${where}で指令の期限切れ · ${ms} ms 経過（上限 ${limit_ns / 1e6} ms）`;
+}
+
 function Detail({ data }: { data: SimDetail }) {
   return <>
     {data.waist && <> · 腰 {({ level: "水平（IMUなし）", raw: "IMU（未補正項目あり）", calibrated: "IMU（補正済み）" })[data.waist]}</>}
     {data.issue && <> · {data.axis != null && `ID ${data.axis} `}
-      {data.degrees != null && `${data.degrees.toFixed(2)}° `}{issues[data.issue] ?? data.issue}</>}
+      {data.degrees != null && `${data.degrees.toFixed(2)}° `}{issueText(data)}</>}
     {data.corrections?.map(c => <span key={c.axis}>
       {" · "}Sim のみ補正 ID {c.axis} 実測 {c.measured.toFixed(2)}° → {c.simulated.toFixed(2)}°
     </span>)}

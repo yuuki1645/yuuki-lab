@@ -42,7 +42,12 @@ export type Ver002Timing = {
   age_ms: number[];
 };
 
+export type SimAction = "connect" | "off" | "standby" | "preview" | "follow" | "align" | "reset";
 export type Ver002State = {
+  sim_sync?: {
+    enabled: boolean; state: string; reason?: string | null; mode: SimAction; applied?: string;
+    rtt_ms?: number; offset_ms?: number; sim_seq?: number; rtf?: number | null;
+  };
   timing?: Ver002Timing | null;
   protocol: 19 | 20;
   mode: "read_only" | "right_test" | "joint_control";

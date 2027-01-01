@@ -1,5 +1,5 @@
 import { compatible } from "./jointControlRules";
-import type { DriveCommand, DriveReply } from "./ver002Types";
+import type { DriveCommand, DriveReply, SimAction } from "./ver002Types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { getIsaacHubSocketUrl, getM5TelemetrySocketUrl } from "@/shared/constants";
@@ -58,6 +58,7 @@ export type M5TelemetryStream = {
   ver002History: (Ver002History | null)[];
   ver002Fresh: boolean;
   send: (cmd: M5Cmd) => void;
+  sendSim: (action: SimAction, reply: (ok: boolean) => void) => void;
   sendDrive: (cmd: DriveCommand, reply?: (result: DriveReply) => void) => void;
   ownsDrive: (owner: string | null) => boolean;
   reconnect: () => void;
@@ -109,6 +110,13 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     // Simulator policy / manual commands remain independent.
     if (source === "isaac") socket.emit("m5/cmd", cmd);
   }, [source]);
+
+  const sendSim = useCallback((action: SimAction, reply: (ok: boolean) => void) => {
+    const socket = socketRef.current;
+    if (!socket?.connected || !ver002Ref.current) return reply(false);
+    socket.volatile.timeout(1000).emit("ver002/sim", action, (err: Error | null, result?: DriveReply) =>
+      reply(!err && result?.ok === true));
+  }, []);
 
   const sendDrive = useCallback((cmd: DriveCommand, reply?: (result: DriveReply) => void) => {
     const socket = socketRef.current;
@@ -346,6 +354,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     ver002Fresh,
     send,
     sendDrive,
+    sendSim,
     ownsDrive,
     reconnect,
   };

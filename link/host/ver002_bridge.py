@@ -684,9 +684,27 @@ def main():
     lock = threading.Lock()
     stop = threading.Event()
 
+    mirror = None
+    mirror_error = None
+    config = Path.home() / ".yuuki-lab" / "sim_compare.yaml"
+    if enabled:
+        try:
+            if config.is_file():
+                from sim_client import start
+                mirror = start(session, lock, stop, config)
+        except Exception as exc:
+            # Optional comparison must never prevent standalone USB operation.
+            mirror_error = str(exc)
+            print(f"Sim comparison disabled: {exc}", flush=True)
+
     def get_state():
         with lock:
-            return session.snapshot()
+            state = session.snapshot()
+        if mirror:
+            state["sim_sync"] = mirror.status()
+        elif mirror_error:
+            state["sim_sync"] = {"state": "config_error", "mode": "standby", "enabled": False}
+        return state
 
     if not args.console:
         from m5_record_store import M5RecordStore
@@ -733,6 +751,13 @@ def main():
         def on_connect():
             emit("ver002/state", get_state())
             emit("m5/record", record_status())
+
+        @sio.on("ver002/sim")
+        def on_sim(body):
+            if (not mirror or not isinstance(body, str) or
+                    not control_origin_allowed(request.remote_addr, request.headers.get("Origin"))):
+                return {"ok": False}
+            return {"ok": mirror.select(body)}
 
         @sio.on("ver002/control")
         def on_control(body):

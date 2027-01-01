@@ -162,6 +162,8 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
     if compare:
         import omni.physx
         from compare_sample import PhysicsClock, sample, read_speeds
+        from sim_relay import Follower
+        follower = Follower()
         clock = PhysicsClock()
         # Keep the subscription alive for exactly this stage.
         _step_subscription = omni.physx.get_physx_interface().subscribe_physics_step_events(clock.step)
@@ -186,9 +188,12 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
         link.poll()
         if was_connected and not link.connected:
             # Return to a known target on disconnect, without teleporting the robot.
-            for ch, dof in mapping.items():
-                hold[dof] = math.radians(initial[ch])
+            if not compare:
+                for ch, dof in mapping.items():
+                    hold[dof] = math.radians(initial[ch])
             revision += 1
+            if compare:
+                follower = Follower()
         was_connected = link.connected
         paused = not timeline.is_playing()
         while panel.actions:
@@ -233,24 +238,47 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
         panel.mode.text = f"{prefix}{MODEL} / {kind.upper()} / {'Paused' if paused else 'Running'}"
         if paused or not timeline.is_playing():
             was_paused = True
-            # Only the final complete pose matters while paused.
-            link.keep_latest()
+            # Never replay synchronized commands after a pause.
+            if compare:
+                link.take_messages()
+            else:
+                link.keep_latest()
             simulation_app.update()
             continue
         if compare and was_paused:
             clock.resume()
+            follower = Follower()
+            revision += 1
+            link.take_messages()
             was_paused = False
         if pending:
             if compare:
                 clock.reset()
+                follower = Follower()
             revision += 1
             hold = reset_robot(robot, mapping, initial, fixed, geometry.height(initial))
             panel.status.text = "Reset applied"
             pending = False
         for msg in link.take_messages():
+            if compare and follower.accept(msg, revision, time.monotonic_ns(), hold, mapping):
+                action = follower.mode
+                if action != "follow":
+                    pose = UPRIGHT if action == "reset" else msg["deg"]
+                    hold = reset_robot(robot, mapping, pose, False, geometry.height(pose))
+                    if action != "preview":
+                        revision += 1
+                        clock.reset()
+                panel.status.text = "Sim sync / " + action
+                continue
             new = targets(msg, mapping, revision)
             if new is not None:
                 hold = new
+                if compare:
+                    follower = Follower()
+        if compare:
+            hold = follower.target(hold, time.monotonic_ns())
+            if follower.mode == "waiting" and panel.status.text.startswith("Sim sync"):
+                panel.status.text = "Sim sync / waiting"
         _apply_targets(robot, hold)
         if compare:
             clock.pace()
@@ -283,6 +311,8 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
                 packet["comparison"] = sample(
                     clock, revision, measured, goals, read_speeds(robot, mapping), effort,
                     overlay.contacts, xyz, wxyz, velocity, velocities[1].numpy()[0], com, config)
+                packet["comparison"]["sync_mode"] = follower.mode
+                packet["comparison"]["applied_ns"] = follower.last
             link.send(packet)
     return initial, fixed
 

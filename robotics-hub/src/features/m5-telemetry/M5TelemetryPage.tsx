@@ -1,3 +1,4 @@
+import { WaistImu } from "./WaistImu";
 import { useMemo, useRef, useState } from "react";
 import { Sparkline } from "./Sparkline";
 import "./M5TelemetryPage.css";
@@ -128,6 +129,8 @@ export default function M5TelemetryPage() {
     </div>
     {!replaying && state?.sim_sync && stream.wsStatus === "connected" &&
       <SimSync sync={state.sim_sync} send={stream.sendSim} fresh={fresh} />}
+    {!replaying && linked && state?.protocol === 20 && stream.wsStatus === "connected" &&
+      <WaistImu key={state.session} session={state.session} link={stream} error={state.imu_error} />}
     <M5RecordBar rec={rec} camera={camera} atomOk={physical && fresh && !replaying} />
     <M5RecordLibrary open={rec.libraryOpen} onClose={() => rec.setLibraryOpen(false)}
       rows={rec.library} loading={rec.libraryLoading} error={rec.libraryError} busy={rec.busy}

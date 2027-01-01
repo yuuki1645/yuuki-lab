@@ -221,3 +221,12 @@ uint16_t bmi270AgeMs() {
     const uint32_t age_ms = age_us / 1000u;
     return age_ms > 65535u ? 65535 : static_cast<uint16_t>(age_ms);
 }
+
+int bmi270Fresh(int16_t counts[6]) {
+    uint8_t status = 0, raw[12];
+    if (!gReady || !readReg(0x03, &status, 1)) return -1;
+    if ((status & 0xc0) != 0xc0) return 0; // drdy_acc and drdy_gyr
+    if (!readReg(kRegAcc, raw, sizeof(raw))) return -1;
+    for (int i = 0; i < 6; ++i) counts[i] = s16le(raw[2*i], raw[2*i+1]);
+    return 1;
+}

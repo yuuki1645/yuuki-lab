@@ -56,6 +56,7 @@ CRC-16-CCITT (0x1021, 初期値 0xFFFF) は type / length / payload を覆う。
 | 0xA6 CONTROL | PC→Core | version:u8, request_id:u32, boot_id:u32, session:u32, op:u8, mask:u16, target:u16 (18 bytes) |
 | 0xA7 TARGETS | PC→Core | CONTROL の target を u16[10] に拡張 (36 bytes) |
 | 0x23 TIMING | Core→PC | 周期・取得時間などの診断 (53 bytes) |
+| 0x24 IMU | Core→PC | 腰の BMI270、4件ずつ（任意、80 bytes） |
 | 0x21 SNAPSHOT | Core→PC | version:u8, boot_id, seq, uptime_ms, period_us, scan_us, tx_drops (各u32), 12 × NodeSample, ControlState, 2 × FootSample (306 bytes) |
 
 NodeSample (18 bytes、順序): id:u8, status:u8, error:u8, raw:u16, goal:u16, voltage_dv:u8, current_raw:u16, speed_raw:u16, load_raw:u16, temp_c:u8, torque:u8, moving:u8, servo_status:u8。
@@ -77,7 +78,7 @@ targets は最終目標、非選択軸・非駆動時は0xFFFF。CONTROL は USB
 - CoreS3 の RS485 読み取りと USB タスクを分離。USB は最新の完全なスイープだけ送り、満杯なら古い値を溜めない。USB タスクはセッション付き制御要求を1件だけ保管し、RS485 書込はループの専用コントローラだけが実行する。EEPROM 書込なし。USB 切断で操作リースが失効し、対象トルクOFFと読戻しを試行する。これは安全規格の非常停止ではない。
 - 疎通のスイープは現段階で停止中は全12機器を順次チェックして50ms待つ。駆動中は制御対象を優先して別途安全監視し、監視結果を表示にも使い、残りの軸も読み取る。両足は読み取り専用で各スイープに含め、識別と電圧READの間および各ノードの後でリース検査を行う（各READの応答待ち最大25ms）。足の欠測は関節制御の異常判定には使用しない。period_us はスイープ開始間隔、scan_us は全機器の読取時間、uptime_ms は完了時刻、tx_drops は CoreS3 の送信失敗/スキップの累計（非接続中は数えない）。歩行の制御周期ではない。
 - PC はPINGとサンプルの鮮度を別々に追う。3秒新スイープが来なければ、USB接続中でも全機器の現在値は未取得にする。Hubは `ver002/state` 専用イベントを受け、ブリッジ自体の無応答も3秒で無効化。Socket.IO の `m5/cmd` は記録開始/停止のみ受け付け、実機制御指令は無視する。実機専用の `ver002/control` はローカルPCとプライベートLANからの操作を受け付ける。
-- 元の脚部モニター、電源・関節グラフ、カメラ、記録・再生、通信診断を使用する。記録は `link/data/recordings` に明示開始から保存し、同一サンプルの重複は記録しない。切断時は記録を停止する。足圧は既存の左右足裏パネルに4点と合計、圧力中心を表示し、同じ記録フレームにも保存する。IMU・歩行制御は未実装。
+- 元の脚部モニター、電源・関節グラフ、カメラ、記録・再生、通信診断を使用する。記録は `link/data/recordings` に明示開始から保存し、同一サンプルの重複は記録しない。切断時は記録を停止する。足圧は既存の左右足裏パネルに4点と合計、圧力中心を表示し、同じ記録フレームにも保存する。[腰 IMU](ver002_waist_imu.md) は独立して USB 自動記録に保存する。歩行制御は未実装。
 - 旧ローカル記録は必要なら `atom-rt/data/recordings` と `atom-rt/data/policy_traces` の中身をそれぞれ `link/data/recordings` と `link/data/policy_traces` にコピーする。既存の記録形式と Isaac 用ルートは維持。
 - 旧ハードウェア用ブリッジとファームは削除し、実験データやシミュレーションは維持する。旧版のコードが必要なら Git 履歴を参照する。
 

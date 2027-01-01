@@ -35,7 +35,7 @@ def channels():
 def signature(folder):
     result = []
     listed = read_json(folder / "manifest.json")["files"]
-    for name in (*FILES, "manifest.json", *(k for k in SIM_FILES + REPORT_FILES if k in listed)):
+    for name in (*FILES, "manifest.json", *(k for k in SIM_FILES + REPORT_FILES + ("imu.jsonl",) if k in listed)):
         path = folder / name
         check_tree(path)
         stat = path.stat()

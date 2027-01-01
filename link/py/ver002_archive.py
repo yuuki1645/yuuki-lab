@@ -31,6 +31,7 @@ def read_json(path):
 def verify(folder):
     manifest = read_json(folder / "manifest.json")
     allowed = (FILES, FILES + SIM_FILES, FILES + SIM_FILES + REPORT_FILES)
+    allowed += tuple(names + ("imu.jsonl",) for names in allowed)
     if manifest["format_id"] != FORMAT or not any(set(manifest["files"]) == set(names) for names in allowed):
         raise ValueError("Unexpected file list")
     for name in manifest["files"]:
@@ -39,9 +40,9 @@ def verify(folder):
         if not path.is_file() or digest(path) != manifest["files"][name]:
             raise ValueError(f"Verification failed: {name}")
     meta = read_json(folder / "meta.json")
-    for name in SIM_FILES:
+    for name in SIM_FILES + ("imu.jsonl",):
         if (name in manifest["files"]) != (name[:-6] in meta["counts"]):
-            raise ValueError("Inconsistent Sim streams")
+            raise ValueError("Inconsistent optional streams")
     if meta["experiment_id"] != manifest["experiment_id"] or meta["format_id"] != FORMAT:
         raise ValueError("Inconsistent experiment ID or format")
     return manifest

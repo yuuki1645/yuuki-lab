@@ -1,0 +1,17 @@
+.waist-imu {
+  margin: 10px 0;
+  padding: 0 14px;
+  background: #151e2a;
+  border: 1px solid #304256;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #d6e5f7;
+  font-variant-numeric: tabular-nums;
+}
+.waist-imu summary { padding: 13px 0; cursor: pointer; line-height: 1.6; }
+.waist-imu__gauges { display: flex; gap: 8px; text-align: center; }
+.waist-imu__gauges > div { background: #0d1420; border-radius: 8px; padding: 8px; flex: 1; min-width: 0; }
+.waist-imu svg { display: block; width: 100%; max-height: 132px; }
+.waist-imu table { width: 100%; max-width: 640px; text-align: right; margin: 10px 0; }
+.waist-imu th:first-child { text-align: left; }
+.waist-imu [role=status] { margin: 10px 0; color: #86d5ff; }

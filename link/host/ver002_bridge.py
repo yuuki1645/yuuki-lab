@@ -22,6 +22,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py"))
 import ver002_usb_proto as proto
 import ver002_usb_v20 as v20
+import ver002_imu as imu
 
 # Inward-rounded centered URDF limits; cross-checked with firmware in tests.
 RIGHT_LIMITS = ((1821,2560),(797,2389),(2048,3527),(1821,3072),(1707,2275))
@@ -58,6 +59,7 @@ class Session:
     """USB session state machine, independent of pyserial and Socket.IO."""
 
     def __init__(self, port, clock=time.monotonic, control_enabled=False, *, use_v20=True, recorder=None):
+        self.calibration, self.calibration_error = imu.load()
         self.recorder = recorder
         self.wire = v20 if use_v20 else proto
         self.limits = v20.LIMITS if use_v20 else RIGHT_LIMITS
@@ -88,6 +90,7 @@ class Session:
         self.events.append(time.strftime("%H:%M:%S") + " " + message)
 
     def _reset_link(self):
+        self.waist = imu.Waist(self.calibration)
         self.timing = None
         self.last_detail = None
         self.can_drive = self.wire is proto
@@ -414,6 +417,7 @@ class Session:
                     if self.pending != (proto.HELLO_REQUEST, h["request_id"]):
                         continue  # stale/unrequested HELLO
                     self.epoch += 1
+                    self.waist = imu.Waist(self.calibration)
                     self.boot, self.bus_state = h["boot_id"], h["bus_state"]
                     if self.recorder:
                         self.recorder.begin(self.boot, limits_profile=(
@@ -441,6 +445,9 @@ class Session:
                         self.pending = None
                     elif self.boot is not None and self.boot != ack["boot_id"]:
                         self._lose("CoreS3 restarted; handshaking again")
+                elif self.wire is v20 and msg == imu.FRAME:
+                    for row in self.waist.ingest(payload, self.boot, now):
+                        self.record("imu", **row)
                 elif self.wire is v20 and msg == v20.TIMING:
                     t = v20.decode_timing(payload)
                     if self.sample and t["boot_id"] == self.boot and t["seq"] == self.sample["seq"]:
@@ -592,6 +599,8 @@ class Session:
                      drive=sample["drive"] if sample else None,
                      control_pending=(self.control_queue is not None or self.control_pending is not None or
                                       self.stop_id is not None))
+        state["imu"] = self.waist.snapshot(now) if linked else None
+        state["imu_error"] = self.calibration_error
         state["frame"] = proto.m5_frame(state, self.sample_wall)
         return state
 
@@ -752,6 +761,49 @@ def main():
             emit("ver002/state", get_state())
             emit("m5/record", record_status())
 
+        calibration_lock = threading.Lock()
+
+        @sio.on("ver002/imu/calibrate")
+        def calibrate(body):
+            if (not control_origin_allowed(request.remote_addr, request.headers.get("Origin"))
+                    or not isinstance(body, dict) or not isinstance(body.get("action"), str)):
+                return {"ok": False, "error": "接続元を確認してください"}
+            action = body["action"]
+            try:
+                with calibration_lock:
+                    with lock:
+                        if session.boot is None or body.get("session") != f"{session.bridge_id}:{session.epoch}":
+                            return {"ok": False, "error": "USB 接続を確認してください"}
+                        cal = session.waist.prepare(action, session.clock())
+                        if action == "yaw":
+                            session.waist.apply(action, cal)
+                            session.record("events", source="imu", reason="yaw")
+                            return {"ok": True}
+                    # No disk I/O while holding the USB/control lock.
+                    from ver002_take import atomic, encode
+                    imu.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+                    atomic(imu.CONFIG, encode(cal))
+                    with lock:
+                        session.calibration = cal
+                        session.calibration_error = None
+                        session.waist.apply(action, cal)
+                        session.record("events", source="imu", reason=action, calibration=cal)
+                return {"ok": True}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            except OSError:
+                return {"ok": False, "error": "IMU 補正を保存できません"}
+
+        def publish_imu():
+            previous = None
+            while not stop.wait(.04):
+                with lock:
+                    data = session.waist.snapshot(session.clock())
+                    key = (session.epoch, session.waist.seq, data and data.get("issue"))
+                if data and key != previous:
+                    sio.emit("ver002/imu", dict(data, session=f"{session.bridge_id}:{key[0]}"))
+                    previous = key
+
         @sio.on("ver002/sim")
         def on_sim(body):
             if (not mirror or not isinstance(body, str) or
@@ -812,12 +864,13 @@ def main():
             last = None
             while not stop.wait(0.25):
                 state = get_state()
-                key = (state["session"], state["seq"], state["linked"], state["bus_state"], state["error"])
+                key = (state["session"], state["seq"], state["linked"], state["bus_state"], state["error"], session.waist.seq)
                 if key != last:
                     print(state, flush=True)
                     last = key
         else:
             sio.start_background_task(publish)
+            sio.start_background_task(publish_imu)
             print(f"Hub bridge: Socket.IO {args.bind}:{args.listen_port}", flush=True)
             def serve():
                 sio.run(app, host=args.bind, port=args.listen_port, allow_unsafe_werkzeug=True,

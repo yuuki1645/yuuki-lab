@@ -49,9 +49,13 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([sys.executable, str(root / "link/tests/test_ver002_usb.py")],
                    env={**os.environ, "VER002_GOLDEN": str(golden)}, check=True)
     subprocess.run([sys.executable, str(root / "link/tests/test_ver002_v20.py")], check=True)
+    imu_exe = Path(tmp) / "test_waist"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_waist.cpp"),
+                            str(root / "core-rt/src/bmi270_waist.cpp"), "-o", str(imu_exe)], check=True)
+    subprocess.run([str(imu_exe)], check=True)
     loop_exe = Path(tmp) / "test_ver002_foot_loop"
     subprocess.run(flags + ["-DVER002_SIMULATED_BUS", str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
-                            "-o", str(loop_exe)], check=True)
+                            str(root / "core-rt/src/bmi270_waist.cpp"), "-o", str(loop_exe)], check=True)
     subprocess.run([str(loop_exe)], check=True)
     display_exe = Path(tmp) / "test_foot_display"
     subprocess.run(flags + [str(root / "core-rt/src/foot_voltage_test/main.cpp"),

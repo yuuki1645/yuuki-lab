@@ -9,8 +9,10 @@ import numpy as np
 from centered_model import SOURCE, transform, mesh_path
 from hub_link import JOINT_COUNT, LIMITS, MODEL, joint_names, valid_target
 
-UPRIGHT = (0.0,) * JOINT_COUNT
-CROUCH = (0., -12., 24., -12., 0.) * 2
+from ver002_sync import LEVEL, PRESETS
+
+UPRIGHT = PRESETS["reset"]
+CROUCH = PRESETS["crouch"]
 SAVE_PATH = Path(__file__).parent / ".local" / "initial.json"
 
 
@@ -96,20 +98,20 @@ class Geometry:
     def com(self, frames):
         return sum(m * (frames[k] @ p)[:3] for k, (m, p) in self.masses.items()) / self.mass
 
-    def height(self, degrees):
-        frames, _ = self.frames(np.radians(checked(degrees)))
+    def height(self, degrees, wxyz=LEVEL):
+        frames, _ = self.frames(np.radians(checked(degrees)), wxyz=wxyz)
         # Leave 2 mm above the floor, even for asymmetric captured poses.
         return 0.002 - min(np.min(self.vertices[k] @ f[2, :3] + f[2, 3]) for k, f in frames.items())
 
 
-def reset_robot(robot, mapping, degrees, fixed, height):
+def reset_robot(robot, mapping, degrees, fixed, height, wxyz=LEVEL):
     pose = np.radians(checked(degrees))
     q = np.zeros((1, JOINT_COUNT), dtype=np.float32)
     for channel, dof in mapping.items():
         q[0, dof] = pose[channel]
     if not fixed:
         zero = np.zeros((1, 3), dtype=np.float32)
-        robot.set_world_poses(positions=[[0., 0., float(height)]], orientations=[[1., 0., 0., 0.]])
+        robot.set_world_poses(positions=[[0., 0., float(height)]], orientations=[list(wxyz)])
         robot.set_velocities(linear_velocities=zero, angular_velocities=zero)
     robot.set_dof_positions(q)
     robot.set_dof_velocities(np.zeros_like(q))

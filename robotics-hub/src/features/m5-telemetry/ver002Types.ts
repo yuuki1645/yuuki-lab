@@ -42,8 +42,9 @@ export type Ver002Timing = {
   age_ms: number[];
 };
 
-export type SimAction = "connect" | "off" | "standby" | "preview" | "follow" | "align" | "reset";
+export type SimAction = "connect" | "off" | "standby" | "preview" | "follow" | "align" | "reset" | "crouch";
 export type SimDetail = {
+  waist?: "level" | "raw" | "calibrated"; command_id?: string; pose_held?: boolean;
   issue?: string; axis?: number; degrees?: number;
   corrections?: {axis: number; measured: number; simulated: number}[];
 };

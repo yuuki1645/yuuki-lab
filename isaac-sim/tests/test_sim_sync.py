@@ -19,7 +19,7 @@ from test_compare import simulated
 from isaac_hub_bridge import Bridge
 from ver002_sync import MAX_AGE, MODEL, NAMES, NS, valid_command
 from sim_relay import Follower, Relay, register
-from sim_client import Mirror, Clock, pose, review_pose, settings
+from sim_client import Mirror, Clock, pose, review_pose, settings, placement, confirmation
 
 
 def real():
@@ -53,6 +53,68 @@ class SyncTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 settings(p)
 
+    def test_waist_without_calibration_and_loss(self):
+        s = real()
+        self.assertEqual(placement(s, "align")[2]["waist"], "level")
+        q = [math.cos(.3), 0, math.sin(.3), 0]
+        s["waist"] = dict(valid=True, orientation_wxyz=q, seq=15)
+        for action in ("preview", "align"):
+            values, extra, detail = placement(s, action)
+            self.assertEqual(values, [2.]*10)
+            self.assertEqual(extra["orientation_wxyz"], q)
+            self.assertEqual(detail["waist"], "raw")
+        s["waist"]["calibration"] = dict(gyro=True, level=True, forward=True)
+        self.assertEqual(placement(s, "preview")[2]["waist"], "calibrated")
+        for invalid in ([0]*4, [math.nan]*4, [True, 0, 0, 0], [1, 2], None):
+            s["waist"]["orientation_wxyz"] = invalid
+            self.assertIsNone(placement(s, "align")[0])
+            self.assertFalse(valid_command(dict(command(10), action="preview",
+                                               orientation_wxyz=invalid), 51, 10))
+        s["waist"] = dict(valid=False, issue="stale")
+        self.assertEqual(placement(s, "preview")[2]["issue"], "imu")
+        self.assertEqual(placement(s, "follow")[:2], ([4.]*10, {}))
+        self.assertEqual(pose(None, "crouch"), [0., -12., 24., -12., 0.]*2)
+
+    def test_held_pose_and_release(self):
+        from workbench import Geometry
+        from ver002_sync import fallen
+        import numpy as np
+        geo, robot, follower = Geometry(), Mock(), Follower()
+        mapping = dict(enumerate(range(10)))
+        q = [math.cos(.3), 0, math.sin(.3), 0]
+        for release in ("follow", "reset", "crouch"):
+            now = time.monotonic_ns()
+            msg = dict(command(now), action="align", orientation_wxyz=q, command_id=str(now))
+            hold = follower.apply(msg, 51, now, [0.]*10, mapping, geo, robot)
+            self.assertEqual(follower.ack["status"], "applied")
+            world = robot.set_world_poses.call_args.kwargs
+            self.assertEqual(world["orientations"], [q])
+            frames, _ = geo.frames(np.array(hold), world["positions"][0], q)
+            lowest = min((geo.vertices[k] @ m[2,:3] + m[2,3]).min() for k,m in frames.items())
+            self.assertAlmostEqual(lowest, .002, places=6)
+            follower.target(hold, now + MAX_AGE + 1)
+            follower.suspend()
+            follower.apply(msg, 52, now, hold, mapping, geo, robot)
+            self.assertEqual(follower.ack["issue"], "session")
+            self.assertIsNotNone(follower.pin)
+            self.assertFalse(fallen(dict(awake(), pose_held=True,
+                                         base=dict(position_m=[0,0,.2], orientation_wxyz=q))))
+            follower.apply(dict(command(now+1), action=release, revision=52), 52, now+1, hold, mapping, geo, robot)
+            self.assertIsNone(follower.pin)
+            if release != "follow":
+                self.assertEqual(robot.set_world_poses.call_args.kwargs["orientations"], [[1,0,0,0]])
+
+    def test_confirmation_requires_matching_ack(self):
+        result = dict(action="align", command_id="100", state="sent", deadline=500, sent_ns=100)
+        ack = dict(action="align", command_id="99", status="applied")
+        packet = dict(sync_ack=ack, applied_ns=100)
+        self.assertIs(confirmation(result, packet, 200), result)
+        self.assertEqual(confirmation(result, packet, 500)["state"], "timeout")
+        ack["command_id"] = "100"
+        self.assertEqual(confirmation(result, packet, 300)["state"], "applied")
+        ack.update(status="rejected", issue="expired")
+        self.assertEqual(confirmation(result, packet, 300)["issue"], "expired")
+
     def test_sync_clock(self):
         clock = Clock()
         self.assertEqual(clock.update(1000, 105, 125, 1030), (10, -900))
@@ -83,7 +145,10 @@ class SyncTest(unittest.TestCase):
             self.assertEqual([c["axis"] for c in detail["corrections"]], [13, 23])
             self.assertEqual(s["nodes"][2]["delta_deg"], -.615)
         self.assertIsNone(pose(s, "follow"))
-        for raw, issue in [(-2.001, "range"), (-45, "range"), (-46.1, "feedback"),
+        for raw in (-2.001, -11.34, -45, -46):
+            s["nodes"][2]["delta_deg"] = raw
+            self.assertEqual(pose(s, "preview")[2], 0.)
+        for raw, issue in [(-46.1, "feedback"),
                            (114, "feedback"), (None, "missing"), (math.nan, "missing")]:
             s["nodes"][2]["delta_deg"] = raw
             values, detail = review_pose(s, "preview")
@@ -151,7 +216,7 @@ class SyncTest(unittest.TestCase):
             yield
             self.assertEqual(len(sent), 4)
             self.assertTrue(mirror.select("preview"))
-            current["nodes"][2]["delta_deg"] = -4.
+            current["nodes"][2]["delta_deg"] = -47.
             yield
             self.assertEqual(mirror.status()["axis"], 13)
             self.assertEqual(mirror.status()["mode"], "preview")

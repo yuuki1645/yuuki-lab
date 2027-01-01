@@ -1,11 +1,21 @@
 """Shared simulation-only protocol. All times are monotonic, in ns."""
 import ipaddress
+import math
 from hub_link import MODEL, joint_names, valid_target
 
 NS = "/sim-sync"
 MAX_AGE = 500_000_000
 NAMES = joint_names()
-ACTIONS = ("preview", "follow", "align", "reset")
+MEASURED = ("preview", "align")
+PRESETS = {"reset": (0.,) * 10, "crouch": (0., -12., 24., -12., 0.) * 2}
+ACTIONS = (*MEASURED, "follow", *PRESETS)
+LEVEL = (1., 0., 0., 0.)
+
+
+def valid_rotation(q):
+    return (isinstance(q, (list, tuple)) and len(q) == 4
+            and all(type(x) in (int, float) and -1.001 <= x <= 1.001 for x in q)
+            and math.isclose(math.hypot(*q), 1., abs_tol=1e-5))
 
 
 def lan_ip(value):
@@ -23,14 +33,28 @@ def valid_pose(values):
 
 def fallen(packet):
     # Upright body's Z axis projected onto world Z. Only a Sim comparison gate.
+    if packet.get("pose_held") is True:
+        return False
     base = packet["base"]
     _, x, y, _ = base["orientation_wxyz"]
     return base["position_m"][2] < .45 or 1 - 2*(x*x + y*y) < .5
 
 
+def command_issue(msg, revision, now):
+    if (not isinstance(msg, dict) or msg.get("op") != "sim_sync"
+            or msg.get("model") != MODEL or msg.get("names") != NAMES
+            or msg.get("action") not in ACTIONS or not valid_pose(msg.get("deg"))):
+        return "schema"
+    if msg.get("revision") != revision:
+        return "session"
+    if type(msg.get("sent_ns")) is not int or not 0 <= now - msg["sent_ns"] <= MAX_AGE:
+        return "expired"
+    if "command_id" in msg and msg["command_id"] != str(msg["sent_ns"]):
+        return "schema"
+    if msg["action"] in MEASURED and not valid_rotation(msg.get("orientation_wxyz", LEVEL)):
+        return "imu"
+    return None
+
+
 def valid_command(msg, revision, now):
-    return (isinstance(msg, dict) and msg.get("op") == "sim_sync"
-            and msg.get("model") == MODEL and msg.get("names") == NAMES
-            and msg.get("action") in ACTIONS and msg.get("revision") == revision
-            and type(msg.get("sent_ns")) is int and 0 <= now - msg["sent_ns"] <= MAX_AGE
-            and valid_pose(msg.get("deg")))
+    return command_issue(msg, revision, now) is None

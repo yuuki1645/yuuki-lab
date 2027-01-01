@@ -193,7 +193,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
                     hold[dof] = math.radians(initial[ch])
             revision += 1
             if compare:
-                follower = Follower()
+                follower.suspend()
         was_connected = link.connected
         paused = not timeline.is_playing()
         while panel.actions:
@@ -247,7 +247,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
             continue
         if compare and was_paused:
             clock.resume()
-            follower = Follower()
+            follower.suspend()
             revision += 1
             link.take_messages()
             was_paused = False
@@ -260,15 +260,15 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
             panel.status.text = "Reset applied"
             pending = False
         for msg in link.take_messages():
-            if compare and follower.accept(msg, revision, time.monotonic_ns(), hold, mapping):
-                action = follower.mode
-                if action != "follow":
-                    pose = UPRIGHT if action == "reset" else msg["deg"]
-                    hold = reset_robot(robot, mapping, pose, False, geometry.height(pose))
-                    if action != "preview":
-                        revision += 1
-                        clock.reset()
-                panel.status.text = "Sim sync / " + action
+            if compare and isinstance(msg, dict) and msg.get("op") == "sim_sync":
+                hold = follower.apply(msg, revision, time.monotonic_ns(), hold, mapping, geometry, robot)
+                if follower.ack["status"] == "rejected":
+                    panel.status.text = "Sim sync / rejected: " + follower.ack["issue"]
+                    continue
+                if follower.mode in ("align", "reset", "crouch"):
+                    revision += 1
+                    clock.reset()
+                panel.status.text = "Sim sync / " + follower.mode
                 continue
             new = targets(msg, mapping, revision)
             if new is not None:
@@ -277,7 +277,9 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
                     follower = Follower()
         if compare:
             hold = follower.target(hold, time.monotonic_ns())
-            if follower.mode == "waiting" and panel.status.text.startswith("Sim sync"):
+            if follower.pin:
+                panel.status.text = "Sim sync / pose held (no physics comparison)"
+            elif follower.mode == "waiting" and panel.status.text.startswith("Sim sync"):
                 panel.status.text = "Sim sync / waiting"
         _apply_targets(robot, hold)
         if compare:
@@ -285,13 +287,18 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
         simulation_app.update()
         if not simulation_app.is_running() or timeline.is_stopped():
             continue
+        # Kit stays responsive. Restore the cached placement after every step,
+        # including frames without network traffic, before reading any telemetry.
+        pinned = compare and follower.pin is not None
+        if pinned:
+            hold = reset_robot(robot, mapping, *follower.pin)
         now = time.monotonic()
         send = link.connected and link.due()
         if not send and now - last_draw < .05:
             continue
         angles = _read_positions(robot, JOINT_COUNT)
         measured = [angles[mapping[i]] for i in range(JOINT_COUNT)]
-        effort = _read_torque_nm(robot, mapping)
+        effort = [None]*JOINT_COUNT if pinned else _read_torque_nm(robot, mapping)
         if now - last_draw >= .05 or (compare and send):
             last_draw = now
             pos, quat = robot.get_world_poses()
@@ -300,7 +307,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
             velocity = velocities[0].numpy()[0]
             frames, pivots = geometry.frames(measured, xyz, wxyz)
             com = geometry.com(frames)
-            loads = overlay.render(com, pivots, effort, geometry.limits)
+            loads = overlay.render(com, pivots, effort, geometry.limits, held=pinned)
             panel.update(xyz, velocity, com, loads, effort, geometry.limits)
         if send:
             goals = capture([hold[mapping[i]] for i in range(JOINT_COUNT)])
@@ -309,8 +316,12 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
                           torque_source="projected", torque_nm=effort)
             if compare:
                 packet["comparison"] = sample(
-                    clock, revision, measured, goals, read_speeds(robot, mapping), effort,
-                    overlay.contacts, xyz, wxyz, velocity, velocities[1].numpy()[0], com, config)
+                    clock, revision, measured, goals,
+                    [None]*JOINT_COUNT if pinned else read_speeds(robot, mapping),
+                    effort,
+                    None if pinned else overlay.contacts, xyz, wxyz, velocity,
+                    velocities[1].numpy()[0], com, config)
+                packet["comparison"].update(pose_held=pinned, sync_ack=follower.ack)
                 packet["comparison"]["sync_mode"] = follower.mode
                 packet["comparison"]["applied_ns"] = follower.last
             link.send(packet)

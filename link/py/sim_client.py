@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "robot_description"
 from hub_link import LIMITS
 from ver002_limits import FEEDBACK_DEG
 from ver002_compare import IDS, valid_sim
-from ver002_sync import fallen, MODEL, NAMES, NS, MAX_AGE, lan_ip, valid_pose
+from ver002_sync import (ACTIONS, LEVEL, MEASURED, PRESETS, fallen, MODEL, NAMES,
+                         NS, MAX_AGE, lan_ip, valid_pose, valid_rotation)
 
 CONFIG = Path.home() / ".yuuki-lab" / "sim_compare.yaml"
 
@@ -36,16 +37,14 @@ def settings(path):
     return f"http://{host}:{port}", opts.get("auto_connect", "true") == "true"
 
 
-# Only project small measured overshoots onto the simulator's joint stops.
-# A larger discrepancy is useful feedback, but not a reproducible Sim pose.
-SIM_MARGIN_DEG = 2.0
+ACK_TIMEOUT_NS = 1_500_000_000
 CONTINUOUS = ("preview", "follow")
 
 
 def review_pose(sample, action):
     """Return Sim-only angles and a diagnostic. Never modify the USB sample."""
-    if action == "reset":
-        return [0.] * 10, {}
+    if action in PRESETS:
+        return list(PRESETS[action]), {}
     if sample is None:
         return None, dict(issue="usb")
     nodes = sample["nodes"][:10]
@@ -72,13 +71,46 @@ def review_pose(sample, action):
         if not follow and not lower <= raw <= upper:
             return None, dict(issue="feedback", axis=IDS[i], degrees=raw)
         if value != raw:
-            if follow or abs(value - raw) > SIM_MARGIN_DEG:
+            if follow:
                 return None, dict(issue="range", axis=IDS[i], degrees=raw)
             corrections.append(dict(axis=IDS[i], measured=raw, simulated=value))
         values.append(value)
     if not valid_pose(values):
         return None, dict(issue="range")
     return values, dict(corrections=corrections) if corrections else {}
+
+
+def placement(sample, action):
+    values, detail = review_pose(sample, action)
+    if values is None or action not in MEASURED:
+        return values, {}, detail
+    imu = sample.get("waist")
+    if imu is None:
+        return values, dict(orientation_wxyz=list(LEVEL)), dict(detail, waist="level")
+    q = imu.get("orientation_wxyz")
+    if not imu.get("valid") or not valid_rotation(q):
+        return None, {}, dict(detail, issue="imu")
+    cal = imu.get("calibration", {})
+    source = "calibrated" if all(cal.get(k) for k in ("gyro", "level", "forward")) else "raw"
+    return values, dict(orientation_wxyz=list(q), imu_seq=imu["seq"]), dict(detail, waist=source)
+
+
+def confirmation(result, packet, now):
+    if not result or result["state"] != "sent":
+        return result
+    ack = (packet or {}).get("sync_ack")
+    if ack and ack.get("command_id") == result["command_id"] and ack.get("action") == result["action"]:
+        if ack["status"] == "rejected":
+            return dict(result, state="rejected", issue=ack.get("issue"))
+        if ack["status"] == "applied":
+            return dict(result, state="applied")
+    # Old peers attest only joint goals. Never report an IMU pose applied by them.
+    if (packet and "sync_ack" not in packet and packet.get("applied_ns") == result["sent_ns"]
+            and result.get("waist") in (None, "level")):
+        return dict(result, state="applied")
+    if now >= result["deadline"]:
+        return dict(result, state="timeout", issue="timeout")
+    return result
 
 
 def pose(sample, action):
@@ -119,7 +151,7 @@ class Mirror:
 
     def select(self, action):
         with self.lock:
-            if action not in ("connect", "off", "standby", "align", "reset", "preview", "follow"):
+            if action not in ("connect", "off", "standby", *ACTIONS):
                 return False
             if action in ("connect", "off"):
                 self.enabled = action == "connect"
@@ -148,7 +180,7 @@ class Mirror:
                              fallen=fallen(packet))
                 sample = dict(packet=packet, connection=self.connection, selected=selected,
                               offset_ns=offset, rtt_ns=delay)
-                if state in ("no_sample", "stale", "rejected") or event["fallen"]:
+                if state in ("no_sample", "stale", "rejected") or event["fallen"] or packet.get("pose_held"):
                     sample["sync_held"] = True
             self.record(epoch, event, sample, stamp)
         except Exception:
@@ -179,6 +211,8 @@ class Mirror:
                 if self.mode != "standby":
                     self.reason = "link_lost"
                 self.mode = "standby"
+                if self.result and self.result["state"] == "sent":
+                    self.result = dict(self.result, state="timeout", issue="link_lost")
                 self.latest = None
                 self.info = {"state": "disconnected" if self.enabled else "off"}
             self._capture(self.read()[0], time.monotonic_ns(), self.info["state"], "standby")
@@ -199,13 +233,15 @@ class Mirror:
             last_epoch = epoch
             command, detail = None, {}
             if action != "standby" and packet is not None:
-                values, detail = review_pose(sample, action)
-                key = (generation, epoch, sample["seq"] if sample else None)
+                values, extra, detail = placement(sample, action)
+                key = (generation, epoch, sample["seq"] if sample else None, extra.get("imu_seq"))
                 if values is not None and key != previous:
                     command = dict(op="sim_sync", model=MODEL, names=NAMES, action=action,
-                                   deg=values, revision=revision, sent_ns=time.monotonic_ns() + offset)
+                                   deg=values, revision=revision, sent_ns=time.monotonic_ns() + offset, **extra)
+                    command["command_id"] = str(command["sent_ns"])
                     # A missed reply never justifies re-stamping an old USB frame.
                     previous = key
+            uncertain = False
             t0 = time.monotonic_ns()
             try:
                 reply = client.call("exchange", command, namespace=NS, timeout=.7)
@@ -215,9 +251,11 @@ class Mirror:
                 timeouts += 1
                 if timeouts >= 3 or not client.connected:
                     raise
+                uncertain = True
                 reply = {"status": "waiting"}
             t3 = time.monotonic_ns()
             state = reply["status"]
+            uncertain |= state == "sent"
             delay = None
             new = reply.get("packet")
             if new is not None:
@@ -236,23 +274,36 @@ class Mirror:
                 detail = dict(issue="session")
             if detail.get("issue") and state in ("ready", "fallen"):
                 state = "no_sample"
+            if command and state == "waiting" and not uncertain:
+                detail["issue"] = "waiting"
+            if reply.get("issue"):
+                detail["issue"] = reply["issue"]
             info = dict(state=state, **detail)
             if new is not None:
                 info.update(rtt_ms=round(delay/1e6, 2), offset_ms=round(offset/1e6, 2),
                             sim_seq=new["seq"], rtf=new["real_time_factor"],
+                            pose_held=new.get("pose_held", False),
                             applied=new.get("sync_mode", "waiting"))
-            self._capture(epoch, t3, state, action, new, offset, delay, detail)
+                ack = new.get("sync_ack")
+                if action in CONTINUOUS and ack and ack.get("action") == action and ack["status"] == "rejected":
+                    info["issue"] = detail["issue"] = ack.get("issue")
+            event = dict(detail)
+            if command and action not in CONTINUOUS:
+                event["command_id"] = command["command_id"]
             with self.lock:
                 if self.enabled:
                     self.info = info
                     self.latest = new
                 if generation == self.generation:
-                    if action in ("align", "reset"):
-                        # These buttons are one-shot, even when delivery is uncertain.
+                    if action in ("align", *PRESETS):
                         self.mode = "standby"
                         self.result = dict(action=action, state=state, **detail)
-                        if command and state == "sent":
-                            self.result["sent_ns"] = command["sent_ns"]
+                        if command:
+                            # A lost polling reply may still have reached Isaac.
+                            if uncertain:
+                                self.result.update(state="sent", sent_ns=command["sent_ns"],
+                                                   deadline=t0 + ACK_TIMEOUT_NS)
+                            self.result["command_id"] = command["command_id"]
                     elif action in CONTINUOUS:
                         # Missing USB/Sim frames and expired commands skip this
                         # update only. Never cross a Sim reset or follow a fall.
@@ -261,9 +312,12 @@ class Mirror:
                             self.mode = "standby"
                             self.reason = "session" if changed else (
                                 "rejected" if state == "rejected" else "fallen")
-                    if (self.result and new and "sent_ns" in self.result and
-                            new.get("applied_ns") == self.result["sent_ns"]):
-                        self.result = dict(self.result, state="applied")
+                    result = confirmation(self.result, new, t3)
+                    if result is not self.result:
+                        self.result = result
+                        event.update(command_id=result["command_id"], outcome=result["state"],
+                                     action=result["action"], issue=result.get("issue"))
+            self._capture(epoch, t3, state, action, new, offset, delay, event)
             packet = new
             self.stop.wait(max(.002, .05 - (time.monotonic_ns()-t0)/1e9))
 
@@ -274,7 +328,7 @@ def start(session, lock, stop, config):
             now = session.clock()
             fresh = (session.usb_open and session._drive_fresh(now)
                      and now - session.sample_at < .4)
-            return session.epoch, session.sample if fresh else None
+            return session.epoch, dict(session.sample, waist=session.waist.snapshot(now)) if fresh else None
 
     def record(epoch, event, sample, stamp):
         # Never hold the mirror lock here. Ignore replies crossing a USB restart.

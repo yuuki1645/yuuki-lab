@@ -399,17 +399,19 @@ class IsaacTcp(threading.Thread):
         self._buf = b""
         self._send_lock = threading.RLock()
 
-    def send(self, payload: dict) -> None:
+    def send(self, payload: dict) -> bool:
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
         with self._send_lock:
             client = self._client
             if client is None:
-                return
+                return False
             try:
                 client.sendall(data)
+                return True
             except OSError:
                 LOG.warning("Isaac への送信に失敗しました")
                 self._drop_client()
+                return False
 
     def run(self) -> None:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

@@ -9,7 +9,7 @@ IDS = (11, 12, 13, 14, 15, 21, 22, 23, 24, 25)
 FILES = tuple("analysis/" + name for name in (
     "summary.json", "joint_statistics.json", "foot_statistics.json", "sync_statistics.json",
     "anomalies.json", "comparison_downsampled.csv"))
-MODES = {"preview", "align", "follow", "reset", "waiting", "standby"}
+MODES = {"preview", "align", "follow", "reset", "crouch", "waiting", "standby"}
 STATES = {"ready", "sent", "waiting", "off", "disconnected", "fallen", "no_sample", "stale", "rejected"}
 
 

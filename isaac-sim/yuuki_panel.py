@@ -109,9 +109,9 @@ class Overlays:
             self.draw.clear_lines()
             self.draw.clear_points()
 
-    def render(self, com, pivots, effort, limits):
+    def render(self, com, pivots, effort, limits, *, held=False):
         contacts = None
-        if self.feet:
+        if self.feet and not held:
             try:
                 contacts = [pressure(foot.get_contact_force_data(dt=self.dt)) for foot in self.feet]
             except Exception as exc:

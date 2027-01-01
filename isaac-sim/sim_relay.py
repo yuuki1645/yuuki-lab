@@ -4,7 +4,7 @@ import threading
 import time
 
 from hub_link import MODEL
-from ver002_sync import MAX_AGE, NS, fallen, valid_command
+from ver002_sync import LEVEL, MAX_AGE, MEASURED, NS, PRESETS, fallen, command_issue
 
 
 class Relay:
@@ -41,15 +41,18 @@ class Relay:
             if not packet or not 0 <= now - packet["bridge_received_ns"] <= MAX_AGE:
                 return {"status": "waiting"}
             state = "fallen" if fallen(packet) else "ready"
+            issue = None
             if command is not None:
-                if (not valid_command(command, packet["revision"], now)
-                        or command["sent_ns"] <= self.last_sent):
-                    state = "stale"
-                elif state != "fallen" or command["action"] in ("align", "reset", "preview"):
+                issue = command_issue(command, packet["revision"], now)
+                if issue or command["sent_ns"] <= self.last_sent:
+                    state, issue = "stale", issue or "duplicate"
+                elif state != "fallen" or command["action"] != "follow":
                     self.last_sent = command["sent_ns"]
-                    self.send(command)
-                    state = "sent"
-            return dict(status=state, packet=packet, t1=now, t2=time.monotonic_ns())
+                    if self.send(command) is False:
+                        state, issue = "waiting", "tcp"
+                    else:
+                        state = "sent"
+            return dict(status=state, issue=issue, packet=packet, t1=now, t2=time.monotonic_ns())
 
 
 def register(socketio, relay):
@@ -74,9 +77,38 @@ class Follower:
         self.last = -1
         self.mode = "waiting"
         self.start = self.end = None
+        self.pin = self.ack = None
+
+    def apply(self, msg, revision, now, hold, mapping, geometry, robot):
+        from workbench import reset_robot
+        self.ack = dict(command_id=msg.get("command_id"), action=msg.get("action"),
+                        status="rejected")
+        if not self.accept(msg, revision, now, hold, mapping):
+            self.ack["issue"] = command_issue(msg, revision, now) or "duplicate"
+            return hold
+        placement = None
+        if self.mode != "follow":
+            pose = PRESETS.get(self.mode, msg["deg"])
+            q = msg.get("orientation_wxyz", LEVEL) if self.mode in MEASURED else LEVEL
+            try:
+                placement = (pose, False, geometry.height(pose, q), q)
+                hold = reset_robot(robot, mapping, *placement)
+            except (ValueError, RuntimeError) as exc:
+                print(f"Sim placement failed: {exc}")
+                self.mode = "waiting"
+                self.ack["issue"] = "placement"
+                return hold
+        self.pin = placement if self.mode in MEASURED else None
+        self.ack["status"] = "applied"
+        return hold
+
+    def suspend(self):
+        # Interrupt tracking without releasing an explicitly held pose.
+        self.mode = "waiting"
+        self.ack = None
 
     def accept(self, msg, revision, now, hold, mapping):
-        if not valid_command(msg, revision, now) or msg["sent_ns"] <= self.last:
+        if command_issue(msg, revision, now) or msg["sent_ns"] <= self.last:
             return False
         self.last = msg["sent_ns"]
         self.mode = msg["action"]

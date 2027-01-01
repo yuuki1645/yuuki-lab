@@ -452,6 +452,12 @@ class Session:
                 elif self.wire is v20 and msg == imu.FRAME:
                     for row in self.waist.ingest(payload, self.boot, now):
                         self.record("imu", **row)
+                elif self.wire is v20 and msg == v20.ARM_TIMING:
+                    report = v20.decode_arm_timing(payload)
+                    if self.sample and self.boot == report["boot_id"] and self.sample["seq"] == report["seq"]:
+                        drive = self.sample["drive"]
+                        self.record("diagnostics", kind="arm_timing", fault=drive["fault"],
+                                    fault_ch=drive["fault_ch"], **report)
                 elif self.wire is v20 and msg == v20.FEEDBACK_FAULT:
                     diag = v20.decode_feedback_fault(payload)
                     drive = self.sample and self.sample["drive"]
@@ -461,6 +467,9 @@ class Session:
                         continue
                     if self.feedback_fault and self.feedback_fault["event_id"] == diag["event_id"]:
                         continue
+                    if (diag["probe_status"] == "feedback_deadline_exceeded" and self.timing
+                            and self.timing["seq"] == diag["seq"] and self.timing["boot_id"] == self.boot):
+                        diag["deadline_age_ms"] = self.timing["fault_detail"]
                     diag["unconfirmed_mask"] = drive["unconfirmed"]
                     self.feedback_fault = diag
                     self.record("events", source="core", reason="SERVO_FAULT", **diag)
@@ -476,6 +485,10 @@ class Session:
                             drive["detail"] = t["fault_detail"]
                             key = (self.boot, drive["request_id"], drive["fault"], drive["detail"])
                             if key != self.last_detail:
+                                if drive["fault"] == "timeout" and drive["detail"] > 0:
+                                    self.record("events", source="core", reason="FEEDBACK_DEADLINE_EXCEEDED",
+                                                ch=drive["fault_ch"], request_id=drive["request_id"],
+                                                deadline_age_ms=drive["detail"], seq=t["seq"])
                                 self.event(f'Fault {drive["fault"]} ch={drive["fault_ch"]} detail={drive["detail"]}')
                                 self.last_detail = key
                 elif msg == proto.SNAPSHOT:

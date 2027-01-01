@@ -9,7 +9,14 @@ using ControlRequest = v::Command;
 constexpr uint8_t kVersion = v::kVersion;
 constexpr uint8_t kTiming = 0x23;
 constexpr uint8_t kFeedbackFault = 0x25;
+constexpr uint8_t kArmTiming = 0x26;
 #pragma pack(push,1)
+struct ArmReport {
+    uint8_t version;
+    uint32_t boot, seq;
+    feedback::ArmTiming metrics;
+};
+static_assert(sizeof(ArmReport)==124 && sizeof(ArmReport)<=sizeof(Snapshot), "arm report layout");
 struct FeedbackFault {
     uint8_t version;
     uint32_t boot, seq;
@@ -25,7 +32,14 @@ struct Timing {
 #pragma pack(pop)
 static_assert(sizeof(FeedbackFault)==46, "v20 feedback diagnostic layout");
 inline FeedbackFault diagnostic(uint32_t boot,uint32_t seq,const feedback::Detail& detail) {
-    return {kVersion,boot,seq,detail,feedback::kMinDv,feedback::kMaxDv,
+    // Legacy status 1 conflated both causes. Preserve frame size and the
+    // communication bit, distinguish a valid but late sample from a failed READ.
+    auto wire=detail;
+    if (detail.bits==feedback::Communication) {
+        if (detail.status==uint8_t(ver002::ProbeStatus::Ok)) wire.status=4;
+        if (detail.status==uint8_t(ver002::ProbeStatus::Timeout)) wire.status=5;
+    }
+    return {kVersion,boot,seq,wire,feedback::kMinDv,feedback::kMaxDv,
             feedback::kMaxTemp,feedback::kMaxCurrent};
 }
 static_assert(sizeof(Timing)==53, "v20 timing layout");

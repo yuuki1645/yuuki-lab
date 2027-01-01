@@ -20,6 +20,7 @@ namespace wire = transport20;
 static wire::MeasuredBus gFt;
 static wire::Timing gTiming{};
 static feedback::Detail gFeedback{};
+static feedback::ArmTiming gArmTiming{};
 static joint_control::Inbox gInbox;
 static u::BusState gBusState = u::BusState::GroveError;
 static uint32_t gBootId;
@@ -83,6 +84,9 @@ static void usbTask(void*) {
     uint32_t lastHeartbeat = 0;
     uint32_t lastSeq = 0, imuSeq = 0;
     uint32_t drops = 0;
+    uint32_t lastArm=0, lastReport=0;
+    uint8_t lastFault=0;
+    bool reportPending=false;
     for (;;) {
         // Bound input work so a noisy host can't starve snapshot transmission.
         for (unsigned i = 0; i < 128 && Serial.available() > 0; ++i) {
@@ -130,12 +134,14 @@ static void usbTask(void*) {
             wire::Snapshot snap{};
             wire::Timing timing{};
             feedback::Detail detail{};
+            wire::ArmReport report{};
             bool hasSample;
             portENTER_CRITICAL(&gSnapshotLock);
             hasSample = gHasSample;
             if (hasSample) snap = gSnapshot;
             timing = gTiming;
             detail = gFeedback;
+            report.metrics = gArmTiming;
             portEXIT_CRITICAL(&gSnapshotLock);
             if (hasSample && uint32_t(now - snap.uptime_ms) < u::kHeartbeatTimeoutMs &&
                 (!sent || snap.seq != lastSeq)) {
@@ -145,14 +151,30 @@ static void usbTask(void*) {
                 snap.tx_drops = drops;
                 lastSeq = snap.seq;
                 sent = true;
+                reportPending=false;
                 if (!sendUsb(u::kSnapshot, &snap, sizeof(snap))) ++drops;
                 else {
                     sendUsb(wire::kTiming,&timing,sizeof(timing));
+                    reportPending=report.metrics.mask && snap.drive.mode!=uint8_t(u::DriveMode::Idle) &&
+                        (lastArm!=report.metrics.request || lastFault!=snap.drive.fault ||
+                         uint32_t(now-lastReport)>=1000);
                     // Retry with each fault snapshot. No USB writes in the drive loop.
                     if (snap.drive.fault==uint8_t(u::Fault::Feedback) && detail.bits) {
                         const auto diag=wire::diagnostic(gBootId,snap.seq,detail);
                         sendUsb(wire::kFeedbackFault,&diag,sizeof(diag));
                     }
+                }
+            } else if (reportPending && hasSample && snap.seq==lastSeq) {
+                // Use a later USB tick, never block the control loop or crowd out
+                // the fault packet. Retry on the next matching snapshot if full.
+                reportPending=false;
+                report.version=wire::kVersion;
+                report.boot=gBootId;
+                report.seq=lastSeq;
+                if (sendUsb(wire::kArmTiming,&report,sizeof(report))) {
+                    lastArm=report.metrics.request;
+                    lastFault=snap.drive.fault;
+                    lastReport=now;
                 }
             } else {
                 waist::Batch batch{};
@@ -245,6 +267,7 @@ void loop() {
     portENTER_CRITICAL(&gSnapshotLock);
     gSnapshot = snap;
     gFeedback = gDrive.feedbackFault;
+    gArmTiming = gDrive.armTiming;
     gTiming={wire::kVersion,gBootId,snap.seq,gDrive.periodMs,gDrive.peakPeriodMs,
              gFt.failures,gFt.maxUs,gDrive.stopMs,gDrive.faultDetail,{}};
     for (size_t i=0;i<ver002::kJointCount;++i) {

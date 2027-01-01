@@ -407,6 +407,94 @@ static void feedbackCases() {
     f.response[7]=false; d.execute(cmd(Op::Arm,all));
     assert(d.feedbackFault.bits==Communication && d.feedbackFault.phase==uint8_t(Phase::Preflight));
     assert(d.feedbackFault.status==uint8_t(ver002::ProbeStatus::Timeout));
+    assert(transport20::diagnostic(42,1,d.feedbackFault).detail.status==5);
+}
+
+// Experiment 014 estimates. Full READ and short transaction durations are
+// injected independently. The fake implements actual writes and readbacks.
+struct CommissionBus : Bus {
+    unsigned us=0, calls=0, full=5670, shortUs=2320, jitter=0;
+    unsigned lastRead[10]{};
+    unsigned badOffset=0, lostAck=0, reads=0;
+    std::vector<unsigned> order;
+    void advance(unsigned delta) { us+=delta; now=us/1000; }
+    bool transact(uint8_t id,uint8_t op,const uint8_t* data,uint8_t n,FtPacket* reply) {
+        const bool block=op==kFtRead && data[1]==31;
+        ++calls;
+        advance((block ? full : shortUs)+(jitter ? (calls*137)%jitter : 0));
+        if (!Bus::transact(id,op,data,n,reply)) return false;
+        if (block) {
+            order.push_back(id);
+            for (unsigned ch=0;ch<10;++ch) if (id==ver002::jointId(ch)) lastRead[ch]=now;
+            if (id==23 && ++reads==2 && badOffset) reply->data[badOffset]^=1;
+        }
+        return !(op==kFtWrite && data[0]==lostAck && id==23);
+    }
+    void preset() {
+        for (unsigned ch=0;ch<10;++ch) {
+            limit[ch]=right_test::kTorque; speed[ch]=right_test::kSpeed; acc[ch]=right_test::kAcc;
+        }
+    }
+};
+using CommissionDrive=joint_control::Controller<CommissionBus,decltype(&guard),decltype(&ticks)>;
+static void commissionCases() {
+    for (unsigned warm:{0u,1u}) for (unsigned delay:{25u,27u,30u})
+    for (unsigned jitter:{0u,300u}) {
+        now=0;
+        CommissionBus f;
+        if (warm) f.preset();
+        f.jitter=jitter;
+        CommissionDrive d(f,guard,ticks);
+        d.execute(cmd(Op::Arm,all));
+        auto a=d.armTiming;
+        assert(d.active() && a.completed && a.readbackMask==all && a.transactions==f.calls);
+        assert(a.writes==(warm ? 0 : 30) && a.transactions==50+a.writes+a.refreshes);
+        assert(a.durationMs==now && a.deadlineMs==125 && a.axis[7].limit==250);
+        if (delay==27 && !jitter)
+            fprintf(stderr,"ARM warm=%u calls=%u refresh=%u time=%ums\n",warm,f.calls,a.refreshes,now);
+        unsigned oldest=0;
+        for (unsigned ch=1;ch<10;++ch) if (f.lastRead[ch]<f.lastRead[oldest]) oldest=ch;
+        f.order.clear();
+        f.advance(delay*1000);
+        d.step();
+        assert(d.active() && f.order.size()==10);
+        assert(f.order.front()==ver002::jointId(oldest));
+        for (unsigned i=0;i<8;++i) { f.advance(5000); d.step(); assert(d.active()); }
+        for (auto axis:d.armTiming.axis) assert(axis.maxGapMs>0 && axis.maxGapMs<125);
+        d.execute(cmd(Op::Stop)); f.stopped();
+        // Same MCU, servo 23 restarted and lost just its speed setting.
+        f.speed[7]=0; f.writes.clear();
+        d.execute(cmd(Op::Arm,all,2));
+        assert(d.active() && d.armTiming.writes==1 && f.speed[7]==69);
+        d.execute(cmd(Op::Stop)); f.stopped();
+    }
+    for (unsigned fault:{1u,6u,7u,8u,9u,41u,46u,48u}) {
+        now=0;
+        CommissionBus f;
+        if (fault<10) { f.preset(); f.badOffset=fault; }
+        else f.lostAck=fault;
+        CommissionDrive d(f,guard,ticks);
+        d.execute(cmd(Op::Arm,all));
+        assert(!d.active() && d.state.fault==uint8_t(ver002_usb::Fault::Register));
+        assert(d.state.fault_ch==7 && !d.armTiming.completed);
+        for (auto w:f.writes) assert(w.ch!=7 || w.addr!=kFtRegGoal);
+        f.stopped();
+    }
+    for (unsigned gap:{124u,125u,126u}) {
+        now=0;
+        CommissionBus f; f.full=6000;
+        CommissionDrive d(f,guard,ticks);
+        d.execute(cmd(Op::Arm,1<<7));
+        f.advance((gap-6)*1000);
+        d.step();
+        if (gap<125) { assert(d.active()); d.execute(cmd(Op::Stop)); }
+        else {
+            assert(!d.active() && d.armTiming.deadlineAgeMs==gap && d.faultDetail==gap);
+            auto diag=transport20::diagnostic(42,2,d.feedbackFault);
+            assert(diag.detail.status==4 && diag.detail.position==2048 && diag.detail.torque==1);
+        }
+        f.stopped();
+    }
 }
 
 static void diagnosticFrame() {
@@ -418,6 +506,10 @@ static void diagnosticFrame() {
     uint8_t frame[sizeof(diag)+kUsbFrameOverhead]{};
     size_t n=usbBuildFrame(frame,sizeof(frame),transport20::kFeedbackFault,&diag,sizeof(diag));
     assert(n==sizeof(frame) && fwrite(frame,1,n,stdout)==n);
+    transport20::ArmReport report{20,42,616,d.armTiming};
+    uint8_t timing[sizeof(report)+kUsbFrameOverhead]{};
+    n=usbBuildFrame(timing,sizeof(timing),transport20::kArmTiming,&report,sizeof(report));
+    assert(n==sizeof(timing) && fwrite(timing,1,n,stdout)==n);
 }
 
 int main(int argc,char**) {
@@ -426,6 +518,7 @@ int main(int argc,char**) {
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
     if (argc>1) { diagnosticFrame(); return 0; }
+    commissionCases();
     feedbackCases();
     namespace usb = ver002_usb;
     const auto hello = [](uint8_t type, const void* data, size_t bytes) {

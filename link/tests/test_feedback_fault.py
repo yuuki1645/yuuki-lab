@@ -62,6 +62,35 @@ class FeedbackTest(unittest.TestCase):
         s.connection(False)
         self.assertIsNone(s.snapshot()["feedback_fault"])
 
+    def test_deadline_and_bus_failure(self):
+        s = session()
+        timing = v.TIMING_STRUCT.pack(20, 42, 1, 27, 61, 0, 0, 45, 125, *([90]*10))
+        s.feed(snapshot(1) + encode_frame(v.TIMING, timing) + frame(1, status=4, bits=1))
+        late = s.snapshot()["feedback_fault"]
+        self.assertEqual(late["reasons"], ["feedback_deadline_exceeded"])
+        self.assertEqual(late["deadline_age_ms"], 125)
+        self.assertEqual(late["measurement"]["position_raw"], 2071)
+        s.feed(snapshot(2, False) + snapshot(3) + frame(3, status=5, bits=1))
+        bus = s.snapshot()["feedback_fault"]
+        self.assertIsNone(bus["measurement"])
+        self.assertEqual(bus["reasons"], ["bus_transaction_failed"])
+        self.assertNotIn("deadline_age_ms", bus)
+
+    def test_arm_report_matching(self):
+        s = session()
+        def report(seq, boot=42, verified=1023):
+            return encode_frame(v.ARM_TIMING, v.ARM_STRUCT.pack(
+                20, boot, seq, 45, 290, 0, 1023, 63, 13, 0, verified, 125, 1,
+                *([69, 250, 6, 94, 1]*10)))
+        rows = []
+        s.record = lambda stream, **data: rows.append(data)
+        s.feed(sample(1,45,v.ALL) + report(2) + report(1,43) + report(1,verified=0) + report(1))
+        self.assertEqual(s.invalid_payloads, 1)
+        [row] = [row for row in rows if row.get("kind") == "arm_timing"]
+        self.assertEqual(row["arm_transactions"], 63)
+        self.assertEqual(row["axes"][7]["servo_id"], 23)
+        self.assertEqual(row["axes"][7]["max_gap_ms"], 94)
+
     def test_deduplicated_verified_copy(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

@@ -30,6 +30,7 @@ export function holdProblem(node: Ver002Node): string | null {
 export function faultMessage({fault, fault_ch, detail}: Ver002Drive): string {
   const label = reasons[fault] ?? fault;
   if (detail == null) return label;
+  if (fault === "timeout" && detail > 0) return "Feedback更新期限超過 · 前回の取得から " + detail + " ms";
   if (fault === "step_size") return label + " · " + detail + "カウント / 上限4カウント";
   if (fault_ch == null) return label;
   const ch = fault_ch % 5;

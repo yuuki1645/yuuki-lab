@@ -26,6 +26,17 @@ inline uint8_t reasons(const ver002::ProbeResult& p, bool enabled) {
 }
 
 #pragma pack(push,1)
+// Latched during ARM, then update only interval metrics until the first fault.
+struct AxisTiming {
+    uint16_t speed, limit, readMs, maxGapMs;
+    uint8_t acceleration;
+};
+struct ArmTiming {
+    uint32_t request, durationMs, deadlineAgeMs;
+    uint16_t mask, transactions, refreshes, writes, readbackMask, deadlineMs;
+    uint8_t completed;
+    AxisTiming axis[10];
+};
 struct Detail {
     uint32_t eventId, requestId, detectedMs, elapsedMs;
     uint8_t ch, phase, bits, expected, status, error, servoStatus, torque, voltageDv, tempC;

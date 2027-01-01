@@ -9,7 +9,14 @@ static_assert(kMaxPositionCount == kFtPosMax, "servo position range must agree")
 
 enum class ProbeStatus : uint8_t { Ok, Timeout, DeviceError, InvalidReply };
 
+struct Settings {
+    uint8_t acceleration;
+    uint16_t speed, limit;
+};
+
 struct ProbeResult {
+    Settings settings{};
+    bool deadlineExceeded=false;
     ProbeStatus status;
     uint8_t error;
     uint16_t rawPosition;
@@ -59,6 +66,9 @@ ProbeResult probe(Bus& bus, const Node& node) {
     // SM105BL SRAM 40..70: same 31-byte READ as the proven old monitor.
     ProbeResult result(ProbeStatus::Ok, 0, raw);
     result.torque = d[0];
+    result.settings = {d[kFtRegAcc-kFtRegFeedbackBlock],
+                       ftU16Le(d+(kFtRegSpeed-kFtRegFeedbackBlock)),
+                       ftU16Le(d+(kFtRegTorqueLimit-kFtRegFeedbackBlock))};
     result.goal = ftU16Le(d + 2);
     result.speed_raw = ftU16Le(d + 18);
     result.load_raw = ftU16Le(d + 20);

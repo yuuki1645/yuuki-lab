@@ -242,6 +242,8 @@ export type LabReview = {
 };
 
 export type LabAnalysis = {
+  sim?: SimSummary;
+  sim_error?: boolean;
   review?: LabReview;
   day: string;
   take_id: string;
@@ -430,4 +432,13 @@ export type LabPolicySample = {
   line: number;
   raw_line: string | null;
   row: Record<string, unknown> | null;
+};
+
+export type SimSummary = {
+  samples: number; matched: number; match_rate: number | null; follow: number;
+  modes: Record<string, number>;
+  transitions: { t: number; mode: string }[];
+  sync: Record<string, { mean: number | null }>;
+  joints: { id: number; mean_abs: number | null }[];
+  alerts: { t: number; kind: string }[];
 };

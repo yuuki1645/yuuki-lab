@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import time
@@ -115,7 +116,7 @@ class Take:
         self.handles[stream].write(row)
         self.counts[stream] += 1
         if stream == "telemetry":
-            self.sim.observe(data.get("seq"), stamp)
+            self.sim.observe(data, stamp)
 
     def snapshot(self, sample, *, received_ns=None):
         """Accept a decoded USB v20 snapshot, not the Hub compatibility frame."""
@@ -158,6 +159,16 @@ class Take:
         if has_sim and not self.sim.failed:
             files += SIM_FILES
             self.counts.update(self.sim.counts)
+            if self.sim.report is not None:
+                try:
+                    reports = self.sim.report.files()
+                    (self.path / "analysis").mkdir()
+                    for name, content in reports.items():
+                        atomic(self.path / name, content)
+                    files += tuple(reports)
+                except Exception:
+                    logging.exception("Optional report write failed")
+                    self.meta["sim_analysis_error"] = True
         self.meta.update(ended_at=(ended_at or datetime.now().astimezone()).isoformat(), reason=reason,
                          duration_ns=(end_ns or time.monotonic_ns()) - self.start_ns,
                          counts=self.counts, dropped=dropped)

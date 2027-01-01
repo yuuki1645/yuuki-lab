@@ -145,6 +145,16 @@ def read_analysis(
         _raise_domain(exc)
 
 
+@router.get("/takes/{day}/{take_id}/sim-window")
+def read_sim_window(day: str, take_id: str, joint: int = Query(0, ge=0, le=9),
+                    start: float | None = Query(None, alias="from", allow_inf_nan=False),
+                    end: float | None = Query(None, alias="to", allow_inf_nan=False)) -> JSONResponse:
+    try:
+        return _json(lab_analysis.sim_window(day, take_id, joint, start, end))
+    except LabError as exc:
+        _raise_domain(exc)
+
+
 @router.get("/takes/{day}/{take_id}/window")
 def read_window(
     day: str,

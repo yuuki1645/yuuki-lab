@@ -2,6 +2,8 @@
 from collections import deque
 import logging
 
+from ver002_sim_analysis import Report
+
 STREAMS = ("sim_telemetry", "sim_events", "comparison")
 FILES = tuple(s + ".jsonl" for s in STREAMS)
 MAX_LAG_NS = 150_000_000
@@ -15,10 +17,20 @@ class SimCapture:
         self.handles = {}
         self.counts = dict.fromkeys(STREAMS, 0)
         self.failed = False
+        self.report = Report()
 
-    def observe(self, seq, stamp):
+    def analyze(self, method, *args):
+        if self.report is not None:
+            try:
+                getattr(self.report, method)(*args)
+            except Exception:
+                logging.exception("Optional analysis unavailable")
+                self.take.meta["sim_analysis_error"] = True
+                self.report = None
+
+    def observe(self, data, stamp):
         # Only rows successfully written to telemetry.jsonl can become references.
-        self.real.append((seq, stamp - self.take.start_ns))
+        self.real.append((data["seq"], stamp - self.take.start_ns, data))
 
     def _write(self, stream, t_ns, data):
         self.handles[stream].write(self.encode(dict(t_ns=t_ns, data=data)))
@@ -35,6 +47,7 @@ class SimCapture:
             event, sample = item
             if event:
                 self._write("sim_events", t_ns, event)
+                self.analyze("event", t_ns / 1e9, event)
             if sample:
                 self._sample(sample, t_ns)
         except Exception:
@@ -51,15 +64,17 @@ class SimCapture:
         elif t_ns - aligned > 500_000_000:
             reason = "stale_sim"
         else:
-            match = next(((seq, t) for seq, t in reversed(self.real)
-                          if 0 <= aligned - t <= MAX_LAG_NS), None)
+            match = next((r for r in reversed(self.real)
+                          if 0 <= aligned - r[1] <= MAX_LAG_NS), None)
             reason = None if match else "no_recent_usb"
         key = dict(connection=sample["connection"], revision=packet["revision"], sim_seq=packet["seq"])
         self._write("sim_telemetry", t_ns, dict(sample, aligned_t_ns=aligned))
-        self._write("comparison", t_ns, dict(
+        pair = dict(
             **key, aligned_t_ns=aligned, real_seq=match[0] if match else None,
             real_t_ns=match[1] if match else None, lag_ns=aligned-match[1] if match else None,
-            unmatched=reason, sync_mode=packet.get("sync_mode"), selected=sample["selected"]))
+            unmatched=reason, sync_mode=packet.get("sync_mode"), selected=sample["selected"])
+        self._write("comparison", t_ns, pair)
+        self.analyze("add", aligned / 1e9, sample, pair, match[2] if match else None)
 
     def _fail(self):
         logging.exception("Sim recording unavailable; continuing USB take")

@@ -10,6 +10,7 @@ from test_ver002_v20 import sample, v
 from private_storage import PRIVATE, Roots
 from ver002_archive import publish, verify
 from ver002_auto import AutoRecorder
+from ver002_sim_analysis import IDS, Report
 from ver002_take import FILES, Take
 
 
@@ -19,7 +20,11 @@ def real(seq):
 
 def sim(stamp, seq=1, revision=1, connection=1):
     return dict(packet=dict(seq=seq, revision=revision, measured_ns=12,
-                            received_ns=stamp + 9_000_000_000, sync_mode="preview"),
+                            received_ns=stamp + 9_000_000_000, sync_mode="preview",
+                            base={"position_m": [0, 0, .75]}, com_world_m=[0, 0, .43],
+                            joints=[dict(id=node, ch=i, actual_deg=1, goal_deg=2)
+                                    for i, node in enumerate(IDS)],
+                            feet={"left": {}, "right": {}}),
                 connection=connection, selected="preview", offset_ns=9_000_000_000, rtt_ns=2000)
 
 
@@ -81,6 +86,16 @@ class Recording(unittest.TestCase):
         self.assertEqual(len(rows(first, "sim_events")), 4)
         self.assertEqual(rows(first, "sim_events")[-1]["state"], "disconnected")
         self.assertEqual(set(verify(second)["files"]), set(FILES))
+
+    def test_report_failure_keeps_both_raw_streams(self):
+        t = self.take()
+        t.snapshot(real(1), received_ns=t.start_ns)
+        t.sim.append((None, sim(t.start_ns)), t.start_ns)
+        with patch.object(Report, "files", side_effect=OSError("test")), self.assertLogs(level="ERROR"):
+            path = t.finish("USB_DISCONNECT")
+        self.assertTrue(t.meta["sim_analysis_error"])
+        self.assertIn("comparison.jsonl", verify(path)["files"])
+        self.assertEqual(rows(path, "comparison")[0]["real_seq"], 1)
 
     def test_optional_write_failure_keeps_real_take(self):
         t = self.take()

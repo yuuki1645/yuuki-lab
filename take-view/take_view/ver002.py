@@ -13,7 +13,7 @@ from take_view.ver002_review import Review
 _SHARED = str(Path(__file__).resolve().parents[2] / "link" / "py")
 if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
-from ver002_archive import FILES, FORMAT, check_tree, read_json, verify
+from ver002_archive import FILES, SIM_FILES, REPORT_FILES, FORMAT, check_tree, read_json, verify
 
 IDS = [11, 12, 13, 14, 15, 21, 22, 23, 24, 25]
 JOINT = ("target", "temp_c", "speed_raw", "load_raw", "current_raw", "moving",
@@ -34,7 +34,8 @@ def channels():
 
 def signature(folder):
     result = []
-    for name in (*FILES, "manifest.json"):
+    listed = read_json(folder / "manifest.json")["files"]
+    for name in (*FILES, "manifest.json", *(k for k in SIM_FILES + REPORT_FILES if k in listed)):
         path = folder / name
         check_tree(path)
         stat = path.stat()
@@ -194,5 +195,13 @@ def load(folder):
         if count != meta["counts"][stream]:
             raise ValueError("Event or command count mismatch")
         columns.memo[stream] = (entries, count)
+    if meta.get("sim_record_error"):
+        columns.memo["sim_error"] = True
+    if "comparison.jsonl" in manifest["files"]:
+        from take_view import sim_review
+        try:
+            columns.memo["sim"] = sim_review.read(folder, meta["counts"])
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError, AttributeError):
+            columns.memo["sim_error"] = True
     columns.memo["review"] = review.summary(columns)
     return columns

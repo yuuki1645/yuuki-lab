@@ -54,6 +54,29 @@ feet は右19・左29。id、status、error、foot_mv[mV]、foot_grams[g]、foot
 - diagnostics の kind=usb は受信側の通信カウンター、kind=timing は0x23。seq と boot_id で対応付ける。
   controls はPC側ソースに対応する参考設定。ファームから読み戻した値ではない。
 
+### Feedback 異常の詳細（USB v20、任意フレーム 0x25）
+
+- 最初に events.jsonl の data.event が servo_fault の行を探す。diagnostics.jsonl にも
+  kind=servo_fault として同じ診断が入る。boot_id と event_id が同じ両行を二重集計しない。
+  t_ns はPCでの記録時刻、detected_uptime_ms はCoreS3の検出時刻、seq は診断を受信した
+  スナップショットの番号。request_id は検出時の制御状態のID。通信の再送で検出時刻は変わらない。
+- channel は0始まり。servo_id と joint で物理軸を識別する。phase は idle（非駆動軸監視）、
+  preflight、before_goal、verify_goal、refresh（保持開始中の再確認）、holding、moving、
+  protective_hold。elapsed_since_arm_ms は保持処理の開始からの経過時間で、idle では null。
+- reasons はファームが判定した全理由。reason_mask の下位ビットから communication_error、
+  servo_status_error、undervoltage、overvoltage、overtemperature、overcurrent、
+  torque_mismatch、unexpected_torque_on。最後は非駆動軸でトルクONを観測した場合。
+  probe_status は ok / timeout / device_error / invalid_reply。異常応答時は device_error を参照し、
+  measurement=null は測定不能として扱う。判定理由から機械的な原因までは確定できない。
+- measurement は検出した応答の値。位置・目標の raw と度、電流の raw と A、電圧の 0.1V単位と V、
+  温度 ℃、servo_status、torque を含む。期待するトルク状態は expected_torque。threshold は
+  同じファームの判定値。電流判定には current_raw を使い、A は既存換算の参考値。
+  action=torque_off は停止処理を実行したことを示す。unconfirmed_mask は診断受信時のOFF未確認軸。
+  以降の OFF_REPORTED / OFF_UNCONFIRMED と drive.unconfirmed も確認する。
+- 旧ファームや診断未受信時は従来の feedback のみ。停止後の telemetry や timing.fault_detail=0
+  から検出時の値を推測しない。0x25 は異常継続中に各スナップショットに続けて送る。
+  USBが切断された場合や受信前に異常解除された場合は、詳細が記録されないことがある。
+
 ### 保護姿勢保持 (CoreS3 v20 capabilities=251)
 
 フレーム長と記録スキーマは変更しない。drive.mode=protective_hold は全選択軸を

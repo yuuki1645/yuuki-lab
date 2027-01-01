@@ -13,3 +13,14 @@ state = v.decode_drive(result.stdout)
 assert state["request_id"] == 3 and state["mask"] == 1023 and state["mode"] == "holding"
 assert state["targets"] == [2100] + [2048]*8 + [2010]
 print("PASS: v20 Python/C++ frames, 1023 selections, batch validation and shutdown")
+
+wire = subprocess.check_output([sys.argv[1], "--feedback"])
+[(kind, payload)] = v.FrameParser().feed(wire, 0)
+assert kind == v.FEEDBACK_FAULT
+diag = v.decode_feedback_fault(payload)
+assert diag["reasons"] == ["overtemperature", "overcurrent"]
+assert diag["channel"] == 7 and diag["servo_id"] == 23 and diag["joint"] == "left_knee_pitch"
+assert diag["phase"] == "holding" and diag["elapsed_since_arm_ms"] == 28
+assert diag["threshold"]["current_raw_max"] == 230
+assert diag["measurement"]["current_a"] == 1.612 and diag["measurement"]["torque"] == 1
+print("PASS: feedback diagnostic from C++ OFF through CRC to Python")

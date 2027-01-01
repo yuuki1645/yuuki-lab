@@ -159,5 +159,11 @@ int main() {
     for(unsigned i=0;i<8 && gDrive.active();++i) loop();
     assert(!gDrive.active() && gSnapshot.drive.fault_ch==9);
     for(auto on:fullBus.torque) assert(!on);
+    assert(gFeedback.eventId==1 && gFeedback.bits==feedback::Current);
+    assert(gFeedback.ch==9 && gFeedback.currentRaw==231 && gFeedback.torque==1);
+    fullBus.current[9]=0;
+    loop();
+    assert(gSnapshot.nodes[9].current_raw==0 && gSnapshot.nodes[9].torque==0);
+    assert(gFeedback.currentRaw==231 && gFeedback.torque==1);
 #endif
 }

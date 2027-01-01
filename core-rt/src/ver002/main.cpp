@@ -19,6 +19,7 @@ static HardwareSerial gBus(1);
 namespace wire = transport20;
 static wire::MeasuredBus gFt;
 static wire::Timing gTiming{};
+static feedback::Detail gFeedback{};
 static joint_control::Inbox gInbox;
 static u::BusState gBusState = u::BusState::GroveError;
 static uint32_t gBootId;
@@ -128,11 +129,13 @@ static void usbTask(void*) {
         if (active) {
             wire::Snapshot snap{};
             wire::Timing timing{};
+            feedback::Detail detail{};
             bool hasSample;
             portENTER_CRITICAL(&gSnapshotLock);
             hasSample = gHasSample;
             if (hasSample) snap = gSnapshot;
             timing = gTiming;
+            detail = gFeedback;
             portEXIT_CRITICAL(&gSnapshotLock);
             if (hasSample && uint32_t(now - snap.uptime_ms) < u::kHeartbeatTimeoutMs &&
                 (!sent || snap.seq != lastSeq)) {
@@ -143,7 +146,14 @@ static void usbTask(void*) {
                 lastSeq = snap.seq;
                 sent = true;
                 if (!sendUsb(u::kSnapshot, &snap, sizeof(snap))) ++drops;
-                else sendUsb(wire::kTiming,&timing,sizeof(timing));
+                else {
+                    sendUsb(wire::kTiming,&timing,sizeof(timing));
+                    // Retry with each fault snapshot. No USB writes in the drive loop.
+                    if (snap.drive.fault==uint8_t(u::Fault::Feedback) && detail.bits) {
+                        const auto diag=wire::diagnostic(gBootId,snap.seq,detail);
+                        sendUsb(wire::kFeedbackFault,&diag,sizeof(diag));
+                    }
+                }
             } else {
                 waist::Batch batch{};
                 if (waist::take(batch, imuSeq) && sendUsb(waist::kFrame, &batch, sizeof(batch)))
@@ -234,6 +244,7 @@ void loop() {
     snap.scan_us = uint32_t(micros() - start);
     portENTER_CRITICAL(&gSnapshotLock);
     gSnapshot = snap;
+    gFeedback = gDrive.feedbackFault;
     gTiming={wire::kVersion,gBootId,snap.seq,gDrive.periodMs,gDrive.peakPeriodMs,
              gFt.failures,gFt.maxUs,gDrive.stopMs,gDrive.faultDetail,{}};
     for (size_t i=0;i<ver002::kJointCount;++i) {

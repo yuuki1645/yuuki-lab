@@ -8,13 +8,26 @@ using Snapshot = v::Snapshot;
 using ControlRequest = v::Command;
 constexpr uint8_t kVersion = v::kVersion;
 constexpr uint8_t kTiming = 0x23;
+constexpr uint8_t kFeedbackFault = 0x25;
 #pragma pack(push,1)
+struct FeedbackFault {
+    uint8_t version;
+    uint32_t boot, seq;
+    feedback::Detail detail;
+    uint8_t minDv, maxDv, maxTemp;
+    uint16_t maxCurrent;
+};
 struct Timing {
     uint8_t version;
     uint32_t boot, seq, period, peak, failures, maxTransactionUs, stopMs, faultDetail;
     uint16_t ageMs[ver002::kJointCount];
 };
 #pragma pack(pop)
+static_assert(sizeof(FeedbackFault)==46, "v20 feedback diagnostic layout");
+inline FeedbackFault diagnostic(uint32_t boot,uint32_t seq,const feedback::Detail& detail) {
+    return {kVersion,boot,seq,detail,feedback::kMinDv,feedback::kMaxDv,
+            feedback::kMaxTemp,feedback::kMaxCurrent};
+}
 static_assert(sizeof(Timing)==53, "v20 timing layout");
 
 template<class Send>

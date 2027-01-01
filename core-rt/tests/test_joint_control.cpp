@@ -365,11 +365,68 @@ static v::Command receive(size_t n) {
     return c;
 }
 
-int main() {
+static void feedbackCases() {
+    using namespace feedback;
+    ver002::ProbeResult p(ver002::ProbeStatus::Ok);
+    p.voltage_dv=100; p.temp_c=55; p.current_raw=230;
+    assert(reasons(p,false)==0);
+    p.voltage_dv=130; assert(reasons(p,false)==0);
+    p.voltage_dv=131; assert(reasons(p,false)==HighVoltage);
+    p.voltage_dv=99; p.servo_status=4; p.temp_c=56; p.current_raw=231;
+    assert(reasons(p,true)==(LowVoltage|ServoStatus|Temperature|Current|TorqueMismatch));
+    for (auto status : {ver002::ProbeStatus::InvalidReply, ver002::ProbeStatus::Timeout,
+                        ver002::ProbeStatus::DeviceError}) {
+        p.status=status;
+        assert(reasons(p,true)==Communication);
+    }
+
+    Bus f; Drive d(f,guard,ticks);
+    f.raw[7]=2047; f.current[7]=230; f.temp[7]=55;
+    d.execute(cmd(Op::Arm,all,45));
+    assert(d.active());
+    f.current[7]=248; f.temp[7]=56;
+    now+=28; d.step();
+    f.stopped();
+    auto a=d.feedbackFault;
+    assert(d.state.fault==uint8_t(ver002_usb::Fault::Feedback));
+    assert(d.state.fault_ch==7 && !d.state.unconfirmed && a.bits==(Current|Temperature));
+    assert(a.ch==7 && a.requestId==45 && a.phase==uint8_t(Phase::Holding));
+    assert(a.torque==1 && a.expected==1 && a.position==2047 && a.currentRaw==248);
+    assert(a.elapsedMs==28 && a.detectedMs==now);
+    // Repeated idle observations cannot replace the first fault or prevent OFF retries.
+    f.torque[2]=1; f.noOff=true;
+    ver002::ProbeResult on(ver002::ProbeStatus::Ok); on.torque=1;
+    d.observeIdle(2,on);
+    assert(d.state.unconfirmed==4 && d.feedbackFault.ch==7);
+    f.noOff=false; now+=250; d.service(); f.stopped();
+    assert(!d.state.unconfirmed);
+    d.execute(cmd(Op::Stop));
+    f.torque[2]=1; d.observeIdle(2,on); f.stopped();
+    assert(d.feedbackFault.bits==UnexpectedOn && d.feedbackFault.eventId==a.eventId+1);
+    d.execute(cmd(Op::Stop));
+    f.response[7]=false; d.execute(cmd(Op::Arm,all));
+    assert(d.feedbackFault.bits==Communication && d.feedbackFault.phase==uint8_t(Phase::Preflight));
+    assert(d.feedbackFault.status==uint8_t(ver002::ProbeStatus::Timeout));
+}
+
+static void diagnosticFrame() {
+    Bus f; Drive d(f,guard,ticks);
+    d.execute(cmd(Op::Arm,all,45));
+    f.current[7]=248; f.temp[7]=56; now+=28; d.step();
+    f.stopped();
+    auto diag=transport20::diagnostic(42,616,d.feedbackFault);
+    uint8_t frame[sizeof(diag)+kUsbFrameOverhead]{};
+    size_t n=usbBuildFrame(frame,sizeof(frame),transport20::kFeedbackFault,&diag,sizeof(diag));
+    assert(n==sizeof(frame) && fwrite(frame,1,n,stdout)==n);
+}
+
+int main(int argc,char**) {
 #ifdef _WIN32
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    if (argc>1) { diagnosticFrame(); return 0; }
+    feedbackCases();
     namespace usb = ver002_usb;
     const auto hello = [](uint8_t type, const void* data, size_t bytes) {
         assert(type==usb::kHello && bytes==sizeof(usb::Hello));

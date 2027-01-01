@@ -15,6 +15,7 @@ from threading import Event, Thread
 import time
 
 from private_storage import Roots, check_tree, settings
+from ver002_sim_record import FILES as SIM_FILES
 from ver002_take import DOCS, FILES, FORMAT, atomic, digest
 
 TAKE = re.compile(r"[0-9]{3,}_[0-9]{6}")
@@ -28,14 +29,17 @@ def read_json(path):
 
 def verify(folder):
     manifest = read_json(folder / "manifest.json")
-    if manifest["format_id"] != FORMAT or set(manifest["files"]) != set(FILES):
+    if manifest["format_id"] != FORMAT or set(manifest["files"]) not in (set(FILES), set(FILES + SIM_FILES)):
         raise ValueError("Unexpected file list")
-    for name in FILES:
+    for name in manifest["files"]:
         path = folder / name
         check_tree(path)
         if not path.is_file() or digest(path) != manifest["files"][name]:
             raise ValueError(f"Verification failed: {name}")
     meta = read_json(folder / "meta.json")
+    for name in SIM_FILES:
+        if (name in manifest["files"]) != (name[:-6] in meta["counts"]):
+            raise ValueError("Inconsistent Sim streams")
     if meta["experiment_id"] != manifest["experiment_id"] or meta["format_id"] != FORMAT:
         raise ValueError("Inconsistent experiment ID or format")
     return manifest
@@ -134,7 +138,7 @@ def _publish(roots: Roots, folder: Path, retry_locked):
     if not dest.exists():
         stage = Path(mkdtemp(prefix=".copy-", dir=_stage_parent(roots, dest.parent)))
         try:
-            for name in (*FILES, "manifest.json"):
+            for name in (*manifest["files"], "manifest.json"):
                 shutil.copyfile(folder / name, stage / name)
             if verify(stage) != manifest:
                 raise ValueError("Source changed while copying")

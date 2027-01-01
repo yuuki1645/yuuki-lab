@@ -132,7 +132,9 @@ class SyncTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         stop = threading.Event()
         s = real()
-        mirror = Mirror(f"http://127.0.0.1:{server.server_port}", True, lambda: (1,s), stop)
+        captured = []
+        mirror = Mirror(f"http://127.0.0.1:{server.server_port}", True, lambda: (1,s), stop,
+                        record=lambda *args: captured.append(args))
         worker = threading.Thread(target=mirror.run, daemon=True)
 
         def wait(condition):
@@ -147,6 +149,13 @@ class SyncTest(unittest.TestCase):
             worker.start()
             wait(lambda: mirror.status()["state"] == "ready")
             self.assertEqual(sent, [])
+            epoch, event, sample, stamp = next(row for row in captured if row[2])
+            self.assertEqual(epoch, 1)
+            self.assertFalse(event["fallen"])
+            self.assertEqual(sample["packet"]["revision"], 51)
+            self.assertGreaterEqual(sample["rtt_ns"], 0)
+            self.assertIsInstance(sample["offset_ns"], int)
+            self.assertGreater(stamp, 0)
             self.assertFalse(mirror.select("arm"))
             for action in ("preview", "align", "follow", "reset"):
                 before = len(sent)

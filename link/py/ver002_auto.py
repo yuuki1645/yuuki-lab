@@ -43,6 +43,8 @@ class Segment:
     ended: datetime | None = None
     frames: int = 0
     folder: str = ""
+    sim_state: tuple | None = None
+    sim_key: tuple | None = None
 
 
 class AutoRecorder:
@@ -74,6 +76,33 @@ class AutoRecorder:
             self.queue.put_nowait((seg, stream, data, time.monotonic_ns()))
         except Full:
             seg.lost[stream] += 1
+
+    def record_sim(self, event, sample, stamp):
+        """Session lock held. Coalesce repeated polls and reserve space for USB."""
+        seg = self.segment
+        if seg is None or stamp < seg.start:
+            return
+        state = tuple(sorted(event.items()))
+        if sample:
+            packet = sample["packet"]
+            key = (sample["connection"], packet["revision"], packet["seq"])
+            if key == seg.sim_key:
+                sample = None
+        if state == seg.sim_state:
+            event = None
+        if not event and not sample:
+            return
+        if self.queue.qsize() >= max(1, self.capacity // 2):
+            seg.lost["sim"] += 1
+            return
+        try:
+            self.queue.put_nowait((seg, "sim", (event, sample), stamp))
+        except Full:
+            seg.lost["sim"] += 1
+            return
+        seg.sim_state = state
+        if sample:
+            seg.sim_key = key
 
     def end(self, reason):
         seg = self.segment
@@ -172,6 +201,8 @@ class AutoRecorder:
                     continue
                 if stream == "finish":
                     finish()
+                elif stream == "sim":
+                    take.sim.append(data, stamp)
                 elif stream == "telemetry":
                     take.snapshot(data, received_ns=stamp)
                     seg.frames += 1

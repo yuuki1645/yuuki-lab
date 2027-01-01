@@ -65,3 +65,26 @@ mode=protective_hold の observed は受信した機体報告。hold_exit は次
 lease bridge_decision の interval_ms は最後の正常な操作更新からの経過、
 timer_late_ms/rtt_ms はブラウザ申告値、core_interval_ms は Bridge の送信準備間隔。
 欠測から保持・トルクOFF・電源スイッチ操作を推定しない。
+
+## Isaac Sim 同期の任意ストリーム
+
+USB自動記録中に同期状態を受け取ると次の3本を同じ実験に追加する。従来の実験には存在しない。
+各行の t_ns はサブPCでの受信・観測時刻。接続待ちだけの場合はイベントのみで、測定行は0件。
+- sim_telemetry.jsonl の data.packet は受信した ver002_compare_v1。10関節、左右床反力、腰、重心、
+  RTF、設定、欠測と非対応項目を保持する。connection は同期接続番号。revision はリセット世代。
+  同一接続・世代・seq の連続受信は1行。ポーリングで取得した最新値で、物理全ステップではない。
+- sim_events.jsonl は接続、選択 selected、適用 applied、転倒判定 fallen、送信保留等の変化。
+  実機の安全判定と区別する。転倒判定はサンプル取得時点のSim側の判定。
+- comparison.jsonl はSim行ごとの時刻対応表。connection、revision、sim_seq でSim行を、
+  real_seq と real_t_ns で同一実験の telemetry.jsonl を参照する。一致度や因果関係を表さない。
+  preview（実測姿勢再現）は物理評価から除外し、目標角追従時は selected と sync_mode を確認する。
+
+offset_ns はメインPC単調時計 − サブPC単調時計（直近20往復の最小遅延標本による推定）。
+rtt_ns は当該往復の処理時間を除いた遅延。aligned_t_ns は packet.received_ns（Isaac側採取時刻）
+から offset_ns とサブPCの実験開始単調時刻を引いた推定値。packet.measured_ns は物理経過時間で別系統。
+USB受信時刻が推定値以前で150ms以内の最新行に対応付ける。lag_ns は推定値 − real_t_ns。
+USB走査遅延・通信非対称性・RTFは補正しない。複数のSim行が同一のUSB行を参照し得る。
+実験開始前・受信時刻より未来（outside_window）、500ms超の遅延（stale_sim）、
+直近USBなし（no_recent_usb）は unmatched に理由を残し、実機参照と差は null とする。
+混雑時のSim記録キュー投入失敗は dropped_by_stream.sim。Sim書き込み失敗時は sim_record_error=true、
+不完全なSimファイルは確定・コピー対象外。既存の実機記録は継続する。

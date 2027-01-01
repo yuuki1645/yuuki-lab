@@ -1,4 +1,4 @@
-"""Optional Sim streams. All serialization and time matching run on the take writer."""
+"""Optional Sim streams. Recording and analysis run on the take writer."""
 from collections import deque
 import logging
 
@@ -7,6 +7,20 @@ from ver002_sim_analysis import Report
 STREAMS = ("sim_telemetry", "sim_events", "comparison")
 FILES = tuple(s + ".jsonl" for s in STREAMS)
 MAX_LAG_NS = 150_000_000
+
+
+def match_usb(history, aligned, t_ns):
+    """Latest preceding sweep in the same local time domain, live or recorded."""
+    match = None
+    if not 0 <= aligned <= t_ns:
+        reason = "outside_window"
+    elif t_ns - aligned > 500_000_000:
+        reason = "stale_sim"
+    else:
+        match = next((r for r in reversed(history)
+                      if 0 <= aligned - r[1] <= MAX_LAG_NS), None)
+        reason = None if match else "no_recent_usb"
+    return match, reason
 
 
 class SimCapture:
@@ -58,15 +72,7 @@ class SimCapture:
         # received_ns is the Isaac process monotonic sample time on the main PC.
         # measured_ns is PhysX elapsed time and must never be used as wall time.
         aligned = packet["received_ns"] - sample["offset_ns"] - self.take.start_ns
-        match = None
-        if not 0 <= aligned <= t_ns:
-            reason = "outside_window"
-        elif t_ns - aligned > 500_000_000:
-            reason = "stale_sim"
-        else:
-            match = next((r for r in reversed(self.real)
-                          if 0 <= aligned - r[1] <= MAX_LAG_NS), None)
-            reason = None if match else "no_recent_usb"
+        match, reason = match_usb(self.real, aligned, t_ns)
         key = dict(connection=sample["connection"], revision=packet["revision"], sim_seq=packet["seq"])
         self._write("sim_telemetry", t_ns, dict(sample, aligned_t_ns=aligned))
         pair = dict(

@@ -1,0 +1,55 @@
+.m5-real { color: var(--m5-real); }
+.m5-sim { color: var(--m5-sim); }
+.m5-compare {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+  background: #101b28;
+  border: 1px solid #304052;
+  border-radius: 14px;
+  padding: 9px 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.m5-compare header, .m5-compare__label, .m5-compare__note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px;
+  font-size: 12px;
+  color: #b6c7db;
+}
+.m5-compare header strong { font-size: 14px; color: white; }
+.m5-compare table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  margin: 4px 0;
+}
+.m5-compare th, .m5-compare td { padding: 1px 0; font-weight: 600; }
+.m5-compare th:first-child { text-align: left; }
+.m5-compare thead, .m5-compare tbody tr:last-child { font-size: 12px; color: #bdcbdc; }
+.m5-compare tbody tr:last-child { border-top: 1px solid #314052; }
+.m5-balance {
+  display: grid;
+  grid-template-columns: 32px 51px 1fr 51px;
+  align-items: center;
+  font-weight: 600;
+}
+.m5-balance > :last-child { text-align: right; }
+.m5-balance__track {
+  position: relative;
+  height: 5px;
+  background: #384a5d;
+  border-radius: 4px;
+  margin: 0 6px;
+}
+.m5-balance__track::before, .m5-balance__mark {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.m5-balance__track::before { content: ""; left: 50%; height: 11px; width: 1px; background: #abbdd1; }
+.m5-balance__mark { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.m5-compare__note { margin-top: 4px; font-size: 11px; }

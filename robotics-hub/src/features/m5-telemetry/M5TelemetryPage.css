@@ -1,6 +1,9 @@
 /* iPad 向け。数値は等幅で桁位置を固定する */
 
 .m5 {
+  --m5-real: #ff6467;
+  --m5-sim: #38bdf8;
+  --m5-goal: #e2e8f0;
   max-width: none;
   width: 100%;
   margin: 0;

@@ -46,27 +46,31 @@ def _configure():
                       height, False, False, PACKAGE, ROOT)
 
 
-def _self_check():
-    print(_configure())
+def _self_check(compare=False):
+    model = _configure()
+    print(model)
     _dof_index(joint_names())
     geometry = Geometry()
+    if compare:
+        from compare_sample import PhysicsClock
+        print("Comparison:", comparison_config(model, geometry), PhysicsClock.__name__)
     print(f"URDF mass={geometry.mass:.4f} kg, free base height (m): "
           f"upright={geometry.height(UPRIGHT):.4f} crouch={geometry.height(CROUCH):.4f}")
 
 
-def main() -> None:
+def main(compare=False) -> None:
     model = _configure()
     from isaacsim import SimulationApp
 
     # 先に isaac-sim.bat で GUI を開いたままにしない。このプロセスが窓を持つ。
     simulation_app = SimulationApp({"headless": False, "renderer": "RaytracedLighting"})
     try:
-        _run(simulation_app, model)
+        _run(simulation_app, model, compare)
     finally:
         simulation_app.close()
 
 
-def _run(simulation_app, model: _PlayModel) -> None:
+def _run(simulation_app, model: _PlayModel, compare=False) -> None:
     import omni.kit.app
     import omni.timeline
 
@@ -81,11 +85,11 @@ def _run(simulation_app, model: _PlayModel) -> None:
     panel = Panel()
     geometry = Geometry()
     link = _TcpClient()
-    fixed = True
+    fixed = not compare
     initial = UPRIGHT
     try:
         while simulation_app.is_running():
-            initial, fixed = _session(simulation_app, model, panel, geometry, link, fixed, initial)
+            initial, fixed = _session(simulation_app, model, panel, geometry, link, fixed, initial, compare)
             if not simulation_app.is_running():
                 break
             omni.timeline.get_timeline_interface().stop()
@@ -120,7 +124,7 @@ def _start_physics(stage, timeline, rigid_api, report_api):
     return feet
 
 
-def _session(simulation_app, model, panel, geometry, link, fixed, initial):
+def _session(simulation_app, model, panel, geometry, link, fixed, initial, compare=False):
     """A fresh physics scene is needed only for a new base type or Kit Stop."""
     import omni.timeline
     import omni.usd
@@ -155,12 +159,20 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial):
         raise RuntimeError("No articulation DOFs")
     mapping = _dof_index(names)
     overlay = Overlays(feet, 1 / PHYSICS_HZ)
+    if compare:
+        import omni.physx
+        from compare_sample import PhysicsClock, sample, read_speeds
+        clock = PhysicsClock()
+        # Keep the subscription alive for exactly this stage.
+        _step_subscription = omni.physx.get_physx_interface().subscribe_physics_step_events(clock.step)
+        config = comparison_config(model, geometry)
     last_draw = 0.
     pending = True
     measured = None
     hold = [0.] * JOINT_COUNT
     revision = time.monotonic_ns() // 1000
     was_connected = False
+    was_paused = False
     while simulation_app.is_running():
         if timeline.is_stopped():
             # Do not silently start physics again after Stop.
@@ -181,6 +193,9 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial):
         paused = not timeline.is_playing()
         while panel.actions:
             action = panel.actions.popleft()
+            if action == "switch" and compare:
+                panel.status.text = "Comparison requires Free base"
+                continue
             if action == "switch":
                 overlay.clear()
                 return initial, not fixed
@@ -214,13 +229,20 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial):
                     panel.status.text = "Press Reset to apply"
                 except (OSError, ValueError) as exc:
                     panel.status.text = f"Pose unavailable: {exc}"
-        panel.mode.text = f"{MODEL} / {kind.upper()} / {'Paused' if paused else 'Running'}"
+        prefix = "COMPARE / " if compare else ""
+        panel.mode.text = f"{prefix}{MODEL} / {kind.upper()} / {'Paused' if paused else 'Running'}"
         if paused or not timeline.is_playing():
+            was_paused = True
             # Only the final complete pose matters while paused.
             link.keep_latest()
             simulation_app.update()
             continue
+        if compare and was_paused:
+            clock.resume()
+            was_paused = False
         if pending:
+            if compare:
+                clock.reset()
             revision += 1
             hold = reset_robot(robot, mapping, initial, fixed, geometry.height(initial))
             panel.status.text = "Reset applied"
@@ -230,6 +252,8 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial):
             if new is not None:
                 hold = new
         _apply_targets(robot, hold)
+        if compare:
+            clock.pace()
         simulation_app.update()
         if not simulation_app.is_running() or timeline.is_stopped():
             continue
@@ -240,20 +264,37 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial):
         angles = _read_positions(robot, JOINT_COUNT)
         measured = [angles[mapping[i]] for i in range(JOINT_COUNT)]
         effort = _read_torque_nm(robot, mapping)
-        if send:
-            link.send({"op": "joints", "model": MODEL, "rad": measured, "sim_time": time.time(),
-                       "revision": revision, "manual_deg": capture([hold[mapping[i]] for i in range(JOINT_COUNT)]),
-                       "torque_source": "projected", "torque_nm": effort})
-        if now - last_draw >= .05:
+        if now - last_draw >= .05 or (compare and send):
             last_draw = now
             pos, quat = robot.get_world_poses()
-            xyz = pos.numpy()[0]
-            velocity = robot.get_velocities()[0].numpy()[0]
-            frames, pivots = geometry.frames(measured, xyz, quat.numpy()[0])
+            xyz, wxyz = pos.numpy()[0], quat.numpy()[0]
+            velocities = robot.get_velocities()
+            velocity = velocities[0].numpy()[0]
+            frames, pivots = geometry.frames(measured, xyz, wxyz)
             com = geometry.com(frames)
             loads = overlay.render(com, pivots, effort, geometry.limits)
             panel.update(xyz, velocity, com, loads, effort, geometry.limits)
+        if send:
+            goals = capture([hold[mapping[i]] for i in range(JOINT_COUNT)])
+            packet = dict(op="joints", model=MODEL, rad=measured, sim_time=time.time(),
+                          revision=revision, manual_deg=goals,
+                          torque_source="projected", torque_nm=effort)
+            if compare:
+                packet["comparison"] = sample(
+                    clock, revision, measured, goals, read_speeds(robot, mapping), effort,
+                    overlay.contacts, xyz, wxyz, velocity, velocities[1].numpy()[0], com, config)
+            link.send(packet)
     return initial, fixed
+
+
+def comparison_config(model, geometry):
+    from xml.etree import ElementTree
+    by_name = {j.get("name"): j.find("limit") for j in ElementTree.parse(model.urdf).findall("joint")}
+    return dict(base="free", physics_hz=PHYSICS_HZ, gravity_m_s2=9.81,
+                mass_kg=geometry.mass, self_collision=model.allow_self_collision,
+                stiffness=JOINT_STIFFNESS, damping=JOINT_DAMPING,
+                urdf_effort_nm=geometry.limits.tolist(),
+                urdf_velocity_rad_s=[float(by_name[n].get("velocity")) for n in joint_names()])
 
 
 def _import_urdf(importer_cls, config_cls, model: _PlayModel, fixed: bool) -> str:
@@ -481,9 +522,12 @@ if __name__ == "__main__":
     if "--box" in sys.argv:
         raise SystemExit(f"Only {MODEL} is supported")
     if "--self-check" in sys.argv:
-        _self_check()
+        _self_check("--compare" in sys.argv)
         raise SystemExit(0)
     # ISAAC_PATH は isaac-lab と同じ環境変数。未設定でも python.bat 経由なら不要。
     if not os.environ.get("ISAAC_PATH"):
         os.environ["ISAAC_PATH"] = r"C:\isaacsim"
-    main()
+    compare = "--compare" in sys.argv
+    if compare:
+        sys.argv.remove("--compare")
+    main(compare=compare)

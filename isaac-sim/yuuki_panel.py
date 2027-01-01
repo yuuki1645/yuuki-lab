@@ -89,6 +89,7 @@ class Overlays:
         self.dt = dt
         self.draw = self.feet = None
         self.visible = True
+        self.contacts = None
         try:
             from isaacsim.util.debug_draw import _debug_draw
             self.draw = _debug_draw.acquire_debug_draw_interface()
@@ -116,6 +117,7 @@ class Overlays:
             except Exception as exc:
                 print("Foot contacts unavailable:", exc)
                 self.feet = None
+        self.contacts = contacts
         loads = None if contacts is None else [foot[0] for foot in contacts]
         if self.draw is None or not self.visible:
             return loads

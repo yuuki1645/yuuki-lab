@@ -61,6 +61,9 @@ export type LabSources = {
 };
 
 export const labApi = {
+  simWindow(day: string, takeId: string, joint: number, from: number, to: number, signal: AbortSignal): Promise<LabWindow> {
+    return getJson(`${takeBase(day, takeId)}/sim-window?${query({ joint, from, to })}`, signal);
+  },
   sources(): Promise<LabSources> {
     return getJson(`${BASE}/sources`);
   },

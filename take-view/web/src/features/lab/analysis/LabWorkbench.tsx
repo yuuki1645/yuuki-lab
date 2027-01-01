@@ -1,3 +1,4 @@
+import { SimReview } from "./SimReview";
 import { jointNumber } from "./jointLabels";
 /**
  * Analysis workbench for one take.
@@ -858,6 +859,11 @@ function Workbench({ day, takeId, analysis }: { day: string; takeId: string; ana
           onFocusJoint={focusJoint}
         />
       </section>
+
+      {analysis.sim_error && <p role="alert">Sim 記録の書き込みまたは検証に失敗しました。実機のみ表示しています。</p>}
+      {analysis.sim && <SimReview day={day} takeId={takeId} analysis={analysis} sim={analysis.sim}
+        joint={joint} focusJoint={focusJoint} view={view} duration={duration} hoverT={hoverT} cursorT={cursorT}
+        onHover={setHoverT} onPick={pickTime} onView={setView} onReset={resetView} />}
 
       {ver002 && analysis.review && (
         <ReviewPanel review={analysis.review} analysis={analysis} jump={(t, panel, axis) => {

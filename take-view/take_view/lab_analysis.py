@@ -33,6 +33,7 @@ from typing import Any, Iterator
 from take_view.schemas import LabTakeMeta
 from take_view import ver002
 from take_view.lab_takes import _verified
+from take_view.source import current as current_source
 from take_view.lab_columns import (
     CORNERS,
     FEET,
@@ -226,8 +227,32 @@ def get_analysis(day: str, take_id: str, *, buckets: int = DEFAULT_BUCKETS, side
         # Native policy counts. None when policy/ was never written (every v1 take).
         "policy": _policy_summary(columns),
         "context": _context_brief(columns),
+        **sim_summary(columns),
         **({"review": columns.memo["review"]} if columns.origin is not None else {}),
     }
+
+
+def sim_summary(columns):
+    if current_source() == "public":
+        return {}
+    if columns.memo.get("sim_error"):
+        return {"sim_error": True}
+    if "sim" not in columns.memo:
+        return {}
+    report = columns.memo["sim"][0]
+    return {"sim": dict(report.summary(), alerts=report.events)}
+
+
+def sim_window(day, take_id, joint, start, end):
+    if current_source() == "public":
+        raise LabError(404, "非公開の記録を選択してください")
+    columns, _, _ = _open(day, take_id)
+    if "sim" not in columns.memo:
+        raise LabError(404, "Sim 記録なし")
+    _, offsets, data = columns.memo["sim"]
+    start, end = _clamp_range(columns, start, end)
+    arrays = {k: v for k, v in data.items() if not k.startswith("j") or k.startswith(f"j{joint}.")}
+    return _window_data(offsets, arrays, start, end, 3000)
 
 
 def get_window(
@@ -251,8 +276,12 @@ def get_window(
     names = _clean_channels(channels)
     t_from, t_to = _clamp_range(columns, t_from, t_to)
     arrays = {name: _channel(columns, take_dir, meta, name) for name in names}
-    offsets = columns.t_off
-    count = columns.n
+    return _window_data(columns.t_off, arrays, t_from, t_to, max_points)
+
+
+def _window_data(offsets, arrays, t_from, t_to, max_points):
+    names = list(arrays)
+    count = len(offsets)
     lo = bisect_left(offsets, t_from)
     hi = bisect_right(offsets, t_to)
     # One extra row on each side so lines run to the plot edges.

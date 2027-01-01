@@ -98,8 +98,21 @@ export const HealthMap = memo(function HealthMap({
     group(L.groupRight, ["j0", "j1", "j2", "j3", "j4"]);
     group(L.groupLeft, ["j5", "j6", "j7", "j8", "j9"]);
     group(L.groupSystem, ["link", "timing", "i2c", "servo", "foot", "foot_left", "policy", "events"]);
+    if (analysis.sim) {
+      for (const [id, level] of [["Sim 転倒判定", 3], ["Sim 同期イベント", 2]] as const) {
+        const sev = Array<number>(health.buckets).fill(0);
+        for (const event of analysis.sim.alerts) {
+          if ((event.kind === "fallen") === (level === 3)) {
+            sev[Math.min(health.buckets - 1, Math.floor(event.t / health.bucket_sec))] = level;
+          }
+        }
+        const lane = { id, joint:null, sev, ratio:sev.map(Number), kind:sev.map(() => 0) };
+        out.push({ type: "lane", lane, label: id, y, h: ROW_H });
+        y += ROW_H;
+      }
+    }
     return { rows: out, height: y + AXIS_H, eventsTop: eventsTopAt };
-  }, [health.lanes, analysis.joint_names, analysis.joint_ids]);
+  }, [health, analysis.joint_names, analysis.joint_ids, analysis.sim]);
 
   const plotLeft = LABEL_W;
   const plotRight = Math.max(LABEL_W + 10, width - RIGHT_PAD);
@@ -157,7 +170,9 @@ export const HealthMap = memo(function HealthMap({
         if (share != null && share > out[col]) out[col] = share;
       }
       for (let col = 0; col < columns; col += 1) {
-        ctx.fillStyle = cellColor(sev[col], ratio[col], colSamples[col]);
+        ctx.fillStyle = lane.id.startsWith("Sim ")
+          ? (sev[col] ? cellColor(sev[col], 1, 1) : "rgba(120,135,155,.1)")
+          : cellColor(sev[col], ratio[col], colSamples[col]);
         ctx.fillRect(plotLeft + col * colW, row.y + 1, Math.ceil(colW), row.h - 2);
         if (out[col] > 0) {
           ctx.fillStyle = `rgba(77, 166, 255, ${0.35 + 0.6 * out[col]})`;
@@ -254,6 +269,9 @@ export const HealthMap = memo(function HealthMap({
     const end = start + health.bucket_sec;
     const name = lane.joint != null ? jointLabel(lane.joint, analysis.joint_names, analysis.joint_ids) : LANE_LABEL[lane.id] ?? lane.id;
     const lines = [name, `${formatOffset(start, 0.1)} \u2013 ${formatOffset(end, 0.1)}`];
+    if (lane.id.startsWith("Sim ")) {
+      return [...lines, lane.sev[bucket] ? "イベントあり" : "イベントなし"];
+    }
     if (health.samples[bucket] === 0) {
       lines.push(L.noSamples);
       return lines;

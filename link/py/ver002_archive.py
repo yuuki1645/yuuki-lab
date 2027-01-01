@@ -15,6 +15,7 @@ from threading import Event, Thread
 import time
 
 from private_storage import Roots, check_tree, settings
+from ver002_sim_analysis import FILES as REPORT_FILES
 from ver002_sim_record import FILES as SIM_FILES
 from ver002_take import DOCS, FILES, FORMAT, atomic, digest
 
@@ -29,7 +30,8 @@ def read_json(path):
 
 def verify(folder):
     manifest = read_json(folder / "manifest.json")
-    if manifest["format_id"] != FORMAT or set(manifest["files"]) not in (set(FILES), set(FILES + SIM_FILES)):
+    allowed = (FILES, FILES + SIM_FILES, FILES + SIM_FILES + REPORT_FILES)
+    if manifest["format_id"] != FORMAT or not any(set(manifest["files"]) == set(names) for names in allowed):
         raise ValueError("Unexpected file list")
     for name in manifest["files"]:
         path = folder / name
@@ -138,6 +140,8 @@ def _publish(roots: Roots, folder: Path, retry_locked):
     if not dest.exists():
         stage = Path(mkdtemp(prefix=".copy-", dir=_stage_parent(roots, dest.parent)))
         try:
+            if REPORT_FILES[0] in manifest["files"]:
+                (stage / "analysis").mkdir()
             for name in (*manifest["files"], "manifest.json"):
                 shutil.copyfile(folder / name, stage / name)
             if verify(stage) != manifest:

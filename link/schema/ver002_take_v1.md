@@ -88,3 +88,21 @@ USB走査遅延・通信非対称性・RTFは補正しない。複数のSim行�
 直近USBなし（no_recent_usb）は unmatched に理由を残し、実機参照と差は null とする。
 混雑時のSim記録キュー投入失敗は dropped_by_stream.sim。Sim書き込み失敗時は sim_record_error=true、
 不完全なSimファイルは確定・コピー対象外。既存の実機記録は継続する。
+
+## Sim 比較の自動集計（任意）
+
+Sim ストリームを含む新規実験では、記録ワーカーが次の6ファイルを analysis/ に出力する。
+最終確定と非公開 Dropbox へのコピーでは実験本体と同様にバイト数と SHA-256 を照合する。
+集計処理だけが失敗した場合は meta.json の sim_analysis_error が true となり、原記録の確定を継続する。
+
+- summary.json は件数、時刻対応率、未対応理由、適用モードの推移（先頭1000件）と各統計。
+- joint_statistics.json は ID 別の実測角差（度）、foot_statistics.json は左右・合計荷重差（kg相当）と
+  左足の荷重比差（パーセントポイント）。選択・適用とも follow の時刻対応行に限定し、欠測は項目別に除外。
+  n は有効件数、mean は実機−Simの平均、mean_abs は平均絶対差、max_abs は最大絶対差。
+  同一USB行に複数Sim行が対応した場合もSim行ごとに集計する。角速度や電流からトルクは推定しない。
+- sync_statistics.json は lag_ms、rtt_ms、rtf の有効数・平均・絶対値統計。時刻対応率は姿勢の一致度ではない。
+- anomalies.json は同期状態の変化や転倒判定への遷移を受信順に先頭1000件まで記録する。t は実験開始からの秒。
+- comparison_downsampled.csv は最大1000行。先頭から csv_stride 行ごとに抽出。集計には全行を使う。
+  t_s は同じ開始基準の換算Sim採取時刻。j0～9 は ID 11～15、21～25。実機 actual / goal、Sim sim / sim_goal、
+  diff は度、amp は A、torque は N·m。床反力は 9.80665 で割って kg 相当とし、左足比率は合計20g相当以上で算出。
+  base_z と com_x/y/z は m。非対応・欠測は空欄。follow_pair が0の行は姿勢比較の統計に含めない。

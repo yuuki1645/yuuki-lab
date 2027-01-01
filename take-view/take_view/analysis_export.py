@@ -43,7 +43,7 @@ def summary(columns, folder, meta, detection):
     ctx = ver002.read_json(folder / "context.json")
     info = ver002.read_json(folder / "meta.json")
     info = select(info, "format_id experiment_id started_at ended_at duration_ns reason counts dropped "
-                        "dropped_by_stream loss_unknown")
+                        "dropped_by_stream loss_unknown sim_analysis_error sim_record_error")
     info["take_id"] = meta.take_id
     axes = []
     for config, stats in zip(ctx["joints"], detection["joint_stats"], strict=True):
@@ -75,7 +75,21 @@ def write_archive(output, day, take_id):
     detection = lab_analysis._detection(columns, folder, meta)
     report = summary(columns, folder, meta, detection)
     with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
-        archive.writestr("README.md", GUIDE)
+        guide = GUIDE
+        if "sim" in columns.memo:
+            sim = columns.memo["sim"][0]
+            report["sim"] = sim.summary()
+            for name, data in sim.files().items():
+                archive.writestr(name, data)
+            guide += """
+analysis/ はSim比較。時刻対応率は物理一致度ではありません。角度・荷重の集計は選択と適用が
+ともに follow の対応行で、実機−Sim。preview は評価外。CSVは間引き済み、空欄は欠測。
+t_s は換算した採取時刻、j0～9はID 11～15、21～25。角度は度、荷重はkg相当、腰と重心はm。
+anomalies.json は転倒判定・切断・送信保留などの変化を受信時刻順に最大1000件収録。
+"""
+        if columns.memo.get("sim_error"):
+            report["sim_error"] = True
+        archive.writestr("README.md", guide)
         archive.writestr("summary.json", encode(report))
         for stream in ("events", "commands"):
             with archive.open(stream + ".jsonl", "w", force_zip64=True) as dest:

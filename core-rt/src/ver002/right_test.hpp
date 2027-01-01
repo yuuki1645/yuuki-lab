@@ -119,6 +119,7 @@ public:
     }
     typename Profile::State state{};
     feedback::Detail feedbackFault{};
+    feedback::ArmTiming armTiming{};
     uint32_t faultDetail=0; // frozen raw reading or increment
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving) || protectiveHold(); }
     bool protectiveHold() const { return Profile::protective && state.mode==uint8_t(u::DriveMode::ProtectiveHold); }
@@ -153,7 +154,7 @@ public:
             if (!g) fail(u::Fault::Lease);
             else if (g==2) protect();
         }
-        if (Profile::deadlineMs && active() && overdue()) fail(u::Fault::Timeout);
+        if (Profile::deadlineMs && active()) expired(state.mask);
         if (state.unconfirmed && uint32_t(clock_()-lastOff_) >= 250) off();
     }
     void execute(const Request& r) {
@@ -164,7 +165,7 @@ public:
             if (active()) { state.mode = uint8_t(u::DriveMode::Idle); state.fault = 0; state.fault_ch = 255; }
             else if (!state.unconfirmed) { state.mode = 0; state.fault = 0; state.fault_ch = 255; }
             off();
-            if (!state.unconfirmed && !state.fault) { state.mask = 0; faultDetail=0; }
+            if (!state.unconfirmed && !state.fault) { state.mask = 0; faultDetail=0; armTiming={}; }
             return;
         }
         if (Profile::protective && op==u::Op::Hold) { if (active() && guardStatus()==2) protect(); return; }
@@ -221,15 +222,20 @@ public:
         lastStep_=now;
         // Check ALL selected feedback before any new motion write.
         uint16_t actual[count]{};
-        for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
-            if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
+        // Equal deadlines: oldest successful sample has least slack. Keep
+        // target writes in channel order and visit each selected axis once.
+        Mask pending=state.mask;
+        while (pending) {
+            if (Profile::deadlineMs && expired(state.mask)) return;
+            const unsigned ch=oldest(pending,clock_());
+            pending &= ~(1u<<ch);
             auto p = read(ch);
             const auto phase=protectiveHold() ? feedback::Phase::ProtectiveHold :
                 (state.mode==uint8_t(u::DriveMode::Moving) ? feedback::Phase::Moving : feedback::Phase::Holding);
             if (!check(ch,p,true,phase)) return;
             actual[ch]=p.rawPosition;
         }
-        if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout); return; }
+        if (Profile::deadlineMs && expired(state.mask)) return;
         service();
         if (!active()) return;
         const double seconds=fmin(dt,50u)/1000.0;
@@ -266,7 +272,7 @@ public:
                 fail(u::Fault::StepSize,ch,distance(next,goal_[ch])); return;
             }
             if (next!=goal_[ch]) {
-                if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
+                if (Profile::deadlineMs && expired(state.mask)) return;
                 // Check movement permission immediately before the bus write.
                 const int g=guard_();
                 if (g==2) { protect(); return; }
@@ -312,46 +318,75 @@ private:
     Sample cache_[count];
     uint32_t readAt_[count]{}, stopStart_=0;
     bool seen_[count]{}, stopping_=false;
-    // A long ARM includes register readbacks. Recheck axes already
-    // energized before setting up the next one, without advancing goals.
-    bool refreshArmed(unsigned next) {
-        for (unsigned i=0;i<next;++i) if (selected(i)) {
-            const uint32_t previous=readAt_[i];
-            const uint32_t age=clock_()-previous;
-            if (age>=Profile::deadlineMs) { fail(u::Fault::Timeout,i); return false; }
-            if (age<Profile::deadlineMs/2) continue;
-            if (!check(i,read(i),true,feedback::Phase::Refresh)) return false;
-            if (uint32_t(readAt_[i]-previous)>=Profile::deadlineMs) {
-                fail(u::Fault::Timeout,i); return false;
-            }
+    unsigned oldest(Mask mask,uint32_t now) const {
+        unsigned ch=count;
+        for (unsigned i=0;i<count;++i) if (mask & (1u<<i)) {
+            if (ch==count || uint32_t(now-readAt_[i])>uint32_t(now-readAt_[ch])) ch=i;
         }
+        return ch;
+    }
+    bool expired(Mask mask) {
+        if (!mask) return false;
+        const uint32_t now=clock_();
+        const unsigned ch=oldest(mask,now);
+        const uint32_t age=now-readAt_[ch];
+        if (age<Profile::deadlineMs) return false;
+        armTiming.deadlineAgeMs=age;
+        fail(u::Fault::Timeout,ch,age);
         return true;
     }
-    bool armLate(unsigned next) const {
-        const uint32_t now=clock_();
-        for (unsigned i=0;i<next;++i)
-            if (selected(i) && uint32_t(now-readAt_[i])>=Profile::deadlineMs) return true;
-        return false;
+    // Refresh already energized axes without advancing goals.
+    bool refreshArmed(unsigned next) {
+        const Mask armed=state.mask & ((1u<<next)-1);
+        Mask pending=armed;
+        while (pending) {
+            if (expired(armed)) return false;
+            const uint32_t now=clock_();
+            const unsigned i=oldest(pending,now);
+            if (uint32_t(now-readAt_[i])<Profile::deadlineMs/2) break;
+            pending &= ~(1u<<i);
+            ++armTiming.refreshes;
+            auto p=read(i);
+            if (!check(i,p,true,feedback::Phase::Refresh)) return false;
+        }
+        return !expired(armed);
     }
-    bool overdue() const {
-        const uint32_t now=clock_();
-        for (unsigned i=0;i<count;++i)
-            if (selected(i) && seen_[i] && uint32_t(now-readAt_[i])>=Profile::deadlineMs) return true;
-        return false;
+    bool arming_=false;
+    void finishArm(bool ok) {
+        if (!arming_) return;
+        arming_=false;
+        armTiming.durationMs=clock_()-armStarted_;
+        armTiming.completed=ok;
+    }
+    static uint16_t boundedMs(uint32_t value) {
+        return value>65535 ? 65535 : uint16_t(value);
     }
     ver002::ProbeResult read(unsigned ch) {
-        const auto p=ver002::probe(bus_,ver002::kNodes[ch]);
-        if (Profile::deadlineMs && p.status==ver002::ProbeStatus::Ok) {
-            const uint32_t now=clock_();
-            if (active() && seen_[ch] && uint32_t(now-readAt_[ch])>=Profile::deadlineMs)
-                return {ver002::ProbeStatus::Timeout};
-            static_cast<ver002::ProbeResult&>(cache_[ch])=p;
-            seen_[ch]=true;
-            readAt_[ch]=now;
+        const uint32_t start=clock_();
+        if (arming_) ++armTiming.transactions;
+        auto p=ver002::probe(bus_,ver002::kNodes[ch]);
+        if (!Profile::deadlineMs) return p;
+        const uint32_t now=clock_();
+        auto& axis=armTiming.axis[ch];
+        axis.readMs=boundedMs(now-start);
+        if (p.status!=ver002::ProbeStatus::Ok) return p;
+        if ((active() || (arming_ && cache_[ch].torque)) && seen_[ch]) {
+            const uint32_t gap=now-readAt_[ch];
+            if (gap>axis.maxGapMs) axis.maxGapMs=boundedMs(gap);
+            // Pre-goal checks are not refreshes of an energized joint.
+            if (gap>=Profile::deadlineMs) {
+                p.deadlineExceeded=true;
+                armTiming.deadlineAgeMs=gap;
+                return p; // preserve late readback, never renew the cache
+            }
         }
+        static_cast<ver002::ProbeResult&>(cache_[ch])=p;
+        seen_[ch]=true;
+        readAt_[ch]=now;
         return p;
     }
     bool reg(unsigned ch,uint8_t addr,uint16_t value,uint8_t size) {
+        if (arming_) ++armTiming.transactions;
         uint8_t params[]={addr,size}; FtPacket reply{};
         return bus_.transact(ver002::jointId(ch),kFtRead,params,2,&reply) &&
             reply.id==ver002::jointId(ch) && reply.inst==0 && reply.len==size &&
@@ -359,6 +394,10 @@ private:
     }
     bool write(unsigned ch,uint8_t addr,uint16_t value,uint8_t size,bool stopping=false) {
         if (ch>=count || (!stopping && guardStatus()!=1)) return false;
+        if (arming_) {
+            ++armTiming.transactions;
+            if (addr!=kFtRegGoal) ++armTiming.writes;
+        }
         uint8_t params[]={addr,uint8_t(value),uint8_t(value>>8)}; FtPacket reply{};
         return bus_.transact(ver002::jointId(ch),kFtWrite,params,1+size,&reply) &&
             reply.id==ver002::jointId(ch) && reply.inst==0 && reply.len==0;
@@ -369,7 +408,7 @@ private:
         const bool first=state.mode!=uint8_t(u::DriveMode::Fault);
         const uint32_t at=clock_();
         // p is the original read, not a post-OFF probe. No extra bus transactions.
-        fail(u::Fault::Feedback,ch);
+        fail(u::Fault::Feedback,ch,p.deadlineExceeded ? armTiming.deadlineAgeMs : 0);
         if (!first) return;
         feedbackFault={feedbackFault.eventId+1u,state.request_id,at,
                        phase==feedback::Phase::Idle ? 0u : uint32_t(at-armStarted_),
@@ -382,6 +421,10 @@ private:
         if (!g || (g==2 && !active())) { fail(u::Fault::Lease,ch); return false; }
         if (g==2) protect();
         if (state.mode==uint8_t(u::DriveMode::Fault)) return false;
+        if (p.deadlineExceeded) {
+            feedbackStop(ch,p,enabled,phase,feedback::Communication);
+            return false;
+        }
         const uint8_t bits=feedback::reasons(p,enabled);
         if (bits) {
             feedbackStop(ch,p,enabled,phase,bits); return false;
@@ -399,6 +442,11 @@ private:
     }
     void arm(Mask mask) {
         armStarted_=clock_();
+        armTiming={};
+        armTiming.mask=mask;
+        armTiming.request=state.request_id;
+        armTiming.deadlineMs=Profile::deadlineMs;
+        arming_=true;
         state.mask=mask;
         periodMs=0;
         for(unsigned ch=0;ch<count;++ch) seen_[ch]=false;
@@ -414,7 +462,16 @@ private:
             if (Profile::deadlineMs && !refreshArmed(ch)) return;
             // Mark before writing: lost ACK may still have changed the device.
             state.unconfirmed |= 1u<<ch;
-            if(!write(ch,kFtRegTorqueLimit,kTorque,2) || !reg(ch,kFtRegTorqueLimit,kTorque,2) ||
+            if (Profile::deadlineMs) {
+                // Only the current ARM's preflight is eligible. Every changed
+                // field needs a WRITE ACK. Always verify all three before goal.
+                const auto cfg=cache_[ch].settings;
+                if ((cfg.limit!=kTorque && !write(ch,kFtRegTorqueLimit,kTorque,2)) ||
+                    (cfg.acceleration!=kAcc && !write(ch,kFtRegAcc,kAcc,1)) ||
+                    (cfg.speed!=kSpeed && !write(ch,kFtRegSpeed,kSpeed,2))) {
+                    fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return;
+                }
+            } else if(!write(ch,kFtRegTorqueLimit,kTorque,2) || !reg(ch,kFtRegTorqueLimit,kTorque,2) ||
                !write(ch,kFtRegAcc,kAcc,1) || !reg(ch,kFtRegAcc,kAcc,1) ||
                !write(ch,kFtRegSpeed,kSpeed,2) || !reg(ch,kFtRegSpeed,kSpeed,2)) {
                 fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return;
@@ -422,7 +479,17 @@ private:
             auto p=read(ch);
             if(!check(ch,p,false,feedback::Phase::BeforeGoal)) return;
             if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
-            if (Profile::deadlineMs && armLate(ch)) { fail(u::Fault::Timeout,ch); return; }
+            if (Profile::deadlineMs) {
+                auto& axis=armTiming.axis[ch];
+                axis.acceleration=p.settings.acceleration;
+                axis.speed=p.settings.speed;
+                axis.limit=p.settings.limit;
+                armTiming.readbackMask |= 1u<<ch;
+                if (axis.limit!=kTorque || axis.acceleration!=kAcc || axis.speed!=kSpeed) {
+                    fail(u::Fault::Register,ch); return;
+                }
+                if (expired(mask & ((1u<<ch)-1))) return;
+            }
             goal_[ch]=p.rawPosition;
             state.targets[ch]=p.rawPosition; position_[ch]=p.rawPosition; velocity_[ch]=0; lagging_[ch]=false;
             if(!write(ch,kFtRegGoal,goal_[ch],2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
@@ -434,10 +501,12 @@ private:
         if (guardStatus()!=1) { fail(u::Fault::Lease); return; }
         energized_=state.unconfirmed; state.unconfirmed=0;
         state.mode=uint8_t(u::DriveMode::Holding); lastStep_=clock_();
+        finishArm(true);
     }
     Mask energized_=0;
     void fail(u::Fault reason,unsigned ch=255,uint32_t detail=0) {
         if (state.mode==uint8_t(u::DriveMode::Fault)) { off(); return; }
+        finishArm(false);
         faultDetail=detail;
         state.mode=uint8_t(u::DriveMode::Fault);
         state.fault=uint8_t(reason); state.fault_ch=ch;

@@ -61,7 +61,7 @@ export type SimDetail = {
 export type FeedbackFault = {
   channel: number; servo_id: number; reasons: string[]; phase: string;
   elapsed_since_arm_ms: number | null; expected_torque: number;
-  probe_status: string; device_error: number;
+  probe_status: string; device_error: number; deadline_age_ms?: number;
   measurement: {
     position_deg: number; goal_deg: number | null; current_raw: number; current_a: number;
     voltage_v: number; temperature_c: number; torque: number; servo_status: number;

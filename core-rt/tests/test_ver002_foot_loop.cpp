@@ -56,7 +56,7 @@ static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
             assert(len == kFtFeedbackBlockLen);
             put(16,2048);
             data[22] = 120;
-            if (packet.id == 11) { data[0] = torque; put(2,goal); }
+            if (packet.id == 11) { data[0] = torque; put(2,goal); data[1]=acc; put(6,speed); put(8,torqueLimit); }
         } else {
             assert(allowDrive && packet.id == 11);
             switch (packet.data[0]) {

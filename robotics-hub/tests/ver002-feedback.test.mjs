@@ -18,6 +18,11 @@ test("feedback shows all causes, captured values and no placeholder readings on 
     const html = render(data);
     assert.match(html, /温度超過・電流超過/);
     assert.match(html, /108 ms.*1\.6120 A.*248.*230.*11\.8 V.*56 ℃/);
+    const late = render({...data, reasons:["feedback_deadline_exceeded"], deadline_age_ms:125});
+    assert.match(late, /Feedback更新期限超過.*125 ms.*11.8 V/);
+    const failed = render({...data, reasons:["bus_transaction_failed"], probe_status:"bus_transaction_failed",
+      device_error:0, measurement:null});
+    assert.match(failed, /RS485通信失敗.*有効な応答なし.*測定値なし/);
     const missing = render({reasons:["communication_error"], phase:"preflight",
       probe_status:"timeout", device_error:0, measurement:null});
     assert.match(missing, /タイムアウト.*測定値なし/);

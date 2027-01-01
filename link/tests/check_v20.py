@@ -15,7 +15,7 @@ assert state["targets"] == [2100] + [2048]*8 + [2010]
 print("PASS: v20 Python/C++ frames, 1023 selections, batch validation and shutdown")
 
 wire = subprocess.check_output([sys.argv[1], "--feedback"])
-[(kind, payload)] = v.FrameParser().feed(wire, 0)
+[(kind, payload), (arm_kind, arm_payload)] = v.FrameParser().feed(wire, 0)
 assert kind == v.FEEDBACK_FAULT
 diag = v.decode_feedback_fault(payload)
 assert diag["reasons"] == ["overtemperature", "overcurrent"]
@@ -24,3 +24,9 @@ assert diag["phase"] == "holding" and diag["elapsed_since_arm_ms"] == 28
 assert diag["threshold"]["current_raw_max"] == 230
 assert diag["measurement"]["current_a"] == 1.612 and diag["measurement"]["torque"] == 1
 print("PASS: feedback diagnostic from C++ OFF through CRC to Python")
+
+assert arm_kind == v.ARM_TIMING
+arm = v.decode_arm_timing(arm_payload)
+assert arm["arm_transactions"] == 80 and arm["setting_writes"] == 30
+assert arm["completed"] and arm["arm_request_id"] == 45 and arm["deadline_ms"] == 125
+assert arm["axes"][7]["settings_raw"] == dict(acceleration=1, speed=69, torque_limit=250)

@@ -77,6 +77,22 @@ feet は右19・左29。id、status、error、foot_mv[mV]、foot_grams[g]、foot
   から検出時の値を推測しない。0x25 は異常継続中に各スナップショットに続けて送る。
   USBが切断された場合や受信前に異常解除された場合は、詳細が記録されないことがある。
 
+- 追加の probe_status は feedback_deadline_exceeded（4、応答取得時に監視期限到達、測定値あり）
+  と bus_transaction_failed（5、バス取引失敗、測定値なし）。どちらも reason_mask=1 で、
+  reasons に具体名を入れる。前者で同一スナップショットの timing があれば deadline_age_ms も残す。
+  読取りの前後で別途監視期限を検出した場合は fault=timeout と events の FEEDBACK_DEADLINE_EXCEEDED を参照。
+
+### 保持開始の集計（USB v20、任意フレーム 0x26、124 B）
+
+diagnostics.jsonl の kind=arm_timing を参照。boot_id と arm_request_id が同じ報告は
+同じ ARM の経過であり、取引数を合算しない。保持開始の結果、異常変化、継続中は約1秒ごとに送信を試みる。
+completed は保持開始成功、arm_ms は成功または失敗判定までの時間。arm_transactions は
+refresh_reads（通電済み軸の再確認）と setting_writes（設定書込み）を含み、停止処理を除く。
+axes の settings_raw は目標書込み前の読戻し値で、不一致の場合も記録する。未取得なら null。
+last_read_ms は最後の読取り所要時間、max_gap_ms は通電中の取得間隔の最大値で、いずれも 65535 ms で飽和する。
+deadline_ms は監視期限、deadline_age_ms は期限到達時の経過時間。未検出は null。
+旧版や任意フレーム欠落時には記録されない。
+
 ### 保護姿勢保持 (CoreS3 v20 capabilities=251)
 
 フレーム長と記録スキーマは変更しない。drive.mode=protective_hold は全選択軸を

@@ -15,7 +15,7 @@
 
 namespace u = ver002_usb;
 static HardwareSerial gBus(1);
-#include "v20_transport.hpp"
+#include "usb_tx.hpp"
 namespace wire = transport20;
 static wire::MeasuredBus gFt;
 static wire::Timing gTiming{};
@@ -68,13 +68,9 @@ static u::NodeStatus nodeStatus(ver002::ProbeStatus s) {
     }
 }
 
-// Bounded USB send. Do not wait for a host or queue up old telemetry.
-// A failed/partial frame is recoverable by CRC and magic at the host.
+static wire::UsbTx gTx;
 static bool sendUsb(uint8_t type, const void* payload, uint16_t len) {
-    uint8_t buf[kUsbFrameOverhead + sizeof(wire::Snapshot)];
-    const size_t n = usbBuildFrame(buf, sizeof(buf), type, payload, len);
-    return n && Serial.availableForWrite() >= static_cast<int>(n) &&
-           Serial.write(buf, n) == n;
+    return gTx.single(Serial,type,payload,len);
 }
 
 static void usbTask(void*) {
@@ -84,9 +80,9 @@ static void usbTask(void*) {
     uint32_t lastHeartbeat = 0;
     uint32_t lastSeq = 0, imuSeq = 0;
     uint32_t drops = 0;
-    uint32_t lastArm=0, lastReport=0;
+    uint32_t lastArm=0, lastReport=0, lastTxAttempt=0;
     uint8_t lastFault=0;
-    bool reportPending=false;
+    uint8_t armAttemptsLeft=0;
     for (;;) {
         // Bound input work so a noisy host can't starve snapshot transmission.
         for (unsigned i = 0; i < 128 && Serial.available() > 0; ++i) {
@@ -151,35 +147,36 @@ static void usbTask(void*) {
                 snap.tx_drops = drops;
                 lastSeq = snap.seq;
                 sent = true;
-                reportPending=false;
-                if (!sendUsb(u::kSnapshot, &snap, sizeof(snap))) ++drops;
+                armAttemptsLeft=0;
+                const bool fault=snap.drive.fault==uint8_t(u::Fault::Feedback) && detail.bits;
+                const auto diag=wire::diagnostic(gBootId,snap.seq,detail);
+                if (!gTx.sweep(Serial,snap,timing,fault ? &diag : nullptr)) ++drops;
                 else {
-                    sendUsb(wire::kTiming,&timing,sizeof(timing));
-                    reportPending=report.metrics.mask && snap.drive.mode!=uint8_t(u::DriveMode::Idle) &&
+                    if (report.metrics.mask && snap.drive.mode!=uint8_t(u::DriveMode::Idle) &&
                         (lastArm!=report.metrics.request || lastFault!=snap.drive.fault ||
-                         uint32_t(now-lastReport)>=1000);
-                    // Retry with each fault snapshot. No USB writes in the drive loop.
-                    if (snap.drive.fault==uint8_t(u::Fault::Feedback) && detail.bits) {
-                        const auto diag=wire::diagnostic(gBootId,snap.seq,detail);
-                        sendUsb(wire::kFeedbackFault,&diag,sizeof(diag));
-                    }
+                         uint32_t(now-lastReport)>=1000)) armAttemptsLeft=3;
                 }
-            } else if (reportPending && hasSample && snap.seq==lastSeq) {
+            } else if (armAttemptsLeft && hasSample && snap.seq==lastSeq) {
                 // Use a later USB tick, never block the control loop or crowd out
-                // the fault packet. Retry on the next matching snapshot if full.
-                reportPending=false;
+                // the fault packet. A newer sweep supersedes these attempts.
+                --armAttemptsLeft;
                 report.version=wire::kVersion;
                 report.boot=gBootId;
                 report.seq=lastSeq;
                 if (sendUsb(wire::kArmTiming,&report,sizeof(report))) {
+                    armAttemptsLeft=0;
                     lastArm=report.metrics.request;
                     lastFault=snap.drive.fault;
                     lastReport=now;
                 }
             } else {
                 waist::Batch batch{};
-                if (waist::take(batch, imuSeq) && sendUsb(waist::kFrame, &batch, sizeof(batch)))
-                    imuSeq = batch.sequence;
+                if (waist::take(batch, imuSeq)) {
+                    if (sendUsb(waist::kFrame, &batch, sizeof(batch))) imuSeq = batch.sequence;
+                } else if (sent && uint32_t(now-lastTxAttempt)>=1000) {
+                    lastTxAttempt=now;
+                    gTx.report(Serial,gBootId,lastSeq,drops);
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(2));
@@ -189,7 +186,9 @@ static void usbTask(void*) {
 void setup() {
     // HWCDC::begin installs the ISR; size the ring before that rather than
     // reallocating a live interrupt-owned buffer. Keep the queue small.
-    Serial.setTxBufferSize(512);
+    size_t capacity=Serial.setTxBufferSize(wire::kRingBytes);
+    if (!capacity) capacity=Serial.setTxBufferSize(wire::kQueueBudget);
+    gTx.begin(capacity);
     Serial.setTxTimeoutMs(20);
     Serial.begin(115200);
 #if defined(RTC_CNTL_USB_CONF_REG) && defined(RTC_CNTL_USB_RESET_DISABLE)

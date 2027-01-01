@@ -8,7 +8,7 @@ public:
     explicit HardwareSerial(int index) { if (index == 1) uart1() = this; }
     static HardwareSerial*& uart1() { static HardwareSerial* port = nullptr; return port; }
     void setRxBufferSize(size_t) {}
-    void setTxBufferSize(size_t) {}
+    size_t setTxBufferSize(size_t n) { return n; }
     void setTxTimeoutMs(unsigned) {}
     int availableForWrite() { return 4096; }
     explicit operator bool() const { return false; } // no USB host

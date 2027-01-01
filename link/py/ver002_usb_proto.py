@@ -65,6 +65,11 @@ class FrameParser:
         self.dropped_bytes = 0
         self.crc_errors = 0
         self.header_errors = 0
+        self.rx_bytes = 0
+        self.rx_reads = 0
+        self.partial_timeouts = 0
+        self.timeout_bytes = 0
+        self.crc_by_type = {}
 
     def _discard(self, count):
         del self.buffer[:count]
@@ -72,8 +77,12 @@ class FrameParser:
 
     def feed(self, data: bytes, now: float) -> list[tuple[int, bytes]]:
         if self.buffer and self.last_byte is not None and now - self.last_byte >= 0.2:
+            self.partial_timeouts += 1
+            self.timeout_bytes += len(self.buffer)
             self._discard(len(self.buffer))
         if data:
+            self.rx_reads += 1
+            self.rx_bytes += len(data)
             self.last_byte = now
         out = []
         # Serial reads are bounded by the caller; process in blocks even if
@@ -102,6 +111,7 @@ class FrameParser:
                 received_crc = int.from_bytes(self.buffer[total - 2:total], "little")
                 if crc16(self.buffer[2:total - 2]) != received_crc:
                     self.crc_errors += 1
+                    self.crc_by_type[msg] = self.crc_by_type.get(msg, 0) + 1
                     self._discard(1)
                     continue
                 out.append((msg, bytes(self.buffer[5:total - 2])))

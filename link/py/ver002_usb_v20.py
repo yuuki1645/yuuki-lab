@@ -91,6 +91,9 @@ def decode_drive(snapshot, *, legacy=False, previous_limits=False):
 
 BASE_CAPS = v19.FULL_FEEDBACK | v19.FOOT_FEEDBACK
 JOINT_CONTROL = 16
+USB_TX = 0x27
+TX_GROUPS = ("control", "snapshot", "timing", "feedback", "arm", "imu", "usb_tx")
+TX_STRUCT = struct.Struct("<B5I2H" + "3I"*len(TX_GROUPS))
 ARM_TIMING = 0x26
 ARM_STRUCT = struct.Struct("<B5I6HB" + "4HB"*10)
 FEEDBACK_FAULT = 0x25
@@ -103,7 +106,7 @@ FEEDBACK_PHASES = ("idle", "preflight", "before_goal", "verify_goal", "refresh",
 TIMING = 0x23
 TIMING_STRUCT = struct.Struct("<B8I10H")
 SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size,
-         ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size}
+         USB_TX: TX_STRUCT.size, ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size}
 
 
 class FrameParser(v19.FrameParser):
@@ -150,6 +153,18 @@ def decode_timing(payload):
                 bus_failures=timeouts, peak_transaction_us=latency,
                 stop_ms=None if stop == 0xffffffff else stop, age_ms=ages,
                 fault_detail=detail if detail < 2**31 else detail - 2**32)
+
+
+def decode_usb_tx(payload):
+    version, boot, seq, drops, accepted, short, capacity, minimum, *counts = TX_STRUCT.unpack(payload)
+    if version != VERSION or not capacity or minimum > capacity:
+        raise ValueError("invalid USB TX report")
+    frames = {}
+    for i, name in enumerate(TX_GROUPS):
+        attempts, refused, incomplete = counts[3*i:3*i+3]
+        frames[name] = dict(attempts=attempts, refused=refused, incomplete=incomplete)
+    return dict(boot_id=boot, seq=seq, tx_drops=drops, accepted_bytes=accepted,
+                short_writes=short, capacity=capacity, min_free=minimum, frames=frames)
 
 
 def decode_arm_timing(payload):

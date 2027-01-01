@@ -93,6 +93,7 @@ class Session:
         self.waist = imu.Waist(self.calibration)
         self.timing = None
         self.last_detail = None
+        self.feedback_fault = None
         self.can_drive = self.wire is proto
         self.split_limits = False
         self.protective_hold = False
@@ -418,6 +419,7 @@ class Session:
                     if self.pending != (proto.HELLO_REQUEST, h["request_id"]):
                         continue  # stale/unrequested HELLO
                     self.epoch += 1
+                    self.feedback_fault = None
                     self.live_feet.clear()
                     self.waist = imu.Waist(self.calibration)
                     self.boot, self.bus_state = h["boot_id"], h["bus_state"]
@@ -450,6 +452,20 @@ class Session:
                 elif self.wire is v20 and msg == imu.FRAME:
                     for row in self.waist.ingest(payload, self.boot, now):
                         self.record("imu", **row)
+                elif self.wire is v20 and msg == v20.FEEDBACK_FAULT:
+                    diag = v20.decode_feedback_fault(payload)
+                    drive = self.sample and self.sample["drive"]
+                    if (not drive or self.boot != diag["boot_id"] or self.sample["seq"] != diag["seq"]
+                            or drive["mode"] != "fault" or drive["fault"] != "feedback"
+                            or drive["fault_ch"] != diag["channel"]):
+                        continue
+                    if self.feedback_fault and self.feedback_fault["event_id"] == diag["event_id"]:
+                        continue
+                    diag["unconfirmed_mask"] = drive["unconfirmed"]
+                    self.feedback_fault = diag
+                    self.record("events", source="core", reason="SERVO_FAULT", **diag)
+                    self.record("diagnostics", kind="servo_fault", **diag)
+                    self.event(f'Feedback ID{diag["servo_id"]} {diag["phase"]}: {", ".join(diag["reasons"])}')
                 elif self.wire is v20 and msg == v20.TIMING:
                     t = v20.decode_timing(payload)
                     if self.sample and t["boot_id"] == self.boot and t["seq"] == self.sample["seq"]:
@@ -521,6 +537,9 @@ class Session:
                         self.healthy_since = now
                     if self.wire is v20:
                         self.live_feet.append((s["seq"], time.monotonic_ns(), s["nodes"][10:]))
+                    if (drive["mode"] != "fault" or drive["fault"] != "feedback"
+                            or (self.feedback_fault and drive["fault_ch"] != self.feedback_fault["channel"])):
+                        self.feedback_fault = None
                     self.sample, self.sample_at = s, now
                     if drive["mode"]=="protective_hold":
                         # A resume in flight must not be undone by the previous snapshot.
@@ -591,6 +610,7 @@ class Session:
         if self.wire is v20:
             if self.recorder:
                 state["auto_record"] = self.recorder.status()
+            state["feedback_fault"] = self.feedback_fault if sample else None
             state["timing"] = (self.timing if sample and self.timing
                                and self.timing["seq"] == sample["seq"] else None)
         state.update(protective_hold=self.protective_hold,

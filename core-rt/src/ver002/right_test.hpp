@@ -1,6 +1,7 @@
 #pragma once
 #include <math.h>
 #include "probe.hpp"
+#include "feedback_fault.hpp"
 #include "ver002_usb.hpp"
 #include "ver002_joints.hpp"
 
@@ -117,6 +118,7 @@ public:
         clearTargets();
     }
     typename Profile::State state{};
+    feedback::Detail feedbackFault{};
     uint32_t faultDetail=0; // frozen raw reading or increment
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving) || protectiveHold(); }
     bool protectiveHold() const { return Profile::protective && state.mode==uint8_t(u::DriveMode::ProtectiveHold); }
@@ -127,7 +129,7 @@ public:
     void observeIdle(unsigned ch,const ver002::ProbeResult& p) {
         if (ch<count && (!active() || !selected(ch)) && p.status==ver002::ProbeStatus::Ok && p.torque) {
             state.unconfirmed |= 1u<<ch;
-            fail(u::Fault::Feedback,ch);
+            feedbackStop(ch,p,false,feedback::Phase::Idle,feedback::UnexpectedOn);
         }
     }
     uint32_t periodMs=0, peakPeriodMs=0;
@@ -222,7 +224,9 @@ public:
         for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
             if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout,ch); return; }
             auto p = read(ch);
-            if (!check(ch,p,true)) return;
+            const auto phase=protectiveHold() ? feedback::Phase::ProtectiveHold :
+                (state.mode==uint8_t(u::DriveMode::Moving) ? feedback::Phase::Moving : feedback::Phase::Holding);
+            if (!check(ch,p,true,phase)) return;
             actual[ch]=p.rawPosition;
         }
         if (Profile::deadlineMs && overdue()) { fail(u::Fault::Timeout); return; }
@@ -316,7 +320,7 @@ private:
             const uint32_t age=clock_()-previous;
             if (age>=Profile::deadlineMs) { fail(u::Fault::Timeout,i); return false; }
             if (age<Profile::deadlineMs/2) continue;
-            if (!check(i,read(i),true)) return false;
+            if (!check(i,read(i),true,feedback::Phase::Refresh)) return false;
             if (uint32_t(readAt_[i]-previous)>=Profile::deadlineMs) {
                 fail(u::Fault::Timeout,i); return false;
             }
@@ -359,14 +363,28 @@ private:
         return bus_.transact(ver002::jointId(ch),kFtWrite,params,1+size,&reply) &&
             reply.id==ver002::jointId(ch) && reply.inst==0 && reply.len==0;
     }
-    bool check(unsigned ch,const ver002::ProbeResult& p,bool enabled) {
+    uint32_t armStarted_=0;
+    void feedbackStop(unsigned ch,const ver002::ProbeResult& p,bool expected,
+                      feedback::Phase phase,uint8_t bits) {
+        const bool first=state.mode!=uint8_t(u::DriveMode::Fault);
+        const uint32_t at=clock_();
+        // p is the original read, not a post-OFF probe. No extra bus transactions.
+        fail(u::Fault::Feedback,ch);
+        if (!first) return;
+        feedbackFault={feedbackFault.eventId+1u,state.request_id,at,
+                       phase==feedback::Phase::Idle ? 0u : uint32_t(at-armStarted_),
+                       uint8_t(ch),uint8_t(phase),bits,uint8_t(expected),uint8_t(p.status),
+                       p.error,p.servo_status,p.torque,p.voltage_dv,p.temp_c,
+                       p.current_raw,p.rawPosition,p.goal};
+    }
+    bool check(unsigned ch,const ver002::ProbeResult& p,bool enabled,feedback::Phase phase) {
         const int g=guard_();
         if (!g || (g==2 && !active())) { fail(u::Fault::Lease,ch); return false; }
         if (g==2) protect();
         if (state.mode==uint8_t(u::DriveMode::Fault)) return false;
-        if (p.status!=ver002::ProbeStatus::Ok || p.servo_status || p.voltage_dv<100 ||
-            p.voltage_dv>130 || p.temp_c>55 || p.current_raw>230 || p.torque!=unsigned(enabled)) {
-            fail(u::Fault::Feedback,ch); return false;
+        const uint8_t bits=feedback::reasons(p,enabled);
+        if (bits) {
+            feedbackStop(ch,p,enabled,phase,bits); return false;
         }
         if (Profile::deadlineMs) {
             if (enabled ? !ver002::validFeedback(ch,p.rawPosition) : !ver002::canHold(ch,p.rawPosition)) {
@@ -380,6 +398,7 @@ private:
         return true;
     }
     void arm(Mask mask) {
+        armStarted_=clock_();
         state.mask=mask;
         periodMs=0;
         for(unsigned ch=0;ch<count;++ch) seen_[ch]=false;
@@ -387,7 +406,7 @@ private:
         // valid range and near-stationary feedback. No EEPROM or direction changes.
         for(unsigned ch=0;ch<count;++ch) if(selected(ch)) {
             auto p=read(ch);
-            if(!check(ch,p,false)) return;
+            if(!check(ch,p,false,feedback::Phase::Preflight)) return;
             if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
             if(!reg(ch,kModeReg,0,1)) { fail(u::Fault::Register,ch); return; }
         }
@@ -401,14 +420,14 @@ private:
                 fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return;
             }
             auto p=read(ch);
-            if(!check(ch,p,false)) return;
+            if(!check(ch,p,false,feedback::Phase::BeforeGoal)) return;
             if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
             if (Profile::deadlineMs && armLate(ch)) { fail(u::Fault::Timeout,ch); return; }
             goal_[ch]=p.rawPosition;
             state.targets[ch]=p.rawPosition; position_[ch]=p.rawPosition; velocity_[ch]=0; lagging_[ch]=false;
             if(!write(ch,kFtRegGoal,goal_[ch],2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
             // On this servo the goal write energizes torque. Verify both.
-            if(!check(ch,read(ch),true)) return;
+            if(!check(ch,read(ch),true,feedback::Phase::VerifyGoal)) return;
         }
         if (Profile::deadlineMs && !refreshArmed(count)) return;
         // unconfirmed is only published for stopping, not while intentionally on.

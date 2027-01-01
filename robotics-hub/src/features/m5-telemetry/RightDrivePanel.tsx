@@ -1,3 +1,4 @@
+import { FeedbackDiagnostic } from "./FeedbackDiagnostic";
 import { commandDeg, holdDeg, feedbackDeg } from "./ver002Limits";
 import { canSelect, selectedChannels, servoId, single, takeTargets } from "./jointControlRules";
 import { JointSelection, jointList } from "./JointSelection";
@@ -232,7 +233,11 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       <div className="m5__error" role="status">{drive?.mode==="protective_hold"?"保護姿勢保持中 — 移動指令は禁止。":"保護姿勢保持を要求中（機体応答未確認）"}{(state.hold_age_ms??0)>=30000?" 長時間保持中。実機を確認してください。":""} 通信復旧後、操作再開を押してください。</div>}
     {state.protective_hold && !state.hold_latched && ((state.owner_age_ms??0)>=500 || (state.age_ms??0)>=750) &&
       <p className="m5__meta" role="status">通信遅延 · 操作権 {Math.round(state.owner_age_ms??0)}ms · 実測 {Math.round(state.age_ms??0)}ms</p>}
-    {drive?.fault && drive.fault!=="none" && <div className="m5__error">{drive.fault_ch!=null?jointList(1 << drive.fault_ch) + " · ":""}{faultMessage(drive)}</div>}
+    {drive?.fault && drive.fault!=="none" && <div className="m5__error" role="alert">
+      {drive.fault_ch!=null ? jointList(1 << drive.fault_ch) + " · " : ""}
+      {drive.fault === "feedback" && state.feedback_fault && state.feedback_fault.channel === drive.fault_ch
+        ? <FeedbackDiagnostic data={state.feedback_fault} /> : faultMessage(drive)}
+    </div>}
     {drive?.unconfirmed ? <div className="m5__error" role="alert">トルクOFF未確認 — 電源を遮断してください。{jointList(drive.unconfirmed)}</div> : null}
     {!state.streaming && <div className="m5__error">駆動状態未確認 — 電源遮断手段を使用してください。</div>}
     {error && <div className="m5__error">{error}</div>}

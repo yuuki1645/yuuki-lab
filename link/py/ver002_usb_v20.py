@@ -91,10 +91,17 @@ def decode_drive(snapshot, *, legacy=False, previous_limits=False):
 
 BASE_CAPS = v19.FULL_FEEDBACK | v19.FOOT_FEEDBACK
 JOINT_CONTROL = 16
+FEEDBACK_FAULT = 0x25
+FEEDBACK_STRUCT = struct.Struct("<B6I10B3H3BH")
+FEEDBACK_REASONS = ("communication_error", "servo_status_error", "undervoltage",
+                    "overvoltage", "overtemperature", "overcurrent",
+                    "torque_mismatch", "unexpected_torque_on")
+FEEDBACK_PHASES = ("idle", "preflight", "before_goal", "verify_goal", "refresh",
+                   "holding", "moving", "protective_hold")
 TIMING = 0x23
 TIMING_STRUCT = struct.Struct("<B8I10H")
 SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size,
-         imu.FRAME: imu.BATCH.size}
+         imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size}
 
 
 class FrameParser(v19.FrameParser):
@@ -141,3 +148,33 @@ def decode_timing(payload):
                 bus_failures=timeouts, peak_transaction_us=latency,
                 stop_ms=None if stop == 0xffffffff else stop, age_ms=ages,
                 fault_detail=detail if detail < 2**31 else detail - 2**32)
+
+
+def decode_feedback_fault(payload):
+    """Firmware reason bits are authoritative. Never infer a cause from later telemetry."""
+    (version, boot, seq, event, request, at, elapsed, ch, phase, bits, expected, status,
+     error, servo_status, torque, dv, temp, current, position, goal,
+     min_dv, max_dv, max_temp, max_current) = FEEDBACK_STRUCT.unpack(payload)
+    if (version != VERSION or ch >= 10 or phase >= len(FEEDBACK_PHASES)
+            or status > 3 or expected > 1 or not bits or min_dv > max_dv
+            or (status != 0 and bits != 1) or (status == 0 and (bits & 1 or position > 4095))
+            or (phase == 0) != bool(bits & 128)):
+        raise ValueError("invalid feedback diagnostic")
+    measurement = None
+    if status == 0:
+        measurement = dict(position_raw=position, position_deg=(position-2048)*360/4096,
+                           goal_raw=goal, goal_deg=(goal-2048)*360/4096 if goal <= 4095 else None,
+                           current_raw=current, current_a=round(current*.0065, 4),
+                           voltage_dv=dv, voltage_v=dv/10, temperature_c=temp,
+                           servo_status=servo_status, torque=torque)
+    node = v19.NODES[ch]
+    return dict(event="servo_fault", fault="feedback", boot_id=boot, seq=seq,
+                event_id=event, request_id=request, detected_uptime_ms=at,
+                elapsed_since_arm_ms=elapsed if phase else None,
+                channel=ch, servo_id=node[0], joint=node[3], phase=FEEDBACK_PHASES[phase],
+                reason_mask=bits, reasons=[r for i, r in enumerate(FEEDBACK_REASONS) if bits & (1 << i)],
+                probe_status=v19.STATUSES[status], device_error=error, expected_torque=expected,
+                measurement=measurement, action="torque_off",
+                threshold=dict(voltage_min_v=min_dv/10, voltage_max_v=max_dv/10,
+                               temperature_max_c=max_temp, current_raw_max=max_current,
+                               current_a_max=round(max_current*.0065, 4)))

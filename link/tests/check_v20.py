@@ -42,3 +42,11 @@ assert tx["frames"]["snapshot"] == dict(attempts=4, refused=1, incomplete=1)
 assert tx["frames"]["timing"] == dict(attempts=4, refused=1, incomplete=2)
 assert tx["frames"]["usb_tx"]["refused"] == 1
 print("PASS: bounded USB batch, pressure and partial writes through v20 parser")
+
+wire = subprocess.check_output([sys.argv[1], "--progress"])
+[(kind, payload)] = v.FrameParser().feed(wire, 0)
+assert kind == v.USB_PROGRESS
+progress = v.decode_usb_progress(payload)
+assert progress == dict(boot_id=42, kicks=3, stalls=3, max_stall_ms=20,
+                        pending_bytes=373, usb_init_core=0, loop_core=1)
+print("PASS: bounded USB re-drive, drain detection and wraparound through v20 parser")

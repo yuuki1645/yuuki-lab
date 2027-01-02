@@ -54,7 +54,8 @@ with tempfile.TemporaryDirectory() as tmp:
                             str(root / "core-rt/src/bmi270_waist.cpp"), "-o", str(imu_exe)], check=True)
     subprocess.run([str(imu_exe)], check=True)
     loop_exe = Path(tmp) / "test_ver002_foot_loop"
-    subprocess.run(flags + ["-DVER002_SIMULATED_BUS", str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
+    subprocess.run(flags + ["-DVER002_SIMULATED_BUS", "-DARDUINO_USB_MODE=1", "-DCONFIG_IDF_TARGET_ESP32S3=1",
+                            str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
                             str(root / "core-rt/src/bmi270_waist.cpp"), "-o", str(loop_exe)], check=True)
     subprocess.run([str(loop_exe)], check=True)
     display_exe = Path(tmp) / "test_foot_display"

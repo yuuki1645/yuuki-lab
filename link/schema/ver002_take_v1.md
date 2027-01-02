@@ -196,3 +196,11 @@ diagnostics.jsonl の data.kind を使う。CoreS3 とブリッジを同時に�
 実験では seq_gap が正の区間で tx_drops と frames.snapshot の増分を確認する。
 送信側の失敗が増えず CRC エラーや受信途中タイムアウトが増えた場合、ドライバ受理後から
 PC の受信処理までが調査対象になる。この情報だけでは欠落箇所を断定できない。
+
+Phase 6–7: diagnostics の kind=usb_progress は任意の0x28（21 B、little endian）。
+boot_id・epochで usb_tx と対応付ける。usb_init_core はUSB初期化の実行コア、
+loop_core はArduino setup/RS485ループ側のコア。ISR実行コア自体の直接測定ではない。
+kicks は非破壊の送信再駆動回数、stalls は10 ms以上リング排出が進まない観測区間数、
+max_stall_ms は最大観測時間、pending_bytes は最後に観測されたリング使用量。
+起動からの累積値。0x28は0x27の送信試行カウンターには含めないが受理バイト総量には含む。
+この診断は実測鮮度・操作権・heartbeatを更新しない。旧FWでは記録されない。

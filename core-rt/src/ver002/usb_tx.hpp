@@ -1,5 +1,6 @@
 #pragma once
 #include "v20_transport.hpp"
+#include "usb_progress.hpp"
 
 namespace transport20 {
 constexpr uint8_t kUsbTx = 0x27;
@@ -29,6 +30,7 @@ static_assert(sizeof(TxReport)==109, "v20 USB TX counters");
 class UsbTx {
     uint8_t buffer[kBatchBytes];
     TxReport stats{};
+    TxCounts progressCounts{}; // independent of the existing 0x27 counters
     struct Part { uint8_t slot; size_t end; };
     static uint8_t slot(uint8_t type) {
         switch (type) {
@@ -38,6 +40,7 @@ class UsbTx {
             case kArmTiming: return 4;
             case 0x24: return 5;
             case kUsbTx: return 6;
+            case kUsbProgress: return 7;
             default: return 0; // HELLO and ACK
         }
     }
@@ -57,7 +60,7 @@ class UsbTx {
         stats.acceptedBytes+=written;
         if (!refuse && written<n) ++stats.shortWrites;
         for (unsigned i=0;i<count;++i) {
-            auto& c=stats.frames[parts[i].slot];
+            auto& c=parts[i].slot==7 ? progressCounts : stats.frames[parts[i].slot];
             ++c.attempts;
             if (refuse) ++c.refused;
             else if (written<parts[i].end) ++c.incomplete;
@@ -69,6 +72,7 @@ class UsbTx {
 public:
     void begin(uint16_t capacity) {
         stats={};
+        progressCounts={};
         stats.version=kVersion;
         stats.capacity=stats.minFree=capacity;
     }

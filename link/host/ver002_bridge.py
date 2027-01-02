@@ -458,6 +458,11 @@ class Session:
                     tx = v20.decode_usb_tx(payload)
                     if self.boot == tx["boot_id"]:
                         self.record("diagnostics", kind="usb_tx", epoch=self.epoch, **tx)
+                elif self.wire is v20 and msg == v20.USB_PROGRESS:
+                    # Transport-only diagnostics, not a sample or heartbeat.
+                    progress = v20.decode_usb_progress(payload)
+                    if self.boot == progress["boot_id"]:
+                        self.record("diagnostics", kind="usb_progress", epoch=self.epoch, **progress)
                 elif self.wire is v20 and msg == v20.ARM_TIMING:
                     report = v20.decode_arm_timing(payload)
                     if self.sample and self.boot == report["boot_id"] and self.sample["seq"] == report["seq"]:

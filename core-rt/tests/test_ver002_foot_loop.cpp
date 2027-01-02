@@ -93,6 +93,22 @@ static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
 }
 int main() {
     setup();
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && defined(CONFIG_IDF_TARGET_ESP32S3)
+    // The host task stub does not schedule tasks; call init on the USB core.
+    assert(gLoopCore==1);
+    simulatedCore()=0;
+    initUsb();
+    assert(gTxProgress.counters().initCore==0 && gTxProgress.counters().loopCore==1);
+    assert(gTx.counters().capacity==2048);
+    assert(!kickUsbTx() && usb_ll_test::enables==0 && usb_ll_test::flushes==0);
+    Serial.plugged=true;
+    usb_ll_test::writable=false;
+    assert(kickUsbTx() && usb_ll_test::enables==1 && usb_ll_test::flushes==0);
+    usb_ll_test::writable=true;
+    assert(kickUsbTx() && usb_ll_test::enables==2 && usb_ll_test::flushes==1);
+    Serial.plugged=false;
+    simulatedCore()=1;
+#endif
     assert(gBusState == u::BusState::Ready);
     HardwareSerial::uart1()->onWrite = respond;
     loop();

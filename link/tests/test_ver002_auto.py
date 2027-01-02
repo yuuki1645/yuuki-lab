@@ -85,6 +85,26 @@ class Capture(unittest.TestCase):
         self.assertEqual(last["timeout_bytes"], 20)
         self.assertEqual(last["tx_drops"], 0)
 
+    def test_usb_progress_is_diagnostic_only(self):
+        from test_ver002_v20 import v, encode_frame
+        self.start()
+        self.clock.now = 1.01
+        def progress(boot):
+            return encode_frame(v.USB_PROGRESS, v.PROGRESS_STRUCT.pack(20, boot, 2, 1, 20, 373, 0, 1))
+        previous = (self.s.sample_at, self.s.last_ack, self.s.owner_at, self.s.last_lease)
+        # A split diagnostic and wrong boot report cannot renew any lease or freshness.
+        data = progress(42)
+        self.s.feed(progress(43) + data[:7])
+        self.s.feed(data[7:])
+        self.assertEqual(previous, (self.s.sample_at, self.s.last_ack, self.s.owner_at, self.s.last_lease))
+        self.assertFalse(self.s._drive_fresh(self.clock.now))
+        self.assertEqual(self.s.sample["seq"], 1)
+        diagnostics = rows(self.finish(), "diagnostics")
+        item, = [x for x in diagnostics if x["kind"] == "usb_progress"]
+        self.assertEqual(item["usb_init_core"], 0)
+        self.assertEqual(item["loop_core"], 1)
+        self.assertEqual(item["kicks"], 2)
+
     def test_burst_stop_and_fault(self):
         self.start()
         self.arm()

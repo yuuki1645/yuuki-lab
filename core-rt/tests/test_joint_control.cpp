@@ -558,11 +558,60 @@ static void txCases() {
     assert(tx.counters().minFree==0 && tx.counters().frames[0].refused==1);
 }
 
+static void txProgressCases() {
+    using namespace transport20;
+    TxProgress progress;
+    progress.begin(kVersion,42,0,1);
+    unsigned calls=0;
+    auto kick=[&] { ++calls; return true; };
+    // Reproduce experiment 002: 373 bytes accepted and no drain.
+    progress.service(100,2048,1675,373,true,kick);
+    progress.service(109,2048,1675,373,true,kick);
+    assert(calls==0);
+    progress.service(110,2048,1675,373,true,kick);
+    progress.service(111,2048,1675,373,true,kick);
+    assert(calls==1 && progress.counters().stalls==1);
+    progress.service(120,2048,1675,373,true,kick);
+    assert(calls==2 && progress.counters().maxStallMs==20);
+    // Same occupancy but 64 bytes accepted/drained: real progress.
+    progress.service(121,2048,1675,437,true,kick);
+    progress.service(130,2048,1675,437,true,kick);
+    assert(calls==2);
+    // Empty, ambiguous, inactive and unplugged never cause a kick.
+    progress.service(140,2048,2048,437,true,kick);
+    progress.service(150,2048,0,437,true,kick);
+    progress.service(160,2048,2049,437,true,kick);
+    progress.service(170,2048,1675,437,false,kick);
+    progress.service(190,2048,1675,437,false,kick);
+    assert(calls==2);
+    unsigned unavailable=0;
+    auto unplugged=[&] { ++unavailable; return false; };
+    progress.service(200,2048,1675,437,true,unplugged);
+    progress.service(210,2048,1675,437,true,unplugged);
+    progress.service(212,2048,1675,437,true,unplugged);
+    assert(unavailable==1 && progress.counters().kicks==2);
+    // Clock and accepted byte counters wrap as unsigned counters.
+    progress.idle();
+    progress.service(0xfffffff9u,2048,1675,0xfffffff0u,true,kick);
+    progress.service(3,2048,1675,0xfffffff0u,true,kick);
+    assert(calls==3);
+    progress.service(4,2048,1675,48,true,kick);
+    progress.service(13,2048,1675,48,true,kick);
+    assert(calls==3);
+    assert(progress.counters().stalls==3);
+    assert(progress.counters().pendingBytes==373);
+    assert(progress.counters().initCore==0 && progress.counters().loopCore==1);
+    uint8_t frame[sizeof(TxProgressReport)+kUsbFrameOverhead];
+    const auto n=usbBuildFrame(frame,sizeof(frame),kUsbProgress,&progress.counters(),sizeof(TxProgressReport));
+    assert(n==sizeof(frame) && fwrite(frame,1,n,stdout)==n);
+}
+
 int main(int argc,char** argv) {
 #ifdef _WIN32
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    if (argc>1 && !strcmp(argv[1],"--progress")) { txProgressCases(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--tx")) { txCases(); return 0; }
     if (argc>1) { diagnosticFrame(); return 0; }
     commissionCases();

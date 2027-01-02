@@ -119,6 +119,7 @@ public:
     }
     typename Profile::State state{};
     feedback::Detail feedbackFault{};
+    feedback::FaultEvidence faultEvidence{};
     feedback::ArmTiming armTiming{};
     uint32_t faultDetail=0; // frozen raw reading or increment
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving) || protectiveHold(); }
@@ -257,7 +258,8 @@ public:
                 // Let the servo catch up to its last bounded goal.
                 if (!lagging_[ch]) { lagging_[ch]=true; lagSince_[ch]=now; }
                 else if (uint32_t(now-lagSince_[ch]) >= kStallMs) {
-                    fail(u::Fault::Following,ch); return;
+                    fail(u::Fault::Following,ch,0,feedback::Cause::SustainedLag,
+                         nullptr,currentPhase(),uint32_t(now-lagSince_[ch])); return;
                 }
                 position_[ch]=goal_[ch]; velocity_[ch]=0; moving=true; continue;
             }
@@ -276,10 +278,10 @@ public:
             if (fabs(target-position_[ch])<1e-6) { position_[ch]=target; velocity_[ch]=0; }
             const uint16_t next=uint16_t(lround(position_[ch]));
             if (!ver002::validStep(ch,goal_[ch],next)) {
-                fail(u::Fault::RampRange,ch,next); return;
+                fail(u::Fault::RampRange,ch,next,feedback::Cause::RampRange); return;
             }
             if (distance(next,goal_[ch])>kMaxStep) {
-                fail(u::Fault::StepSize,ch,distance(next,goal_[ch])); return;
+                fail(u::Fault::StepSize,ch,distance(next,goal_[ch]),feedback::Cause::StepSize); return;
             }
             if (next!=goal_[ch]) {
                 if (Profile::deadlineMs && expired(state.mask)) return;
@@ -289,7 +291,7 @@ public:
                 if (!g) { fail(u::Fault::Lease,ch); return; }
                 // No second guard check inside write: failure of an attempted
                 // transaction is a real register fault, not a hold request.
-                if (!write(ch,kFtRegGoal,next,2,true)) { fail(u::Fault::Register,ch); return; }
+                if (!write(ch,kFtRegGoal,next,2,true)) { fail(u::Fault::Register,ch,0,feedback::Cause::RegisterWrite); return; }
                 goal_[ch]=next;
             }
             moving |= fabs(target-position_[ch])>1e-6;
@@ -314,7 +316,7 @@ private:
         // No new goal write: retain the last acknowledged intermediate goal,
         // never the old endpoint or an unverified sample.
         for (unsigned ch=0;ch<count;++ch) if (selected(ch)) {
-            if (!ver002::canHold(ch,goal_[ch])) { fail(u::Fault::HoldRange,ch,goal_[ch]); return; }
+            if (!ver002::canHold(ch,goal_[ch])) { fail(u::Fault::HoldRange,ch,goal_[ch],feedback::Cause::HoldRange); return; }
             state.targets[ch]=goal_[ch]; position_[ch]=goal_[ch]; velocity_[ch]=0;
         }
         state.mode=uint8_t(u::DriveMode::ProtectiveHold);
@@ -343,7 +345,7 @@ private:
         const uint32_t age=now-readAt_[ch];
         if (age<Profile::deadlineMs) return false;
         armTiming.deadlineAgeMs=age;
-        fail(u::Fault::Timeout,ch,age);
+        fail(u::Fault::Timeout,ch,age,feedback::Cause::Deadline);
         return true;
     }
     // Refresh already energized axes without advancing goals.
@@ -396,22 +398,28 @@ private:
         readAt_[ch]=now;
         return p;
     }
+    uint8_t failedAddr_=255, failedSize_=0;
+    uint16_t failedExpected_=0;
     bool reg(unsigned ch,uint8_t addr,uint16_t value,uint8_t size) {
         if (arming_) ++armTiming.transactions;
         uint8_t params[]={addr,size}; FtPacket reply{};
-        return bus_.transact(ver002::jointId(ch),kFtRead,params,2,&reply) &&
+        const bool ok=bus_.transact(ver002::jointId(ch),kFtRead,params,2,&reply) &&
             reply.id==ver002::jointId(ch) && reply.inst==0 && reply.len==size &&
             (size==1?reply.data[0]:ftU16Le(reply.data))==value;
+        if (!ok) { failedAddr_=addr; failedSize_=size; failedExpected_=value; }
+        return ok;
     }
     bool write(unsigned ch,uint8_t addr,uint16_t value,uint8_t size,bool stopping=false) {
-        if (ch>=count || (!stopping && guardStatus()!=1)) return false;
+        if (ch>=count || (!stopping && guardStatus()!=1)) { failedAddr_=255; failedSize_=0; return false; }
         if (arming_) {
             ++armTiming.transactions;
             if (addr!=kFtRegGoal) ++armTiming.writes;
         }
         uint8_t params[]={addr,uint8_t(value),uint8_t(value>>8)}; FtPacket reply{};
-        return bus_.transact(ver002::jointId(ch),kFtWrite,params,1+size,&reply) &&
+        const bool ok=bus_.transact(ver002::jointId(ch),kFtWrite,params,1+size,&reply) &&
             reply.id==ver002::jointId(ch) && reply.inst==0 && reply.len==0;
+        if (!ok) { failedAddr_=addr; failedSize_=size; failedExpected_=value; }
+        return ok;
     }
     uint32_t armStarted_=0;
     void feedbackStop(unsigned ch,const ver002::ProbeResult& p,bool expected,
@@ -419,7 +427,8 @@ private:
         const bool first=state.mode!=uint8_t(u::DriveMode::Fault);
         const uint32_t at=clock_();
         // p is the original read, not a post-OFF probe. No extra bus transactions.
-        fail(u::Fault::Feedback,ch,p.deadlineExceeded ? armTiming.deadlineAgeMs : 0);
+        fail(u::Fault::Feedback,ch,p.deadlineExceeded ? armTiming.deadlineAgeMs : 0,
+             p.deadlineExceeded ? feedback::Cause::Deadline : feedback::Cause::Original,&p,phase);
         if (!first) return;
         feedbackFault={feedbackFault.eventId+1u,state.request_id,at,
                        phase==feedback::Phase::Idle ? 0u : uint32_t(at-armStarted_),
@@ -442,12 +451,17 @@ private:
         }
         if (Profile::deadlineMs) {
             if (enabled ? !ver002::validFeedback(ch,p.rawPosition) : !ver002::canHold(ch,p.rawPosition)) {
-                fail(enabled ? u::Fault::FeedbackRange : u::Fault::HoldRange,ch,p.rawPosition);
+                fail(enabled ? u::Fault::FeedbackRange : u::Fault::HoldRange,ch,p.rawPosition,
+                     enabled ? feedback::Cause::FeedbackRange : feedback::Cause::HoldRange,&p,phase);
                 return false;
             }
         } else if (!within(ch,p.rawPosition)) { fail(u::Fault::Range,ch); return false; }
         if (enabled && (p.goal!=goal_[ch] || distance(p.rawPosition,goal_[ch])>kFollow)) {
-            fail(u::Fault::Following,ch); return false;
+            const bool mismatch=p.goal!=goal_[ch], hard=distance(p.rawPosition,goal_[ch])>kFollow;
+            fail(u::Fault::Following,ch,0,
+                 mismatch ? (hard ? feedback::Cause::GoalMismatchAndHardFollowing : feedback::Cause::GoalMismatch)
+                          : feedback::Cause::HardFollowing,&p,phase);
+            return false;
         }
         return true;
     }
@@ -466,8 +480,8 @@ private:
         for(unsigned ch=0;ch<count;++ch) if(selected(ch)) {
             auto p=read(ch);
             if(!check(ch,p,false,feedback::Phase::Preflight)) return;
-            if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
-            if(!reg(ch,kModeReg,0,1)) { fail(u::Fault::Register,ch); return; }
+            if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch,0,feedback::Cause::NotStationary,&p,feedback::Phase::Preflight); return; }
+            if(!reg(ch,kModeReg,0,1)) { fail(u::Fault::Register,ch,0,feedback::Cause::RegisterRead,nullptr,feedback::Phase::Preflight); return; }
         }
         for(unsigned ch=0;ch<count;++ch) if(selected(ch)) {
             if (Profile::deadlineMs && !refreshArmed(ch)) return;
@@ -480,7 +494,7 @@ private:
                 if ((cfg.limit!=kTorque && !write(ch,kFtRegTorqueLimit,kTorque,2)) ||
                     (cfg.acceleration!=kAcc && !write(ch,kFtRegAcc,kAcc,1)) ||
                     (cfg.speed!=kSpeed && !write(ch,kFtRegSpeed,kSpeed,2))) {
-                    fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return;
+                    fail(guard_()?u::Fault::Register:u::Fault::Lease,ch,0,feedback::Cause::RegisterWrite,nullptr,feedback::Phase::BeforeGoal); return;
                 }
             } else if(!write(ch,kFtRegTorqueLimit,kTorque,2) || !reg(ch,kFtRegTorqueLimit,kTorque,2) ||
                !write(ch,kFtRegAcc,kAcc,1) || !reg(ch,kFtRegAcc,kAcc,1) ||
@@ -489,7 +503,7 @@ private:
             }
             auto p=read(ch);
             if(!check(ch,p,false,feedback::Phase::BeforeGoal)) return;
-            if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch); return; }
+            if(p.moving || (p.speed_raw&0x7fff)) { fail(u::Fault::NotStationary,ch,0,feedback::Cause::NotStationary,&p,feedback::Phase::BeforeGoal); return; }
             if (Profile::deadlineMs) {
                 auto& axis=armTiming.axis[ch];
                 axis.acceleration=p.settings.acceleration;
@@ -497,13 +511,13 @@ private:
                 axis.limit=p.settings.limit;
                 armTiming.readbackMask |= 1u<<ch;
                 if (axis.limit!=kTorque || axis.acceleration!=kAcc || axis.speed!=kSpeed) {
-                    fail(u::Fault::Register,ch); return;
+                    fail(u::Fault::Register,ch,0,feedback::Cause::SettingsReadback,&p,feedback::Phase::BeforeGoal); return;
                 }
                 if (expired(mask & ((1u<<ch)-1))) return;
             }
             goal_[ch]=p.rawPosition;
             state.targets[ch]=p.rawPosition; position_[ch]=p.rawPosition; velocity_[ch]=0; lagging_[ch]=false;
-            if(!write(ch,kFtRegGoal,goal_[ch],2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return; }
+            if(!write(ch,kFtRegGoal,goal_[ch],2)) { fail(guard_()?u::Fault::Register:u::Fault::Lease,ch,0,feedback::Cause::RegisterWrite,nullptr,feedback::Phase::BeforeGoal); return; }
             // On this servo the goal write energizes torque. Verify both.
             if(!check(ch,read(ch),true,feedback::Phase::VerifyGoal)) return;
         }
@@ -516,8 +530,67 @@ private:
         ++completedSweeps_;
     }
     Mask energized_=0;
-    void fail(u::Fault reason,unsigned ch=255,uint32_t detail=0) {
+    feedback::Phase currentPhase() const {
+        return protectiveHold() ? feedback::Phase::ProtectiveHold :
+            state.mode==uint8_t(u::DriveMode::Moving) ? feedback::Phase::Moving :
+            active() ? feedback::Phase::Holding : arming_ ? feedback::Phase::Preflight : feedback::Phase::Idle;
+    }
+    // Fixed-size copy only, before off() clears endpoints. Never perform another READ,
+    // allocate, or send USB from the RS485 owner. Cached context is explicitly labelled.
+    void captureFault(u::Fault fault,unsigned ch,uint32_t value,feedback::Cause cause,
+                      const ver002::ProbeResult* p,feedback::Phase phase,uint32_t lag) {
+        if (!Profile::deadlineMs) return;
+        auto& e=faultEvidence;
+        const auto event=e.eventId+1u;
+        e={};
+        e.eventId=event; e.requestId=state.request_id; e.detectedMs=clock_();
+        e.ch=uint8_t(ch); e.fault=uint8_t(fault); e.cause=uint8_t(cause);
+        e.phase=uint8_t(phase); e.value=value; e.mask=state.mask;
+        e.offMask=state.unconfirmed|energized_;
+        e.sampleAgeMs=e.lagMs=0xffffffffu;
+        e.target=e.commanded=e.rangeLow=e.rangeHigh=0xffff;
+        e.regAddr=255;
+        e.followLimit=kFollow; e.pauseLimit=kPause; e.stallLimit=kStallMs;
+        e.deadlineLimit=Profile::deadlineMs; e.stepLimit=kMaxStep;
+        if (ch>=count) return;
+        e.target=state.targets[ch];
+        if (active() || phase==feedback::Phase::VerifyGoal) e.commanded=goal_[ch];
+        if (lag!=0xffffffffu) e.lagMs=lag;
+        else if (active() && lagging_[ch]) e.lagMs=uint32_t(e.detectedMs-lagSince_[ch]);
+        if (cause==feedback::Cause::HoldRange || cause==feedback::Cause::FeedbackRange ||
+            cause==feedback::Cause::RampRange) {
+            const auto r=cause==feedback::Cause::HoldRange ? ver002::kHoldRanges[ch%5] :
+                cause==feedback::Cause::FeedbackRange ? ver002::kFeedbackRanges[ch%5] : ver002::kCommandRanges[ch%5];
+            e.rangeLow=r.low; e.rangeHigh=r.high;
+        }
+        if (fault==u::Fault::Register && (cause==feedback::Cause::RegisterRead || cause==feedback::Cause::RegisterWrite)) {
+            e.regAddr=failedAddr_; e.regSize=failedSize_; e.regExpected=failedExpected_;
+        }
+        if (p) {
+            e.source=uint8_t(feedback::Source::TriggerReply);
+            if (p->status==ver002::ProbeStatus::Ok && phase!=feedback::Phase::Idle && seen_[ch] && !p->deadlineExceeded)
+                e.sampleAgeMs=uint32_t(e.detectedMs-readAt_[ch]);
+        } else if (seen_[ch]) {
+            p=&cache_[ch]; e.source=uint8_t(feedback::Source::CachedReply);
+            e.sampleAgeMs=uint32_t(e.detectedMs-readAt_[ch]);
+        }
+        if (!p) return;
+        e.status=uint8_t(p->status); e.error=p->error;
+        if (p->status!=ver002::ProbeStatus::Ok) return;
+        e.position=p->rawPosition; e.servoGoal=p->goal; e.speedRaw=p->speed_raw; e.loadRaw=p->load_raw;
+        e.currentRaw=p->current_raw; e.limit=p->settings.limit; e.settingSpeed=p->settings.speed; e.acceleration=p->settings.acceleration;
+        e.torque=p->torque; e.voltageDv=p->voltage_dv; e.tempC=p->temp_c;
+        e.servoStatus=p->servo_status; e.moving=p->moving;
+    }
+    void fail(u::Fault reason,unsigned ch=255,uint32_t detail=0,
+              feedback::Cause cause=feedback::Cause::Original,
+              const ver002::ProbeResult* p=nullptr,feedback::Phase phase=feedback::Phase::Idle,
+              uint32_t lag=0xffffffffu) {
         if (state.mode==uint8_t(u::DriveMode::Fault)) { off(); return; }
+        if (phase==feedback::Phase::Idle && !p) phase=currentPhase();
+        // A lease failure takes precedence over any register operation context.
+        if (reason==u::Fault::Lease) cause=feedback::Cause::Original;
+        captureFault(reason,ch,detail,cause,p,phase,lag);
         finishArm(false);
         faultDetail=detail;
         state.mode=uint8_t(u::DriveMode::Fault);
@@ -542,7 +615,11 @@ private:
         }
         if(state.unconfirmed) {
             state.mode=uint8_t(u::DriveMode::Fault);
-            if(!state.fault) state.fault=uint8_t(u::Fault::Register);
+            if(!state.fault) {
+                captureFault(u::Fault::Register,255,0,feedback::Cause::OffReadback,nullptr,
+                             feedback::Phase::Idle,0xffffffffu);
+                state.fault=uint8_t(u::Fault::Register);
+            }
         }
     }
 };

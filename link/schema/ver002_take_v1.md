@@ -211,3 +211,46 @@ publish_us（ループ開始から公開直前）、completed_sweeps（成功し
 fast、foot_reads、foot_deferred_mask（右bit0、左bit1）、foot_age_ms（右・左のREAD
 完了から公開まで、欠測null）を記録する。ADC計測時刻やPC受信時刻とは異なる。
 この診断のみの受信は実測の鮮度や制御権を更新しない。追加診断が欠けても既存記録を継続する。
+
+### 初回異常判定の詳細（任意USB v20 0x2a）
+
+既存の fault、0x23、0x25、0x26、0x27〜0x29 はそのまま。追加レコードは
+events.jsonl の `data.event=fault_evidence`（reason=FAULT_EVIDENCE）と
+diagnostics.jsonl の `kind=fault_evidence` に保存する。同一 boot_id/event_id
+を二重集計しない。イベントの seq は診断を運んだスナップショット、detected_uptime_ms
+は停止判定時のCoreS3時刻（u32）。request_id は検出時の指令ID。異常解除やリセット前に
+受信できなかった場合、既存の fault しか残らないことがある。
+
+- cause は既存判定の詳細、fault は変更前と同じ大分類。following は
+  goal_mismatch / hard_following / goal_mismatch_and_hard_following / sustained_lag。
+  legacy な feedback の詳細理由は従来の servo_fault も参照する。
+- target_raw は操作目標、commanded_raw は最後に確認した中間指令、measurement.goal_raw
+  はサーボの目標レジスタ。error_raw = 実測 − 中間指令、error_deg はその角度換算。
+  lag_ms は追従遅れの期間（sustained_lag では判定に使った正確な期間）。
+- measurement_source=trigger_reply は判定に使った応答、cached_reply は直前の
+  安全監視取得値、none は未取得。sample_age_ms は判定時の取得経過時間、厳密な時刻が
+  不明なら null（遅延応答・非駆動軸監視を含む）。取得に失敗した場合 measurement=null。
+  speed_raw/load_raw/setting_speed_raw/acceleration_raw/torque_limit_raw は生値。
+  トルク制限設定値は実トルクではない。
+- register は読み書き/照合失敗のアドレス・サイズ・期待値。書込ACK欠落時に
+  未書込と断定しない。settings_readback は設定値の比較結果。
+- threshold は既存コードの値（follow_counts=91、pause_counts=34、stall_ms=4000、
+  deadline_ms=125、step_counts=4）。range_low_raw/high_raw は該当する範囲、
+  ramp_range の場合は通常指令範囲（保持範囲内の内向き復帰判定は従来通り）。
+- selected_mask/off_required_mask は停止対象の参考情報、unconfirmed_mask は診断を
+  受信したスナップショットでOFFが未確認の軸。off_readback は手動停止時にOFF未確認
+  となったことを示し、この場合 off_required_mask はその未確認軸。既存の
+  OFF_REPORTED/OFF_UNCONFIRMED、timing.stop_ms を併用する。
+- context_window_ms は解析対象の目安 [-5000,2000]。記録時にデータを複製しない。
+  `python link/py/ver002_fault_context.py TAKE_DIR [--event-id ID]` で、既存の全軸・足圧・IMU・
+  timing/scheduleを取り出せる。受信連番、CoreS3時刻（wrap対応）を使い、IMUの
+  micros() wrap誤対応を避けるためホスト時刻も確認する。取得間隔や欠測は元データ通り。
+  搬送スナップショットが記録されなければ空の窓として報告する。manifest の
+  dropped_by_stream と実際の取得範囲を確認し、欠測を正常値に補完しない。
+
+0x2a は packed little endian 86 B、既存フレームの後に余裕がある場合のみ追加する。
+新しいバッチも608 B以下（640 B上限から32 Bを制御応答に確保）、従来の2048 Bリング、
+CRC、送信順、鮮度判定を維持する。初期3回の完全ローカル書込受理後は約1秒間隔で
+再送を試みる。ローカル書込受理はPC受信保証ではない。正常運転時の追加通信なし。
+新旧ファーム・ブリッジを混在させず同時に更新する。新ブリッジは旧ファームの
+0x2aなしの表示・記録にも対応する。

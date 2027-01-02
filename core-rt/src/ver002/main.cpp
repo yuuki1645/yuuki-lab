@@ -25,6 +25,7 @@ static wire::MeasuredBus gFt;
 static wire::Timing gTiming{};
 static wire::Schedule gSchedule{};
 static feedback::Detail gFeedback{};
+static feedback::FaultEvidence gFaultEvidence{};
 static feedback::ArmTiming gArmTiming{};
 static joint_control::Inbox gInbox;
 static u::BusState gBusState = u::BusState::GroveError;
@@ -124,7 +125,8 @@ static void usbTask(void*) {
     uint32_t drops = 0;
     uint32_t lastArm=0, lastReport=0, lastTxAttempt=0;
     uint8_t lastFault=0;
-    uint8_t armAttemptsLeft=0;
+    uint8_t armAttemptsLeft=0, evidenceCopies=0;
+    uint32_t lastEvidenceEvent=0, lastEvidenceAt=0;
     bool progressReportPending=false;
     for (;;) {
         // Bound input work so a noisy host can't starve snapshot transmission.
@@ -150,6 +152,7 @@ static void usbTask(void*) {
                         if (waist::take(prior, imuSeq)) imuSeq = prior.sequence;
                         active = true;
                         sent = false; // deliver latest complete sweep after HELLO
+                        evidenceCopies=0;
                         lastHeartbeat = now;
                     } else if (ok && active && type == u::kPing) {
                         lastHeartbeat = now;
@@ -176,6 +179,7 @@ static void usbTask(void*) {
             wire::Timing timing{};
             wire::Schedule schedule{};
             feedback::Detail detail{};
+            feedback::FaultEvidence evidence{};
             wire::ArmReport report{};
             bool hasSample;
             portENTER_CRITICAL(&gSnapshotLock);
@@ -184,6 +188,7 @@ static void usbTask(void*) {
             timing = gTiming;
             schedule = gSchedule;
             detail = gFeedback;
+            if (snap.drive.mode==uint8_t(u::DriveMode::Fault)) evidence = gFaultEvidence;
             report.metrics = gArmTiming;
             portEXIT_CRITICAL(&gSnapshotLock);
             if (hasSample && uint32_t(now - snap.uptime_ms) < u::kHeartbeatTimeoutMs &&
@@ -197,8 +202,21 @@ static void usbTask(void*) {
                 armAttemptsLeft=0;
                 const bool fault=snap.drive.fault==uint8_t(u::Fault::Feedback) && detail.bits;
                 const auto diag=wire::diagnostic(gBootId,snap.seq,detail);
-                if (!gTx.sweep(Serial,snap,timing,fault ? &diag : nullptr,&schedule)) ++drops;
+                const bool hasEvidence=snap.drive.mode==uint8_t(u::DriveMode::Fault) &&
+                    evidence.eventId && evidence.fault==snap.drive.fault && evidence.ch==snap.drive.fault_ch;
+                if (evidence.eventId!=lastEvidenceEvent) {
+                    lastEvidenceEvent=evidence.eventId; evidenceCopies=0;
+                }
+                // Try initial copies on consecutive admitted sweeps, then a slow
+                // retry while latched so fault-state diagnostics do not flood USB.
+                const bool sendEvidence=hasEvidence && (evidenceCopies<3 || uint32_t(now-lastEvidenceAt)>=1000);
+                const wire::FaultEvidence extra{wire::kVersion,gBootId,snap.seq,evidence};
+                if (!gTx.sweep(Serial,snap,timing,fault ? &diag : nullptr,&schedule,sendEvidence ? &extra : nullptr)) ++drops;
                 else {
+                    if (sendEvidence && gTx.evidenceAccepted()) {
+                        if (evidenceCopies<3) ++evidenceCopies;
+                        lastEvidenceAt=now;
+                    }
                     if (report.metrics.mask && snap.drive.mode!=uint8_t(u::DriveMode::Idle) &&
                         (lastArm!=report.metrics.request || lastFault!=snap.drive.fault ||
                          uint32_t(now-lastReport)>=1000)) armAttemptsLeft=3;
@@ -312,6 +330,7 @@ static void publishSnapshot(wire::Snapshot& snap, uint32_t start, uint32_t scanS
     portENTER_CRITICAL(&gSnapshotLock);
     gSnapshot=snap;
     gFeedback=gDrive.feedbackFault;
+    if (snap.drive.mode==uint8_t(u::DriveMode::Fault)) gFaultEvidence=gDrive.faultEvidence;
     gArmTiming=gDrive.armTiming;
     gTiming={wire::kVersion,gBootId,snap.seq,gDrive.periodMs,gDrive.peakPeriodMs,
              gFt.failures,gFt.maxUs,gDrive.stopMs,gDrive.faultDetail,{}};

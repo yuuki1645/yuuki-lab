@@ -101,7 +101,21 @@ export type FeedbackFault = {
     current_raw_max: number; current_a_max: number;
   };
 };
+export type FaultEvidence = {
+  fault: string; cause: string; channel: number | null; phase: string;
+  measurement_source: "none" | "trigger_reply" | "cached_reply";
+  sample_age_ms: number | null; lag_ms: number | null; value_raw: number;
+  target_deg: number | null; commanded_deg: number | null; error_deg: number | null;
+  error_raw: number | null; probe_status: string | null; device_error: number | null;
+  measurement: { position_deg: number; goal_deg: number | null; voltage_v: number;
+    current_a: number; temperature_c: number; torque: number; speed_raw: number;
+    load_raw: number; torque_limit_raw: number; setting_speed_raw: number; acceleration_raw: number; } | null;
+  register: {address: number; size: number; expected_raw: number} | null;
+  threshold: { follow_counts: number; pause_counts: number; stall_ms: number; deadline_ms: number;
+    step_counts: number; range_low_raw: number | null; range_high_raw: number | null; };
+};
 export type Ver002State = {
+  fault_evidence?: FaultEvidence | null;
   feedback_fault?: FeedbackFault | null;
   imu_error?: string | null;
   sim_sync?: SimDetail & {

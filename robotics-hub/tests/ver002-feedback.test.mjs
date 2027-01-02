@@ -29,3 +29,25 @@ test("feedback shows all causes, captured values and no placeholder readings on 
     assert.doesNotMatch(missing, /0 V|0 A|0 ℃|NaN/);
   } finally { await server.close(); }
 });
+
+test("following detail labels trigger vs cached samples, exact thresholds and unknown values", async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  try {
+    const { FaultEvidenceDiagnostic } = await server.ssrLoadModule("/src/features/m5-telemetry/FeedbackDiagnostic.tsx");
+    const render = data => renderToStaticMarkup(createElement(FaultEvidenceDiagnostic, { data }));
+    const data={fault:"following",cause:"sustained_lag",phase:"holding",measurement_source:"cached_reply",
+      sample_age_ms:25,lag_ms:4000,target_deg:30,commanded_deg:18,error_deg:4.2,error_raw:48,
+      threshold:{follow_counts:91,pause_counts:34,stall_ms:4000,deadline_ms:125,step_counts:4},
+      measurement:{position_deg:22.2,goal_deg:18,current_a:1.28,voltage_v:11.8,temperature_c:34,torque:1,
+        torque_limit_raw:250,speed_raw:0,load_raw:20,setting_speed_raw:69,acceleration_raw:1}};
+    const html=render(data);
+    assert.match(html,/継続的な追従遅れ/);
+    assert.match(html,/4000 ms.*直前取得値（キャッシュ）.*25 ms/);
+    assert.match(html,/1\.2800 A.*250\/1000/);
+    assert.match(render({...data,cause:"goal_mismatch"}),/サーボ目標レジスタ不一致/);
+    assert.match(render({...data,cause:"hard_following"}),/瞬間的な追従誤差超過/);
+    const missing=render({...data,measurement:null,commanded_deg:null,error_deg:null,error_raw:null});
+    assert.match(missing,/測定値なし/);
+    assert.doesNotMatch(missing,/NaN|0 A|0 V/);
+  } finally { await server.close(); }
+});

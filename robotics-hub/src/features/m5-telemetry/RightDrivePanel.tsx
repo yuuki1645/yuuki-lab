@@ -1,4 +1,4 @@
-import { FeedbackDiagnostic } from "./FeedbackDiagnostic";
+import { FeedbackDiagnostic, FaultEvidenceDiagnostic } from "./FeedbackDiagnostic";
 import { commandDeg, holdDeg, feedbackDeg } from "./ver002Limits";
 import { canSelect, selectedChannels, servoId, single, takeTargets } from "./jointControlRules";
 import { JointSelection, jointList } from "./JointSelection";
@@ -237,6 +237,9 @@ export function RightDrivePanel({ state, send, owns, children }: Props) {
       {drive.fault_ch!=null ? jointList(1 << drive.fault_ch) + " · " : ""}
       {drive.fault === "feedback" && state.feedback_fault && state.feedback_fault.channel === drive.fault_ch
         ? <FeedbackDiagnostic data={state.feedback_fault} /> : faultMessage(drive)}
+      {state.fault_evidence && state.fault_evidence.fault===drive.fault &&
+        state.fault_evidence.channel===drive.fault_ch &&
+        <FaultEvidenceDiagnostic data={state.fault_evidence} existingFeedback={drive.fault==="feedback" && state.feedback_fault?.channel===drive.fault_ch} />}
     </div>}
     {drive?.unconfirmed ? <div className="m5__error" role="alert">トルクOFF未確認 — 電源を遮断してください。{jointList(drive.unconfirmed)}</div> : null}
     {!state.streaming && <div className="m5__error">駆動状態未確認 — 電源遮断手段を使用してください。</div>}

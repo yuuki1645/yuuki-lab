@@ -25,7 +25,22 @@ inline uint8_t reasons(const ver002::ProbeResult& p, bool enabled) {
     return bits;
 }
 
+// Independent diagnostic reason; the existing Fault enum and thresholds remain authoritative.
+enum class Cause : uint8_t {
+    Original, GoalMismatch, HardFollowing, GoalMismatchAndHardFollowing, SustainedLag,
+    HoldRange, FeedbackRange, RampRange, StepSize, Deadline, NotStationary,
+    RegisterRead, RegisterWrite, SettingsReadback, OffReadback
+};
+enum class Source : uint8_t { None, TriggerReply, CachedReply };
 #pragma pack(push,1)
+struct FaultEvidence {
+    uint32_t eventId, requestId, detectedMs, sampleAgeMs, lagMs, value;
+    uint16_t mask, offMask, target, commanded, position, servoGoal, speedRaw, loadRaw,
+             currentRaw, limit, followLimit, pauseLimit, stallLimit, deadlineLimit,
+             rangeLow, rangeHigh, regExpected, settingSpeed, stepLimit;
+    uint8_t ch, fault, cause, phase, source, status, error, torque, voltageDv, tempC,
+            servoStatus, moving, regAddr, regSize, acceleration;
+};
 // Latched during ARM, then update only interval metrics until the first fault.
 struct AxisTiming {
     uint16_t speed, limit, readMs, maxGapMs;

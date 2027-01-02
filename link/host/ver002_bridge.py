@@ -78,6 +78,7 @@ class Session:
         self.events = deque(maxlen=5000)
         self.event_seq = 0
         self.possibly_energized = False
+        self.last_evidence_key = None
         self._reset_link()
 
     def record(self, stream, **data):
@@ -94,6 +95,7 @@ class Session:
         self.timing = None
         self.last_detail = None
         self.feedback_fault = None
+        self.fault_evidence = None
         self.can_drive = self.wire is proto
         self.split_limits = False
         self.protective_hold = False
@@ -420,6 +422,7 @@ class Session:
                         continue  # stale/unrequested HELLO
                     self.epoch += 1
                     self.feedback_fault = None
+                    self.fault_evidence = None
                     self.live_feet.clear()
                     self.waist = imu.Waist(self.calibration)
                     self.boot, self.bus_state = h["boot_id"], h["bus_state"]
@@ -490,6 +493,25 @@ class Session:
                     self.record("events", source="core", reason="SERVO_FAULT", **diag)
                     self.record("diagnostics", kind="servo_fault", **diag)
                     self.event(f'Feedback ID{diag["servo_id"]} {diag["phase"]}: {", ".join(diag["reasons"])}')
+                elif self.wire is v20 and msg == v20.FAULT_EVIDENCE:
+                    diag = v20.decode_fault_evidence(payload)
+                    drive = self.sample and self.sample["drive"]
+                    if (not drive or self.boot != diag["boot_id"] or self.sample["seq"] != diag["seq"]
+                            or drive["mode"] != "fault" or drive["fault"] != diag["fault"]
+                            or drive["fault_ch"] != diag["channel"]):
+                        continue
+                    key = (diag["boot_id"], diag["event_id"])
+                    if self.fault_evidence and key == (self.fault_evidence["boot_id"], self.fault_evidence["event_id"]):
+                        continue
+                    diag["unconfirmed_mask"] = drive["unconfirmed"]
+                    diag["context_window_ms"] = [-5000, 2000]
+                    self.fault_evidence = diag
+                    # Resetting HELLO within the same boot must not duplicate archive rows.
+                    if key != self.last_evidence_key:
+                        self.last_evidence_key = key
+                        self.record("events", source="core", reason="FAULT_EVIDENCE", **diag)
+                        self.record("diagnostics", kind="fault_evidence", **diag)
+                        self.event(f'Fault ID{diag["servo_id"]}: {diag["fault"]} / {diag["cause"]}')
                 elif self.wire is v20 and msg == v20.TIMING:
                     t = v20.decode_timing(payload)
                     if self.sample and t["boot_id"] == self.boot and t["seq"] == self.sample["seq"]:
@@ -577,6 +599,10 @@ class Session:
                     if (drive["mode"] != "fault" or drive["fault"] != "feedback"
                             or (self.feedback_fault and drive["fault_ch"] != self.feedback_fault["channel"])):
                         self.feedback_fault = None
+                    if (drive["mode"] != "fault" or (self.fault_evidence and
+                            (drive["fault"] != self.fault_evidence["fault"] or
+                             drive["fault_ch"] != self.fault_evidence["channel"]))):
+                        self.fault_evidence = None
                     self.sample, self.sample_at = s, now
                     if drive["mode"]=="protective_hold":
                         # A resume in flight must not be undone by the previous snapshot.
@@ -648,6 +674,7 @@ class Session:
             if self.recorder:
                 state["auto_record"] = self.recorder.status()
             state["feedback_fault"] = self.feedback_fault if sample else None
+            state["fault_evidence"] = self.fault_evidence if sample else None
             state["timing"] = (self.timing if sample and self.timing
                                and self.timing["seq"] == sample["seq"] else None)
         state.update(protective_hold=self.protective_hold,

@@ -173,6 +173,9 @@ public:
         bus_->begin(kFtBaud, SERIAL_8N1, rxPin, txPin);
     }
 
+    // Default is unchanged for every runtime caller. Maintenance may use a
+    // longer compile-time reply window without affecting the control loop.
+    template<uint32_t ReplyTimeoutMs=kFtReplyTimeoutMs>
     bool transact(uint8_t id, uint8_t inst, const uint8_t* param, uint8_t nparam, FtPacket* reply) {
         uint8_t tx[48];
         const size_t txLen = ftBuild(tx, id, inst, param, nparam);
@@ -192,7 +195,7 @@ public:
 
         bool echoSkipped = false;
         const uint32_t start = millis();
-        while ((uint32_t)(millis() - start) < kFtReplyTimeoutMs) {
+        while ((uint32_t)(millis() - start) < ReplyTimeoutMs) {
             pullRx();
             FtPacket pkt;
             while (ftTakePacket(buf_, &n_, &pkt, diag_)) {

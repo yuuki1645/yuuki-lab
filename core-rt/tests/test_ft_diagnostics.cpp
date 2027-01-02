@@ -65,6 +65,16 @@ int main() {
     uart.onWrite = nullptr;
     assert(!bus.transact(19, kFtPing, nullptr, 0, &p));
     assert(diag.rawLen == 0 && diag.rxBytes == 24 && diag.txBytes == 12);
+    // The maintenance-only timeout specialization must not alter the
+    // 25ms default used by ordinary control/read callers.
+    const auto defaultStart=millis();
+    assert(!bus.transact(19, kFtPing, nullptr, 0, &p));
+    const auto defaultElapsed=millis()-defaultStart;
+    const auto maintenanceStart=millis();
+    assert(!bus.transact<100>(19, kFtPing, nullptr, 0, &p));
+    const auto maintenanceElapsed=millis()-maintenanceStart;
+    assert(defaultElapsed>=25 && defaultElapsed<30);
+    assert(maintenanceElapsed>=100 && maintenanceElapsed<105);
     // Slave diagnostics: other ID discarded; addressed request matched.
     bus.begin(&uart, 5, 6); // reset master echo history before slave scenario
     inject(uart, 11, kFtPing, nullptr, 0);
@@ -72,7 +82,7 @@ int main() {
     assert(bus.pollForMe(19, &p));
     assert(diag.otherIds == 2 && diag.matched == 2 && p.inst == kFtPing);
     bus.sendStatus(19, 0, nullptr, 0);
-    assert(diag.txBytes == 18);
+    assert(diag.txBytes == 30);
     // Bounded hex capture and invalid length counter.
     FtDiagnostics capture;
     for (unsigned i = 0; i < 100; ++i) capture.capture(uint8_t(i));

@@ -17,7 +17,7 @@ from ver002_take import Take, atomic, encode
 
 # Reference values from the matching firmware source, not measured registers.
 CONTROLS = dict(lease_ms=900, monitor_ms=125, torque_limit_raw=400,
-                speed_raw=69, ramp_counts_s=68, follow_counts=91, pause_counts=34,
+                speed_raw=69, ramp_counts_s=68, follow_counts=91, pause_counts=68,
                 stall_ms=4000, owner_ms=650, feedback_ms=1000, command_ms=1500)
 
 
@@ -196,6 +196,7 @@ class AutoRecorder:
                     current = seg
                     take = Take(roots, boot_id=seg.boot, git_commit=commit, firmware=None,
                                 controls={**CONTROLS, **({"torque_limit_raw":250} if seg.limits_profile != "margins" else {}),
+                                          **({"pause_counts":34} if not seg.protective_hold or seg.limits_profile != "margins" else {}),
                                           **({"owner_ms":1500, "owner_hold_ms":900, "owner_warn_ms":500, "recovery_ms":1000} if seg.protective_hold else {})},
                                 limits_profile=seg.limits_profile, start_ns=seg.start, started_at=seg.wall.astimezone())
                     atomic(take.path / ".open.json", encode(take.meta))

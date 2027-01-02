@@ -234,7 +234,7 @@ diagnostics.jsonl の `kind=fault_evidence` に保存する。同一 boot_id/eve
   トルク制限設定値は実トルクではない。
 - register は読み書き/照合失敗のアドレス・サイズ・期待値。書込ACK欠落時に
   未書込と断定しない。settings_readback は設定値の比較結果。
-- threshold は既存コードの値（follow_counts=91、pause_counts=34、stall_ms=4000、
+- threshold は異常発生時のファームウェアの値（follow_counts=91、現行 Ver_002 は pause_counts=68、旧版は34、stall_ms=4000、
   deadline_ms=125、step_counts=4）。range_low_raw/high_raw は該当する範囲、
   ramp_range の場合は通常指令範囲（保持範囲内の内向き復帰判定は従来通り）。
 - selected_mask/off_required_mask は停止対象の参考情報、unconfirmed_mask は診断を

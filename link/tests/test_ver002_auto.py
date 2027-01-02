@@ -26,7 +26,7 @@ class Capture(unittest.TestCase):
         self.root = Path(temp.name)
         self.clock = Clock()
 
-    def start(self, capacity=4096):
+    def start(self, capacity=4096, protective=False):
         self.a = AutoRecorder(self.root, capacity)
         self.addCleanup(self.a.close)
         self.s = Session("fake", self.clock, control_enabled=True, recorder=self.a)
@@ -34,7 +34,7 @@ class Capture(unittest.TestCase):
         req = p.REQUEST_STRUCT.unpack(self.s.tick()[5:-2])[1]
         self.s.feed(hello20(req ^ 1) + sample(0))
         self.assertIsNone(self.a.segment)
-        self.s.feed(hello20(req) + sample(1))
+        self.s.feed(hello20(req, protective=protective) + sample(1))
 
     def finish(self):
         self.a.close()
@@ -48,9 +48,17 @@ class Capture(unittest.TestCase):
         self.s.feed(sample(2, self.s.next_id, 1023))
 
     def test_current_context_records_torque_setting(self):
-        self.start()
+        self.start(protective=True)
         context = read_json(self.finish() / "context.json")
         self.assertEqual(context["controls"]["torque_limit_raw"], 400)
+        self.assertEqual(context["controls"]["pause_counts"], 68)
+        self.assertEqual(context["controls"]["follow_counts"], 91)
+        self.assertEqual(context["controls"]["stall_ms"], 4000)
+
+    def test_pre_protective_margins_context_retains_legacy_pause(self):
+        self.start()
+        context = read_json(self.finish() / "context.json")
+        self.assertEqual(context["controls"]["pause_counts"], 34)
 
     def test_previous_split_hello_records_previous_limits_only(self):
         from test_ver002_v20 import encode_frame
@@ -64,6 +72,7 @@ class Capture(unittest.TestCase):
         context = read_json(self.finish() / "context.json")
         self.assertEqual(context["limits_profile"], "previous_split")
         self.assertEqual(context["controls"]["torque_limit_raw"], 250)
+        self.assertEqual(context["controls"]["pause_counts"], 34)
         self.assertEqual(context["joints"][3]["command_deg"], [-20,90])
         self.assertEqual(context["joints"][3]["hold_deg"], [-20,90])
 

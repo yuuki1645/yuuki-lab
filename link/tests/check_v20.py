@@ -67,6 +67,7 @@ diag = v.decode_fault_evidence(payload)
 assert diag["cause"] == "hard_following" and diag["servo_id"] == 23
 assert diag["measurement"]["torque"] == 1 and diag["measurement"]["torque_limit_raw"] == 400
 assert diag["error_raw"] == 92 and diag["threshold"]["follow_counts"] == 91
+assert diag["threshold"]["pause_counts"] == 68 and diag["threshold"]["stall_ms"] == 4000
 print("PASS: first-fault evidence from C++ through CRC to Python")
 
 

@@ -12,7 +12,25 @@ constexpr uint8_t kFeedbackFault = 0x25;
 constexpr uint8_t kArmTiming = 0x26;
 constexpr uint8_t kSchedule = 0x29;
 constexpr uint8_t kFaultEvidence = 0x2a;
+constexpr uint8_t kServoConfig = 0x2b;
+constexpr uint8_t kTracking = 0x2c;
 #pragma pack(push,1)
+struct ServoConfigReport {
+    uint8_t version;
+    uint32_t boot, session, uptime;
+    uint8_t ch, status, error;
+    uint8_t bytes[ver002::kConfigLength];
+};
+struct TrackingReport {
+    uint8_t version;
+    uint32_t boot, seq;
+    uint16_t validMask, pausedMask;
+    uint16_t goal67[ver002::kJointCount], lagAge[ver002::kJointCount];
+    uint32_t faultEvent;
+    uint8_t faultCh, faultValid;
+    uint16_t faultGoal67;
+};
+static_assert(sizeof(ServoConfigReport)==47 && sizeof(TrackingReport)==61, "PID diagnostic layout");
 struct ArmReport {
     uint8_t version;
     uint32_t boot, seq;

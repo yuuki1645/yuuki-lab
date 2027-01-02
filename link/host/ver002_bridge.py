@@ -106,6 +106,9 @@ class Session:
         self.owner_gap_ms = None
         self.boot = None
         self.hello_id = None
+        self.servo_config_seen = set()
+        self.last_tracking_seq = None
+        self.last_tracking_fault = None
         self.owner = None
         self.owner_at = None
         self.control_queue = None
@@ -432,6 +435,9 @@ class Session:
                             "previous_split" if h.get("split_limits") else "unknown"),
                             protective_hold=h.get("protective_hold", False))
                     self.hello_id = h["session"]
+                    self.servo_config_seen.clear()
+                    self.last_tracking_seq = None
+                    self.last_tracking_fault = None
                     self.can_drive = h.get("control", True)
                     self.split_limits = h.get("split_limits", False)
                     self.protective_hold = h.get("protective_hold", False)
@@ -493,6 +499,26 @@ class Session:
                     self.record("events", source="core", reason="SERVO_FAULT", **diag)
                     self.record("diagnostics", kind="servo_fault", **diag)
                     self.event(f'Feedback ID{diag["servo_id"]} {diag["phase"]}: {", ".join(diag["reasons"])}')
+                elif self.wire is v20 and msg == v20.SERVO_CONFIG:
+                    cfg = v20.decode_servo_config(payload)
+                    if (self.boot == cfg["boot_id"] and self.hello_id == cfg["session"]
+                            and cfg["channel"] not in self.servo_config_seen):
+                        self.servo_config_seen.add(cfg["channel"])
+                        self.record("diagnostics", kind="servo_config", epoch=self.epoch, **cfg)
+                elif self.wire is v20 and msg == v20.TRACKING:
+                    diag = v20.decode_tracking(payload)
+                    if (not self.sample or self.boot != diag["boot_id"]
+                            or self.sample["seq"] != diag["seq"]
+                            or self.last_tracking_seq == diag["seq"]):
+                        continue
+                    axes = v20.tracking_rows(diag, self.sample)
+                    self.last_tracking_seq = diag["seq"]
+                    self.record("diagnostics", kind="tracking", epoch=self.epoch,
+                                mode=self.sample["drive"]["mode"], axes=axes, **diag)
+                    event = diag["fault_event_id"]
+                    if event is not None and event != self.last_tracking_fault:
+                        self.last_tracking_fault = event
+                        self.record("diagnostics", kind="tracking_fault", epoch=self.epoch, **diag)
                 elif self.wire is v20 and msg == v20.FAULT_EVIDENCE:
                     diag = v20.decode_fault_evidence(payload)
                     drive = self.sample and self.sample["drive"]

@@ -34,7 +34,7 @@ static_assert(sizeof(TxReport)==109, "v20 USB TX counters");
 class UsbTx {
     uint8_t buffer[kEvidenceBatchBytes];
     TxReport stats{};
-    TxCounts progressCounts{}, scheduleCounts{}, evidenceCounts{};
+    TxCounts progressCounts{}, scheduleCounts{}, evidenceCounts{}, configCounts{}, trackingCounts{};
     bool evidenceAccepted_=false; // independent of the existing 0x27 counters
     struct Part { uint8_t slot; size_t end; };
     static uint8_t slot(uint8_t type) {
@@ -48,6 +48,8 @@ class UsbTx {
             case kUsbProgress: return 7;
             case kSchedule: return 8;
             case kFaultEvidence: return 9;
+            case kServoConfig: return 10;
+            case kTracking: return 11;
             default: return 0; // HELLO and ACK
         }
     }
@@ -67,7 +69,7 @@ class UsbTx {
         stats.acceptedBytes+=written;
         if (!refuse && written<n) ++stats.shortWrites;
         for (unsigned i=0;i<count;++i) {
-            auto& c=parts[i].slot==9 ? evidenceCounts : parts[i].slot==8 ? scheduleCounts :
+            auto& c=parts[i].slot==11 ? trackingCounts : parts[i].slot==10 ? configCounts : parts[i].slot==9 ? evidenceCounts : parts[i].slot==8 ? scheduleCounts :
                       parts[i].slot==7 ? progressCounts : stats.frames[parts[i].slot];
             ++c.attempts;
             if (refuse) ++c.refused;
@@ -83,7 +85,7 @@ public:
         stats={};
         progressCounts={};
         scheduleCounts={};
-        evidenceCounts={};
+        evidenceCounts={}; configCounts={}; trackingCounts={};
         evidenceAccepted_=false;
         stats.version=kVersion;
         stats.capacity=stats.minFree=capacity;
@@ -95,6 +97,13 @@ public:
     bool single(Port& port,uint8_t type,const void* payload,uint16_t len) {
         const Part part{slot(type),usbBuildFrame(buffer,sizeof(buffer),type,payload,len)};
         return part.end && submit(port,&part,1);
+    }
+    // Extra PID telemetry is strictly opportunistic. Do not consume any
+    // existing queue reservation or retry a partially accepted frame.
+    template<class Port>
+    bool optional(Port& port,uint8_t type,const void* payload,uint16_t len) {
+        if (!stats.capacity || port.availableForWrite()<stats.capacity) return false;
+        return single(port,type,payload,len);
     }
     template<class Port>
     bool sweep(Port& port,const Snapshot& s,const Timing& t,const FeedbackFault* fault, const Schedule* schedule=nullptr, const FaultEvidence* evidence=nullptr) {

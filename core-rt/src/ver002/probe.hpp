@@ -21,6 +21,7 @@ struct ProbeResult {
     uint8_t error;
     uint16_t rawPosition;
     uint16_t goal;
+    uint16_t internalGoal=0xffff; // raw register 67 (readback only)
     uint8_t voltage_dv;
     uint16_t current_raw;
     uint16_t speed_raw;
@@ -70,6 +71,7 @@ ProbeResult probe(Bus& bus, const Node& node) {
                        ftU16Le(d+(kFtRegSpeed-kFtRegFeedbackBlock)),
                        ftU16Le(d+(kFtRegTorqueLimit-kFtRegFeedbackBlock))};
     result.goal = ftU16Le(d + 2);
+    result.internalGoal = ftU16Le(d + 27);
     result.speed_raw = ftU16Le(d + 18);
     result.load_raw = ftU16Le(d + 20);
     result.voltage_dv = d[22];
@@ -78,6 +80,24 @@ ProbeResult probe(Bus& bus, const Node& node) {
     result.moving = d[26];
     result.current_raw = ftU16Le(d + 29);
     return result;
+}
+
+// SM105BL register map 9..39. Read-only; called only by the idle bus owner.
+constexpr uint8_t kConfigStart=9, kConfigLength=31;
+template<class Bus>
+ProbeStatus readServoConfig(Bus& bus,const Node& node,uint8_t (&bytes)[kConfigLength],uint8_t& error) {
+    const auto* expected=findNode(node.id);
+    error=0;
+    if (!expected || expected->kind!=Kind::Servo || node.kind!=Kind::Servo ||
+        expected->channel!=node.channel) return ProbeStatus::InvalidReply;
+    const uint8_t request[]={kConfigStart,kConfigLength};
+    FtPacket reply{};
+    if (!bus.transact(node.id,kFtRead,request,sizeof(request),&reply)) return ProbeStatus::Timeout;
+    if (reply.id!=node.id) return ProbeStatus::InvalidReply;
+    if (reply.inst) { error=reply.inst; return ProbeStatus::DeviceError; }
+    if (reply.len!=kConfigLength) return ProbeStatus::InvalidReply;
+    memcpy(bytes,reply.data,kConfigLength);
+    return ProbeStatus::Ok;
 }
 
 inline const char* statusName(ProbeStatus s) {

@@ -23,7 +23,7 @@ template<unsigned N> struct FakeBus {
             memset(out->data,0,sizeof(out->data));
             if(addr==40 && data[1]==31) {
                 out->data[0]=torque[ch]; put(2,goal[ch]); out->data[1]=acc[ch]; put(6,speed[ch]); put(8,limit[ch]); put(16,raw[ch]);
-                out->data[22]=120; out->data[23]=temp[ch]; put(29,current[ch]);
+                out->data[22]=120; out->data[23]=temp[ch]; put(29,current[ch]); put(27,goal[ch]+1);
             } else if(addr==right_test::kModeReg) out->data[0]=mode[ch];
             else if(addr==kFtRegTorque) out->data[0]=torque[ch];
             else if(addr==kFtRegSpeed) put(0,speed[ch]);

@@ -121,6 +121,20 @@ public:
     typename Profile::State state{};
     feedback::Detail feedbackFault{};
     feedback::FaultEvidence faultEvidence{};
+    uint16_t faultInternalGoal=0xffff;
+    bool faultInternalGoalValid=false;
+    // Diagnostic access only: never update the ramp or its lag timer.
+    Mask laggingMask() const {
+        Mask mask=0;
+        if (active()) for (unsigned ch=0;ch<count;++ch)
+            if (selected(ch) && lagging_[ch]) mask|=1u<<ch;
+        return mask;
+    }
+    uint16_t lagAge(unsigned ch,uint32_t now) const {
+        if (ch>=count || !active() || !selected(ch) || !lagging_[ch]) return 0;
+        const uint32_t age=now-lagSince_[ch];
+        return age>65535 ? 65535 : uint16_t(age);
+    }
     feedback::ArmTiming armTiming{};
     uint32_t faultDetail=0; // frozen raw reading or increment
     bool active() const { return state.mode == uint8_t(u::DriveMode::Holding) || state.mode == uint8_t(u::DriveMode::Moving) || protectiveHold(); }
@@ -544,6 +558,7 @@ private:
         auto& e=faultEvidence;
         const auto event=e.eventId+1u;
         e={};
+        faultInternalGoalValid=false; faultInternalGoal=0xffff;
         e.eventId=event; e.requestId=state.request_id; e.detectedMs=clock_();
         e.ch=uint8_t(ch); e.fault=uint8_t(fault); e.cause=uint8_t(cause);
         e.phase=uint8_t(phase); e.value=value; e.mask=state.mask;
@@ -578,6 +593,7 @@ private:
         if (!p) return;
         e.status=uint8_t(p->status); e.error=p->error;
         if (p->status!=ver002::ProbeStatus::Ok) return;
+        faultInternalGoal=p->internalGoal; faultInternalGoalValid=true;
         e.position=p->rawPosition; e.servoGoal=p->goal; e.speedRaw=p->speed_raw; e.loadRaw=p->load_raw;
         e.currentRaw=p->current_raw; e.limit=p->settings.limit; e.settingSpeed=p->settings.speed; e.acceleration=p->settings.acceleration;
         e.torque=p->torque; e.voltageDv=p->voltage_dv; e.tempC=p->temp_c;

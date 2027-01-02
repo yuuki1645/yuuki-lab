@@ -7,9 +7,11 @@ constexpr uint8_t kUsbTx = 0x27;
 constexpr size_t kRingBytes = 2048;
 // Room for one sweep, one optional report and a control reply, not two sweeps.
 constexpr size_t kQueueBudget = 640;
-constexpr size_t kBatchBytes = sizeof(Snapshot)+sizeof(Timing)+sizeof(FeedbackFault)+3*kUsbFrameOverhead;
-static_assert(kBatchBytes+sizeof(ArmReport)+kUsbFrameOverhead+64<=kQueueBudget,
+constexpr size_t kLegacyBatchBytes = sizeof(Snapshot)+sizeof(Timing)+sizeof(FeedbackFault)+3*kUsbFrameOverhead;
+constexpr size_t kBatchBytes = kLegacyBatchBytes+sizeof(Schedule)+kUsbFrameOverhead;
+static_assert(kLegacyBatchBytes+sizeof(ArmReport)+kUsbFrameOverhead+64<=kQueueBudget,
               "snapshot and diagnostics must fit together");
+static_assert(kBatchBytes<=kQueueBudget-32, "schedule evidence must leave control reservation");
 
 #pragma pack(push,1)
 struct TxCounts {
@@ -30,7 +32,7 @@ static_assert(sizeof(TxReport)==109, "v20 USB TX counters");
 class UsbTx {
     uint8_t buffer[kBatchBytes];
     TxReport stats{};
-    TxCounts progressCounts{}; // independent of the existing 0x27 counters
+    TxCounts progressCounts{}, scheduleCounts{}; // independent of the existing 0x27 counters
     struct Part { uint8_t slot; size_t end; };
     static uint8_t slot(uint8_t type) {
         switch (type) {
@@ -41,6 +43,7 @@ class UsbTx {
             case 0x24: return 5;
             case kUsbTx: return 6;
             case kUsbProgress: return 7;
+            case kSchedule: return 8;
             default: return 0; // HELLO and ACK
         }
     }
@@ -60,7 +63,8 @@ class UsbTx {
         stats.acceptedBytes+=written;
         if (!refuse && written<n) ++stats.shortWrites;
         for (unsigned i=0;i<count;++i) {
-            auto& c=parts[i].slot==7 ? progressCounts : stats.frames[parts[i].slot];
+            auto& c=parts[i].slot==8 ? scheduleCounts :
+                      parts[i].slot==7 ? progressCounts : stats.frames[parts[i].slot];
             ++c.attempts;
             if (refuse) ++c.refused;
             else if (written<parts[i].end) ++c.incomplete;
@@ -73,6 +77,7 @@ public:
     void begin(uint16_t capacity) {
         stats={};
         progressCounts={};
+        scheduleCounts={};
         stats.version=kVersion;
         stats.capacity=stats.minFree=capacity;
     }
@@ -83,17 +88,28 @@ public:
         return part.end && submit(port,&part,1);
     }
     template<class Port>
-    bool sweep(Port& port,const Snapshot& s,const Timing& t,const FeedbackFault* fault) {
-        Part parts[3];
+    bool sweep(Port& port,const Snapshot& s,const Timing& t,const FeedbackFault* fault, const Schedule* schedule=nullptr) {
+        Part parts[4];
         size_t n=usbBuildFrame(buffer,sizeof(buffer),old::kSnapshot,&s,sizeof(s));
         parts[0]={1,n};
         n+=usbBuildFrame(buffer+n,sizeof(buffer)-n,kTiming,&t,sizeof(t));
         parts[1]={2,n};
+        unsigned count=2;
         if (fault) {
             n+=usbBuildFrame(buffer+n,sizeof(buffer)-n,kFeedbackFault,fault,sizeof(*fault));
-            parts[2]={3,n};
+            parts[count++]={3,n};
         }
-        return submit(port,parts,fault ? 3 : 2);
+        // Optional evidence must never turn an otherwise admissible primary
+        // sweep into a refused write. Keep the existing ring/ACK budget.
+        const int available=port.availableForWrite();
+        const size_t free=available>0 ? size_t(available) : 0;
+        const size_t used=stats.capacity>free ? stats.capacity-free : 0;
+        const size_t withSchedule=n+sizeof(Schedule)+kUsbFrameOverhead;
+        if (schedule && free>=withSchedule && used+withSchedule<=kQueueBudget-32) {
+            n+=usbBuildFrame(buffer+n,sizeof(buffer)-n,kSchedule,schedule,sizeof(*schedule));
+            parts[count++]={8,n};
+        }
+        return submit(port,parts,count);
     }
     template<class Port>
     bool report(Port& port,uint32_t boot,uint32_t seq,uint32_t drops) {

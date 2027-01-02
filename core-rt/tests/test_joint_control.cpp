@@ -558,6 +558,30 @@ static void txCases() {
     assert(tx.counters().minFree==0 && tx.counters().frames[0].refused==1);
 }
 
+static void scheduleFrame() {
+    using namespace transport20;
+    struct Port {
+        int free=2048;
+        size_t calls=0;
+        std::vector<uint8_t> bytes;
+        int availableForWrite() { return free; }
+        size_t write(const uint8_t* p,size_t n) { ++calls; bytes.assign(p,p+n); return n; }
+    } port;
+    UsbTx tx;
+    tx.begin(2048);
+    Snapshot snap{};
+    Timing timing{};
+    Schedule schedule{20,42,17,58000,12000,70000,5,{5,65535},1,3,2};
+    assert(tx.sweep(port,snap,timing,nullptr,&schedule));
+    assert(port.bytes.size()==412 && port.calls==1);
+    assert(fwrite(port.bytes.data(),1,port.bytes.size(),stdout)==port.bytes.size());
+    // 373 B fits under the original 608 B cap; 412 B does not.
+    port.free=2048-235;
+    assert(tx.sweep(port,snap,timing,nullptr,&schedule));
+    assert(port.bytes.size()==373 && port.calls==2);
+    assert(tx.counters().frames[1].refused==0);
+}
+
 static void txProgressCases() {
     using namespace transport20;
     TxProgress progress;
@@ -611,6 +635,7 @@ int main(int argc,char** argv) {
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    if (argc>1 && !strcmp(argv[1],"--schedule")) { scheduleFrame(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--progress")) { txProgressCases(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--tx")) { txCases(); return 0; }
     if (argc>1) { diagnosticFrame(); return 0; }

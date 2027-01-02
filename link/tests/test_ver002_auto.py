@@ -105,6 +105,24 @@ class Capture(unittest.TestCase):
         self.assertEqual(item["loop_core"], 1)
         self.assertEqual(item["kicks"], 2)
 
+    def test_schedule_is_sequence_bound_and_diagnostic_only(self):
+        from test_ver002_v20 import v, encode_frame
+        self.start()
+        self.clock.now = 1.01
+        def schedule(boot, seq):
+            return encode_frame(v.SCHEDULE, v.SCHEDULE_STRUCT.pack(
+                20, boot, seq, 58000, 12000, 70000, 5, 5, 65535, 1, 3, 2))
+        previous = (self.s.sample_at, self.s.last_ack, self.s.owner_at, self.s.last_lease)
+        data = schedule(42, 1)
+        self.s.feed(schedule(43, 1) + schedule(42, 2) + data[:7])
+        self.s.feed(data[7:])
+        self.assertEqual(previous, (self.s.sample_at, self.s.last_ack, self.s.owner_at, self.s.last_lease))
+        self.assertFalse(self.s._drive_fresh(self.clock.now))
+        self.assertEqual(self.s.sample["seq"], 1)
+        item, = [x for x in rows(self.finish(), "diagnostics") if x["kind"] == "schedule"]
+        self.assertEqual(item["foot_age_ms"], [5, None])
+        self.assertEqual(item["foot_deferred_mask"], 2)
+
     def test_burst_stop_and_fault(self):
         self.start()
         self.arm()

@@ -1,5 +1,6 @@
 // Actual production setup()/loop() on a simulated single UART bus.
 #include <cassert>
+#include <cstdio>
 #include <vector>
 #include "ver002/main.cpp"
 
@@ -7,6 +8,7 @@
 #include "fake_joint_bus.hpp"
 static FakeBus<10> fullBus;
 static bool allAxes=false;
+static unsigned safetyReads=0;
 #endif
 HardwareSerial Serial(0);
 TwoWire Wire1, Wire;
@@ -25,6 +27,9 @@ static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
     uint8_t data[32]{}, len = 0, error = 0;
 #ifdef VER002_SIMULATED_BUS
     if (allAxes && node->kind==ver002::Kind::Servo) {
+        const bool feedback=packet.inst==kFtRead && packet.data[0]==kFtRegFeedbackBlock;
+        if (feedback) ++safetyReads;
+        advanceBusUs(feedback ? 5600 : 2300);
         FtPacket reply{};
         assert(fullBus.transact(packet.id,packet.inst,packet.data,packet.len,&reply));
         uart.inject(buf,ftBuild(buf,packet.id,reply.inst,reply.data,reply.len));
@@ -70,6 +75,9 @@ static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
         }
     } else {
         if (packet.id == 19 ? !rightOnline : !leftOnline) return;
+#ifdef VER002_SIMULATED_BUS
+        if (allAxes) advanceBusUs(2900);
+#endif
         if (packet.data[0] == ver002::kFootIdentityReg) {
             uint8_t identity[ver002::kFootIdentityLen];
             ver002::footIdentity(packet.id, identity);
@@ -156,6 +164,8 @@ int main() {
     loop();
     assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Idle) && torque == 0);
 #ifdef VER002_SIMULATED_BUS
+    busClockUs()=uint64_t(millis())*1000;
+    timedBus()=true;
     allAxes=true;
     for(unsigned i=0;i<10;++i) {
         fullBus.response[i]=true;
@@ -171,8 +181,55 @@ int main() {
         if (i<10) assert(gSnapshot.nodes[i].torque==1);
     }
     assert(gSnapshot.drive.mask==1023 && gDrive.active());
+    assert(gSchedule.fast && gSchedule.seq==gSnapshot.seq);
+    // In a healthy steady window, each new publication requires precisely
+    // ten fresh safety reads, no repeated full sweep around either foot.
+    const unsigned initialReads=safetyReads;
+    const auto initialSeq=gSnapshot.seq;
+    uint32_t leaseId=4, minPeriod=0xffffffffu, maxPeriod=0;
+    for(unsigned i=0;i<50;++i) {
+        auto lease=arm;
+        lease.request_id=leaseId++;
+        lease.op=uint8_t(u::Op::Lease);
+        lease.mask=0;
+        assert(gInbox.accept(lease,gBootId,millis()));
+        const auto priorSeq=gSnapshot.seq;
+        loop();
+        if(gSnapshot.seq!=priorSeq) {
+            assert(gSchedule.fast && gSchedule.footReads==4 && !gSchedule.footDeferred);
+            assert(gSnapshot.nodes[10].status==uint8_t(u::NodeStatus::Ok));
+            assert(gSnapshot.nodes[11].status==uint8_t(u::NodeStatus::Ok));
+            assert(gSchedule.footAgeMs[0]<15 && gSchedule.footAgeMs[1]<15);
+            if (gSnapshot.seq>initialSeq+1) {
+                assert(gSnapshot.period_us<100000);
+                if (gSnapshot.period_us<minPeriod) minPeriod=gSnapshot.period_us;
+                if (gSnapshot.period_us>maxPeriod) maxPeriod=gSnapshot.period_us;
+            }
+            for(auto age:gTiming.ageMs) assert(age<125);
+        }
+    }
+    assert(gSnapshot.seq-initialSeq>=20);
+    assert(safetyReads-initialReads==10*(gSnapshot.seq-initialSeq));
+    fprintf(stderr,"PASS: simulated healthy full-axis snapshot period %lu..%lu us (%lu new snapshots), ten safety reads per published round\n",
+            (unsigned long)minPeriod,(unsigned long)maxPeriod,(unsigned long)(gSnapshot.seq-initialSeq));
+    for(auto axis:gArmTiming.axis) assert(axis.maxGapMs<125);
+    // A missing foot consumes its existing timeout budget. The scheduler
+    // defers subsequent background work rather than inventing a valid load.
+    rightOnline=false;
+    for(unsigned i=0;i<3;++i) {
+        auto lease=arm;
+        lease.request_id=leaseId++;
+        lease.op=uint8_t(u::Op::Lease);
+        lease.mask=0;
+        assert(gInbox.accept(lease,gBootId,millis()));
+        loop();
+        assert(gDrive.active());
+        assert(gSnapshot.nodes[10].status!=uint8_t(u::NodeStatus::Ok));
+        assert(gSnapshot.feet[0].grams[0]==0 && gSchedule.footAgeMs[0]==65535);
+    }
+    rightOnline=true;
     fullBus.current[9]=231;
-    for(unsigned i=0;i<8 && gDrive.active();++i) loop();
+    for(unsigned i=0;i<30 && gDrive.active();++i) loop();
     assert(!gDrive.active() && gSnapshot.drive.fault_ch==9);
     for(auto on:fullBus.torque) assert(!on);
     assert(gFeedback.eventId==1 && gFeedback.bits==feedback::Current);

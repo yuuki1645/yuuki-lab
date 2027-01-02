@@ -204,3 +204,10 @@ kicks は非破壊の送信再駆動回数、stalls は10 ms以上リング排�
 max_stall_ms は最大観測時間、pending_bytes は最後に観測されたリング使用量。
 起動からの累積値。0x28は0x27の送信試行カウンターには含めないが受理バイト総量には含む。
 この診断は実測鮮度・操作権・heartbeatを更新しない。旧FWでは記録されない。
+
+任意診断 `kind: "schedule"`（USB v20 0x29、Phase 1–5）は同じ boot_id と seq の
+実測に対応する。control_us（先頭の指令/制御処理）、foot_path_us（足取得経路）、
+publish_us（ループ開始から公開直前）、completed_sweeps（成功した制御更新の累計）、
+fast、foot_reads、foot_deferred_mask（右bit0、左bit1）、foot_age_ms（右・左のREAD
+完了から公開まで、欠測null）を記録する。ADC計測時刻やPC受信時刻とは異なる。
+この診断のみの受信は実測の鮮度や制御権を更新しない。追加診断が欠けても既存記録を継続する。

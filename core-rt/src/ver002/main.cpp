@@ -13,6 +13,7 @@
 #include "probe.hpp"
 #include "imu.hpp"
 #include "foot_sample.hpp"
+#include "telemetry_schedule.hpp"
 #include "ver002_usb.hpp"
 #include "right_test.hpp"
 
@@ -22,6 +23,7 @@ static HardwareSerial gBus(1);
 namespace wire = transport20;
 static wire::MeasuredBus gFt;
 static wire::Timing gTiming{};
+static wire::Schedule gSchedule{};
 static feedback::Detail gFeedback{};
 static feedback::ArmTiming gArmTiming{};
 static joint_control::Inbox gInbox;
@@ -172,6 +174,7 @@ static void usbTask(void*) {
         if (active) {
             wire::Snapshot snap{};
             wire::Timing timing{};
+            wire::Schedule schedule{};
             feedback::Detail detail{};
             wire::ArmReport report{};
             bool hasSample;
@@ -179,6 +182,7 @@ static void usbTask(void*) {
             hasSample = gHasSample;
             if (hasSample) snap = gSnapshot;
             timing = gTiming;
+            schedule = gSchedule;
             detail = gFeedback;
             report.metrics = gArmTiming;
             portEXIT_CRITICAL(&gSnapshotLock);
@@ -193,7 +197,7 @@ static void usbTask(void*) {
                 armAttemptsLeft=0;
                 const bool fault=snap.drive.fault==uint8_t(u::Fault::Feedback) && detail.bits;
                 const auto diag=wire::diagnostic(gBootId,snap.seq,detail);
-                if (!gTx.sweep(Serial,snap,timing,fault ? &diag : nullptr)) ++drops;
+                if (!gTx.sweep(Serial,snap,timing,fault ? &diag : nullptr,&schedule)) ++drops;
                 else {
                     if (report.metrics.mask && snap.drive.mode!=uint8_t(u::DriveMode::Idle) &&
                         (lastArm!=report.metrics.request || lastFault!=snap.drive.fault ||
@@ -255,73 +259,181 @@ void setup() {
         xTaskCreatePinnedToCore(waist::sampleTask, "waist-imu", 4096, &gBootId, 1, nullptr, 0);
 }
 
+static void putNode(wire::Snapshot& snap, unsigned i, const ver002::ProbeResult& result) {
+    const auto& node=ver002::kNodes[i];
+    auto& sample=snap.nodes[i];
+    sample.id=node.id;
+    sample.status=uint8_t(nodeStatus(result.status));
+    sample.error=result.error;
+    sample.raw=u::kNoPosition;
+    if (result.status==ver002::ProbeStatus::Ok && node.kind==ver002::Kind::Servo) {
+        sample.raw=result.rawPosition;
+        sample.goal=result.goal;
+        sample.voltage_dv=result.voltage_dv;
+        sample.current_raw=result.current_raw;
+        sample.speed_raw=result.speed_raw;
+        sample.load_raw=result.load_raw;
+        sample.temp_c=result.temp_c;
+        sample.torque=result.torque;
+        sample.moving=result.moving;
+        sample.servo_status=result.servo_status;
+    }
+}
+
+static uint16_t ageMs(uint32_t now,uint32_t at) {
+    const uint32_t age=now-at;
+    return age>65535 ? 65535 : uint16_t(age);
+}
+
+// Same snapshot/sequence contract and atomic publication to the existing USB
+// task. Only the RS485 owner writes the snapshot. No replay or new USB FIFO.
+static void publishSnapshot(wire::Snapshot& snap, uint32_t start, uint32_t scanStart,
+                            const uint32_t (&sampled)[ver002::kJointCount],
+                            const uint32_t (&footAt)[2], wire::Schedule& schedule) {
+    static uint32_t seq=0, previous=0;
+    static bool havePrevious=false;
+    snap.version=wire::kVersion;
+    snap.boot_id=gBootId;
+    snap.seq=++seq;
+    snap.period_us=havePrevious ? uint32_t(start-previous) : 0;
+    previous=start;
+    havePrevious=true;
+    snap.drive=gDrive.state;
+    snap.uptime_ms=millis();
+    snap.scan_us=uint32_t(micros()-scanStart);
+    schedule.version=wire::kVersion;
+    schedule.boot=gBootId;
+    schedule.seq=snap.seq;
+    schedule.publishUs=uint32_t(micros()-start);
+    schedule.sweeps=gDrive.completedSweeps();
+    for (unsigned ch=0;ch<2;++ch)
+        schedule.footAgeMs[ch]=snap.nodes[ver002::kJointCount+ch].status==uint8_t(u::NodeStatus::Ok)
+            ? ageMs(snap.uptime_ms,footAt[ch]) : 65535;
+    portENTER_CRITICAL(&gSnapshotLock);
+    gSnapshot=snap;
+    gFeedback=gDrive.feedbackFault;
+    gArmTiming=gDrive.armTiming;
+    gTiming={wire::kVersion,gBootId,snap.seq,gDrive.periodMs,gDrive.peakPeriodMs,
+             gFt.failures,gFt.maxUs,gDrive.stopMs,gDrive.faultDetail,{}};
+    for (unsigned i=0;i<ver002::kJointCount;++i)
+        gTiming.ageMs[i]=ageMs(snap.uptime_ms,sampled[i]);
+    gSchedule=schedule;
+    gHasSample=true;
+    portEXIT_CRITICAL(&gSnapshotLock);
+}
+
 void loop() {
     if (gBusState != u::BusState::Ready) {
         delay(500);
         return;
     }
+    const uint32_t start=micros();
     driveService();
-    static uint32_t seq = 0;
-    static uint32_t previous = 0;
-    static bool havePrevious = false;
-    const uint32_t start = micros();
+    const uint32_t scanStart=micros();
+    wire::Schedule schedule{};
+    schedule.controlUs=uint32_t(scanStart-start);
+    static uint32_t lastPublishedSweep=0;
+    static unsigned firstFoot=0;
+    // Never starve healthy feet under sustained bus load: after two windows
+    // with deferred work, use the original fully serviced poll path once.
+    // This is a scheduling policy, not a changed monitoring/fault threshold.
+    static unsigned partialWindows=0;
+    constexpr auto all=ver002::JointMask((1u<<ver002::kJointCount)-1);
+    if (gDrive.pollMask()==all) {
+        // A complete successful feedback pass (or verified ARM) is now the
+        // publication trigger. Do not emit repeated joint data when step()
+        // returns before its existing minimum interval.
+        if (gDrive.completedSweeps()==lastPublishedSweep) {
+            delay(1);
+            return;
+        }
+        if (partialWindows<2) {
+            wire::Snapshot snap{};
+            uint32_t sampled[ver002::kJointCount]{}, footAt[2]{};
+            const auto window=ver002::pollFootWindow(gFt,firstFoot,
+                [&] { return gDrive.backgroundFits(ver002::kBackgroundReserveMs); },
+                [&] { gDrive.service(); }, clockMs);
+            firstFoot^=1;
+            schedule.footPathUs=uint32_t(micros()-scanStart);
+            schedule.footReads=window.reads;
+            for (unsigned ch=0;ch<2;++ch) {
+                const unsigned i=ver002::kJointCount+ch;
+                const auto& foot=window.feet[ch];
+                if (foot.finished) {
+                    putNode(snap,i,foot.result);
+                    snap.feet[ch]=foot.sample;
+                    footAt[ch]=foot.at;
+                } else {
+                    snap.nodes[i].id=ver002::footId(ch);
+                    snap.nodes[i].status=uint8_t(u::NodeStatus::NotPolled);
+                    snap.nodes[i].raw=u::kNoPosition;
+                    schedule.footDeferred|=uint8_t(1u<<ch);
+                }
+            }
+            // Read the final validated cache AFTER executing the bounded foot
+            // transactions. If a deadline/lease/stop is detected, do not publish
+            // the previous active state or its potentially energized readings.
+            gDrive.service();
+            bool ready=gDrive.pollMask()==all;
+            for (unsigned i=0;i<ver002::kJointCount && ready;++i) {
+                ver002::ProbeResult result(ver002::ProbeStatus::InvalidReply);
+                ready=gDrive.cached(i,result,sampled[i]);
+                if (ready) putNode(snap,i,result);
+            }
+            gDrive.service();
+            if (ready && gDrive.pollMask()==all) {
+                schedule.fast=1;
+                partialWindows=schedule.footDeferred ? partialWindows+1 : 0;
+                lastPublishedSweep=gDrive.completedSweeps();
+                publishSnapshot(snap,start,scanStart,sampled,footAt,schedule);
+                delay(1);
+                return;
+            }
+            // The controller's original deadline and stop/readback paths remain
+            // authoritative. Fall through to real idle/fault feedback, not a replay.
+        }
+    }
+
+    partialWindows=0;
+    // Existing per-node path for idle, partial selection, fault/stop and
+    // periodic full-axis foot fallback. OFF confirmation retains fresh reads.
     wire::Snapshot snap{};
-    snap.version = wire::kVersion;
-    snap.boot_id = gBootId;
-    snap.seq = ++seq;
-    snap.period_us = havePrevious ? uint32_t(start - previous) : 0;
-    previous = start;
-    havePrevious = true;
-    uint32_t sampled[ver002::kJointCount]{};
-    const auto activeMask = gDrive.pollMask();
-    for (size_t i = 0; i < ver002::kNodeCount; ++i) {
-        const auto& node = ver002::kNodes[i];
-        // Safety reads precede telemetry. Check lease and service due steps
-        // between lower-priority transactions, including the two foot reads.
+    uint32_t sampled[ver002::kJointCount]{}, footAt[2]{};
+    const auto activeMask=gDrive.pollMask();
+    schedule.footDeferred=0;
+    const uint32_t legacyScan=micros();
+    for (size_t i=0;i<ver002::kNodeCount;++i) {
+        const auto& node=ver002::kNodes[i];
         ver002::ProbeResult result(ver002::ProbeStatus::InvalidReply);
         if (node.kind==ver002::Kind::Foot) {
-            result=ver002::probeFoot(gFt,node,snap.feet[node.channel],[] { gDrive.step(); });
+            const uint32_t footStart=micros();
+            ++schedule.footReads;
+            result=ver002::probeFoot(gFt,node,snap.feet[node.channel],[&] {
+                ++schedule.footReads;
+                gDrive.step();
+            });
+            footAt[node.channel]=millis();
+            schedule.footPathUs+=uint32_t(micros()-footStart);
         } else if (!gDrive.cached(i,result,sampled[i])) {
             result=ver002::probe(gFt,node);
             sampled[i]=millis();
             gDrive.observeIdle(i,result);
         }
-        const auto status = nodeStatus(result.status);
-        auto& sample = snap.nodes[i];
-        sample.id = node.id;
-        sample.status = static_cast<uint8_t>(status);
-        sample.error = result.error;
-        sample.raw = u::kNoPosition;
-        if (status == u::NodeStatus::Ok && node.kind == ver002::Kind::Servo) {
-            sample.raw = result.rawPosition;
-            sample.goal = result.goal;
-            sample.voltage_dv = result.voltage_dv;
-            sample.current_raw = result.current_raw;
-            sample.speed_raw = result.speed_raw;
-            sample.load_raw = result.load_raw;
-            sample.temp_c = result.temp_c;
-            sample.torque = result.torque;
-            sample.moving = result.moving;
-            sample.servo_status = result.servo_status;
-        }
+        putNode(snap,i,result);
         if (i>=ver002::kJointCount || !(activeMask & (1u<<i))) gDrive.step();
         else gDrive.service();
         yield();
     }
-    snap.drive = gDrive.state;
-    snap.uptime_ms = millis();
-    snap.scan_us = uint32_t(micros() - start);
-    portENTER_CRITICAL(&gSnapshotLock);
-    gSnapshot = snap;
-    gFeedback = gDrive.feedbackFault;
-    gArmTiming = gDrive.armTiming;
-    gTiming={wire::kVersion,gBootId,snap.seq,gDrive.periodMs,gDrive.peakPeriodMs,
-             gFt.failures,gFt.maxUs,gDrive.stopMs,gDrive.faultDetail,{}};
-    for (size_t i=0;i<ver002::kJointCount;++i) {
-        const auto age=uint32_t(snap.uptime_ms-sampled[i]);
-        gTiming.ageMs[i]=age>65535 ? 65535 : uint16_t(age);
+    // Full-axis fallback can service several complete safety passes while
+    // polling feet. Prefer the final verified cache, not the early copy.
+    if (activeMask==all && gDrive.pollMask()==all) {
+        gDrive.service();
+        for (unsigned i=0;i<ver002::kJointCount;++i) {
+            ver002::ProbeResult result(ver002::ProbeStatus::InvalidReply);
+            if (gDrive.cached(i,result,sampled[i])) putNode(snap,i,result);
+        }
     }
-    gHasSample = true;
-    portEXIT_CRITICAL(&gSnapshotLock);
+    lastPublishedSweep=gDrive.completedSweeps();
+    publishSnapshot(snap,start,legacyScan,sampled,footAt,schedule);
     delay(activeMask ? 5 : 50);
 }

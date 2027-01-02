@@ -10,6 +10,7 @@ constexpr uint8_t kVersion = v::kVersion;
 constexpr uint8_t kTiming = 0x23;
 constexpr uint8_t kFeedbackFault = 0x25;
 constexpr uint8_t kArmTiming = 0x26;
+constexpr uint8_t kSchedule = 0x29;
 #pragma pack(push,1)
 struct ArmReport {
     uint8_t version;
@@ -29,7 +30,16 @@ struct Timing {
     uint32_t boot, seq, period, peak, failures, maxTransactionUs, stopMs, faultDetail;
     uint16_t ageMs[ver002::kJointCount];
 };
+// Optional per-snapshot scheduling evidence. Feet age is the CoreS3
+// response completion age, not the ATOMS3 ADC conversion timestamp.
+struct Schedule {
+    uint8_t version;
+    uint32_t boot, seq, controlUs, footPathUs, publishUs, sweeps;
+    uint16_t footAgeMs[2];
+    uint8_t fast, footReads, footDeferred;
+};
 #pragma pack(pop)
+static_assert(sizeof(Schedule)==32, "schedule diagnostic layout");
 static_assert(sizeof(FeedbackFault)==46, "v20 feedback diagnostic layout");
 inline FeedbackFault diagnostic(uint32_t boot,uint32_t seq,const feedback::Detail& detail) {
     // Legacy status 1 conflated both causes. Preserve frame size and the

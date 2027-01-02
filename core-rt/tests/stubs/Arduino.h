@@ -37,7 +37,15 @@ public:
 };
 extern HardwareSerial Serial;
 void neopixelWrite(uint8_t pin, uint8_t red, uint8_t green, uint8_t blue);
+#ifdef VER002_SIMULATED_BUS
+inline bool& timedBus() { static bool enabled=false; return enabled; }
+inline uint64_t& busClockUs() { static uint64_t now=0; return now; }
+inline void advanceBusUs(uint32_t amount) { if (timedBus()) busClockUs()+=amount; }
+#endif
 inline uint32_t millis() {
+#ifdef VER002_SIMULATED_BUS
+    if (timedBus()) return uint32_t(busClockUs()/1000);
+#endif
     static uint32_t now = 0;
 #ifdef VER002_SIMULATED_BUS
     // Multiple clock reads per transaction in the 10-axis loop fixture.
@@ -46,10 +54,27 @@ inline uint32_t millis() {
     return ++now;
 #endif
 }
-inline void delayMicroseconds(unsigned) {}
-inline void delay(unsigned) {}
+inline void delayMicroseconds(unsigned us) {
+#ifdef VER002_SIMULATED_BUS
+    advanceBusUs(us);
+#else
+    (void)us;
+#endif
+}
+inline void delay(unsigned ms) {
+#ifdef VER002_SIMULATED_BUS
+    advanceBusUs(ms*1000);
+#else
+    (void)ms;
+#endif
+}
 inline void yield() {}
-inline uint32_t micros() { return millis() * 1000; }
+inline uint32_t micros() {
+#ifdef VER002_SIMULATED_BUS
+    if (timedBus()) return uint32_t(busClockUs());
+#endif
+    return millis()*1000;
+}
 using portMUX_TYPE = int;
 #define portMUX_INITIALIZER_UNLOCKED 0
 inline void portENTER_CRITICAL(portMUX_TYPE*) {}

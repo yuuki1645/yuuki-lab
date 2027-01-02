@@ -58,6 +58,13 @@ with tempfile.TemporaryDirectory() as tmp:
                             str(root / "core-rt/tests/test_ver002_foot_loop.cpp"),
                             str(root / "core-rt/src/bmi270_waist.cpp"), "-o", str(loop_exe)], check=True)
     subprocess.run([str(loop_exe)], check=True)
+    pid_exe = Path(tmp) / "test_servo_pid_maintenance"
+    subprocess.run(flags + [str(root / "core-rt/tests/test_servo_pid_maintenance.cpp"),
+                            "-o", str(pid_exe)], check=True)
+    subprocess.run([str(pid_exe)], check=True)
+    subprocess.run(flags + ["-c", str(root / "core-rt/src/servo_pid_maintenance/main.cpp"),
+                            "-o", str(Path(tmp) / "pid_maintenance.o")], check=True)
+    print("PASS: maintenance-only P36/P32, 10-axis preflight, readback, failure stop and relock")
     display_exe = Path(tmp) / "test_foot_display"
     subprocess.run(flags + [str(root / "core-rt/src/foot_voltage_test/main.cpp"),
                             str(root / "core-rt/tests/test_foot_display.cpp"),

@@ -17,6 +17,7 @@ static std::vector<unsigned> readIds, readRegs;
 static uint16_t goal = 0, speed = 0, torqueLimit = 0;
 static uint8_t torque = 0, acc = 0;
 static bool allowDrive = false;
+static unsigned configReads=0;
 
 static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
     uint8_t buf[64]; memcpy(buf, tx, n);
@@ -27,6 +28,15 @@ static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
     uint8_t data[32]{}, len = 0, error = 0;
 #ifdef VER002_SIMULATED_BUS
     if (allAxes && node->kind==ver002::Kind::Servo) {
+        if (packet.inst==kFtRead && packet.data[0]==ver002::kConfigStart) {
+            assert(!gDrive.active() && packet.data[1]==ver002::kConfigLength);
+            for (auto t:fullBus.torque) assert(t==0);
+            ++configReads;
+            data[12]=32;
+            advanceBusUs(5600);
+            uart.inject(buf,ftBuild(buf,packet.id,0,data,ver002::kConfigLength));
+            return;
+        }
         const bool feedback=packet.inst==kFtRead && packet.data[0]==kFtRegFeedbackBlock;
         if (feedback) ++safetyReads;
         advanceBusUs(feedback ? 5600 : 2300);
@@ -61,7 +71,12 @@ static void respond(HardwareSerial& uart, const uint8_t* tx, size_t n) {
             assert(len == kFtFeedbackBlockLen);
             put(16,2048);
             data[22] = 120;
+            put(27,2050);
             if (packet.id == 11) { data[0] = torque; put(2,goal); data[1]=acc; put(6,speed); put(8,torqueLimit); }
+        } else if (packet.data[0]==ver002::kConfigStart) {
+            assert(torque==0 && !gDrive.active() && len==ver002::kConfigLength);
+            ++configReads;
+            data[12]=32;
         } else {
             assert(allowDrive && packet.id == 11);
             switch (packet.data[0]) {
@@ -147,6 +162,9 @@ int main() {
     allowDrive = true;
     gInbox.hello(456);
     loop(); // idle clears cancellation from HELLO
+    assert(configReads==1 && gConfigReady==1 && gConfigs[0].bytes[12]==32);
+    assert(gTracking.validMask==1023 && gTracking.goal67[0]==2050);
+    const auto idleConfigReads=configReads;
     wire::ControlRequest arm{};
     arm.version=20; arm.request_id=1; arm.boot_id=gBootId; arm.session=456;
     arm.op=uint8_t(u::Op::Arm); arm.mask=1;
@@ -154,6 +172,7 @@ int main() {
     readIds.clear();
     loop();
     assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Holding) && torque == 1);
+    assert(configReads==idleConfigReads);
     for (unsigned i=0;i<10;++i) assert(gSnapshot.nodes[i].status==uint8_t(u::NodeStatus::Ok));
     assert(gTiming.seq==gSnapshot.seq && gTiming.failures>=2);
     assert(gSnapshot.nodes[10].status == uint8_t(u::NodeStatus::Ok));
@@ -163,6 +182,9 @@ int main() {
     assert(gInbox.accept(arm,gBootId,millis()));
     loop();
     assert(gSnapshot.drive.mode == uint8_t(u::DriveMode::Idle) && torque == 0);
+    for (unsigned i=0;i<12;++i) loop();
+    assert(configReads==10 && gConfigReady==1023);
+    assert(gConfigs[9].ch==9 && gConfigs[9].session==456);
 #ifdef VER002_SIMULATED_BUS
     busClockUs()=uint64_t(millis())*1000;
     timedBus()=true;
@@ -185,6 +207,7 @@ int main() {
     // In a healthy steady window, each new publication requires precisely
     // ten fresh safety reads, no repeated full sweep around either foot.
     const unsigned initialReads=safetyReads;
+    const unsigned initialConfig=configReads;
     const auto initialSeq=gSnapshot.seq;
     uint32_t leaseId=4, minPeriod=0xffffffffu, maxPeriod=0;
     for(unsigned i=0;i<50;++i) {
@@ -210,6 +233,7 @@ int main() {
     }
     assert(gSnapshot.seq-initialSeq>=20);
     assert(safetyReads-initialReads==10*(gSnapshot.seq-initialSeq));
+    assert(configReads==initialConfig);
     fprintf(stderr,"PASS: simulated healthy full-axis snapshot period %lu..%lu us (%lu new snapshots), ten safety reads per published round\n",
             (unsigned long)minPeriod,(unsigned long)maxPeriod,(unsigned long)(gSnapshot.seq-initialSeq));
     for(auto axis:gArmTiming.axis) assert(axis.maxGapMs<125);

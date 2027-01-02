@@ -688,20 +688,23 @@ static void evidenceCases(bool emit=false) {
     Bus f; Drive d(f,guard,ticks);
     d.execute(cmd(Op::Arm,all,46));
     f.raw[7]=2082; now+=50; d.step(); // exactly 34, no pause
-    assert(d.active());
+    assert(d.active() && d.laggingMask()==0);
     f.raw[7]=2083; now+=25; d.step(); // first >34
     const uint32_t start=now;
+    assert(d.laggingMask()==(1u<<7));
     while(uint32_t(now-start)<3975) { now+=25; d.step(); assert(d.active()); }
     now+=25; d.step();
     assert(!d.active()); f.stopped();
     const auto e=d.faultEvidence;
     assert(e.cause==uint8_t(Cause::SustainedLag) && e.lagMs==4000 && e.position==2083);
     assert(e.source==uint8_t(Source::CachedReply) && e.pauseLimit==34);
+    assert(d.faultInternalGoalValid && d.faultInternalGoal==2049 && d.laggingMask()==0);
     d.execute(cmd(Op::Stop));
     d.execute(cmd(Op::Arm,all,47));
     f.response[7]=false; now+=50; d.step();
     assert(d.faultEvidence.eventId==e.eventId+1 && d.faultEvidence.status==1);
     assert(d.faultEvidence.sampleAgeMs==0xffffffffu && d.faultEvidence.source==uint8_t(Source::TriggerReply));
+    assert(!d.faultInternalGoalValid);
     f.response[7]=true; now+=250; d.service(); f.stopped();
 
     // An optional new diagnostic must not delay any pre-existing sweep fields.
@@ -726,12 +729,36 @@ static void evidenceCases(bool emit=false) {
     port.free=2048; port.cap=465;
     assert(tx.sweep(port,snap,timing,&feedback,&schedule,&diag));
     assert(port.bytes.size()==465 && tx.counters().shortWrites==1 && !tx.evidenceAccepted());
+    ServoConfigReport config{}; TrackingReport tracking{};
+    port.free=2047;
+    const auto calls=port.calls;
+    assert(!tx.optional(port,kServoConfig,&config,sizeof(config)) && port.calls==calls);
+    port.free=2048; port.cap=2048;
+    assert(tx.optional(port,kServoConfig,&config,sizeof(config)));
+    assert(tx.optional(port,kTracking,&tracking,sizeof(tracking)));
+    assert(tx.counters().frames[0].attempts==0);
+}
+static void pidFrames() {
+    using namespace transport20;
+    ServoConfigReport cfg{};
+    cfg.version=20; cfg.boot=42; cfg.session=123; cfg.uptime=500; cfg.ch=7;
+    cfg.bytes[12]=32; cfg.bytes[13]=4; cfg.bytes[14]=2;
+    TrackingReport track{};
+    track.version=20; track.boot=42; track.seq=17; track.validMask=1023;
+    track.pausedMask=1u<<7; track.goal67[7]=2084; track.lagAge[7]=250;
+    track.faultCh=255;
+    uint8_t frame[128];
+    auto n=usbBuildFrame(frame,sizeof(frame),kServoConfig,&cfg,sizeof(cfg));
+    assert(n==sizeof(cfg)+kUsbFrameOverhead && fwrite(frame,1,n,stdout)==n);
+    n=usbBuildFrame(frame,sizeof(frame),kTracking,&track,sizeof(track));
+    assert(n==sizeof(track)+kUsbFrameOverhead && fwrite(frame,1,n,stdout)==n);
 }
 int main(int argc,char** argv) {
 #ifdef _WIN32
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    if (argc>1 && !strcmp(argv[1],"--pid")) { pidFrames(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--evidence")) { evidenceCases(true); return 0; }
     if (argc>1 && !strcmp(argv[1],"--schedule")) { scheduleFrame(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--progress")) { txProgressCases(); return 0; }

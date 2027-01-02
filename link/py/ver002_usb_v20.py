@@ -95,6 +95,9 @@ USB_TX = 0x27
 USB_PROGRESS = 0x28
 SCHEDULE = 0x29
 FAULT_EVIDENCE = 0x2a
+SERVO_CONFIG, TRACKING = 0x2b, 0x2c
+CONFIG_STRUCT = struct.Struct("<BIIIBBB31s")
+TRACKING_STRUCT = struct.Struct("<BIIHH20HIBBH")
 EVIDENCE_STRUCT = struct.Struct("<B8I19H15B")
 EVIDENCE_CAUSES = ("original", "goal_mismatch", "hard_following", "goal_mismatch_and_hard_following",
                    "sustained_lag", "hold_range", "feedback_range", "ramp_range", "step_size",
@@ -116,7 +119,7 @@ FEEDBACK_PHASES = ("idle", "preflight", "before_goal", "verify_goal", "refresh",
 TIMING = 0x23
 TIMING_STRUCT = struct.Struct("<B8I10H")
 SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size,
-         USB_TX: TX_STRUCT.size, USB_PROGRESS: PROGRESS_STRUCT.size, SCHEDULE: SCHEDULE_STRUCT.size, ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size, FAULT_EVIDENCE: EVIDENCE_STRUCT.size}
+         USB_TX: TX_STRUCT.size, USB_PROGRESS: PROGRESS_STRUCT.size, SCHEDULE: SCHEDULE_STRUCT.size, ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size, FAULT_EVIDENCE: EVIDENCE_STRUCT.size, SERVO_CONFIG: CONFIG_STRUCT.size, TRACKING: TRACKING_STRUCT.size}
 
 
 class FrameParser(v19.FrameParser):
@@ -309,3 +312,84 @@ def decode_fault_evidence(payload):
                 measurement=measurement, register=None if addr==255 else dict(address=addr, size=size, expected_raw=expected),
                 threshold=dict(follow_counts=follow, pause_counts=pause, stall_ms=stall, deadline_ms=deadline, step_counts=step_limit,
                                range_low_raw=None if low==65535 else low, range_high_raw=None if high==65535 else high))
+
+
+def decode_servo_config(payload):
+    version, boot, session, uptime, ch, status, error, raw = CONFIG_STRUCT.unpack(payload)
+    if (version != VERSION or ch >= 10 or status > 3 or
+            (status == 2) != bool(error) or (status != 0 and any(raw))):
+        raise ValueError("invalid servo config")
+    def word(addr):
+        return int.from_bytes(raw[addr-9:addr-7], "little")
+    def byte(addr):
+        return raw[addr-9]
+    # Preserve uninterpreted bytes even where a firmware/manual variant may
+    # assign a different semantic meaning. No assumption about gain scaling.
+    settings = dict(min_position_raw=word(9), max_position_raw=word(11),
+                    max_temp_raw=byte(13), max_voltage_raw=byte(14),
+                    min_voltage_raw=byte(15), max_torque_raw=word(16),
+                    phase_raw=byte(18), unload_condition_raw=byte(19),
+                    led_condition_raw=byte(20), position_p_raw=byte(21),
+                    position_d_raw=byte(22), position_i_raw=byte(23),
+                    startup_force_raw=byte(24), integral_limit_raw=byte(25),
+                    cw_deadband_raw=byte(26), ccw_deadband_raw=byte(27),
+                    protection_current_raw=word(28), resolution_raw=byte(30),
+                    offset_raw=word(31), mode_raw=byte(33),
+                    overload_hold_raw=byte(34), overload_time_raw=byte(35),
+                    overload_threshold_raw=byte(36), speed_p_raw=byte(37),
+                    current_protection_time_raw=byte(38), speed_i_raw=byte(39)) if status == 0 else None
+    return dict(boot_id=boot, session=session, acquired_uptime_ms=uptime,
+                channel=ch, servo_id=v19.NODES[ch][0],
+                status=("ok","timeout","device_error","invalid_reply")[status],
+                error=error, register_start=9, registers=list(raw) if status == 0 else None,
+                settings=settings)
+
+
+def decode_tracking(payload):
+    version, boot, seq, valid, paused, *rest = TRACKING_STRUCT.unpack(payload)
+    goals, ages = rest[:10], rest[10:20]
+    event, ch, fault_valid, fault_goal = rest[20:]
+    if (version != VERSION or (valid | paused) & ~ALL or
+            any(g and not valid & (1 << i) for i,g in enumerate(goals)) or
+            any(a and not paused & (1 << i) for i,a in enumerate(ages)) or
+            ch not in (*range(10),255) or fault_valid > 1 or
+            (not event and (ch != 255 or fault_valid or fault_goal)) or
+            (fault_valid and ch == 255)):
+        raise ValueError("invalid tracking diagnostics")
+    return dict(boot_id=boot, seq=seq, valid_mask=valid, paused_mask=paused,
+                goals67=goals, lag_ages_ms=ages, fault_event_id=event or None,
+                fault_channel=None if ch == 255 else ch,
+                fault_internal_goal_raw=fault_goal if fault_valid else None)
+
+
+def tracking_rows(diag, sample):
+    """Enrich only the matching snapshot, without changing control/freshness."""
+    drive = sample["drive"]
+    if (diag["paused_mask"] & ~drive["mask"] or
+            (diag["fault_event_id"] is not None and
+             (drive["mode"] != "fault" or drive["fault_ch"] != diag["fault_channel"]))):
+        raise ValueError("inconsistent tracking state")
+    rows = []
+    for ch, node in enumerate(sample["nodes"][:10]):
+        valid = bool(diag["valid_mask"] & (1 << ch))
+        if valid != (node["status"] == "ok"):
+            raise ValueError("inconsistent tracking sample")
+        if not valid:
+            continue
+        pos, goal, internal = node["raw"], node["goal_raw"], diag["goals67"][ch]
+        # ± values are raw sign, not physical torque or normalized PWM.
+        error = goal-pos if 0 <= goal <= 4095 else None
+        inner_error = internal-pos if 0 <= internal <= 4095 else None
+        rows.append(dict(channel=ch, servo_id=node["id"], position_raw=pos,
+                         final_target_raw=drive["targets"][ch],
+                         goal_raw=goal, internal_goal_raw=internal,
+                         position_error_raw=error, position_error_deg=None if error is None else error*360/4096,
+                         internal_error_raw=inner_error,
+                         current_raw=node["current_raw"], current_A=node["amp"],
+                         speed_raw=node["speed_raw"], load_raw=node["load_raw"],
+                         load_magnitude_raw=node["load_raw"] & 0x3ff if node["load_raw"] <= 0x7ff else None,
+                         load_direction_bit=(node["load_raw"] >> 10) & 1 if node["load_raw"] <= 0x7ff else None,
+                         torque=node["torque"], voltage_V=node["volt"],
+                         paused=bool(diag["paused_mask"] & (1 << ch)),
+                         lag_ms=diag["lag_ages_ms"][ch]))
+    return rows

@@ -68,3 +68,14 @@ assert diag["cause"] == "hard_following" and diag["servo_id"] == 23
 assert diag["measurement"]["torque"] == 1 and diag["measurement"]["torque_limit_raw"] == 400
 assert diag["error_raw"] == 92 and diag["threshold"]["follow_counts"] == 91
 print("PASS: first-fault evidence from C++ through CRC to Python")
+
+
+wire = subprocess.check_output([sys.argv[1], "--pid"])
+[(kind, payload), (kind2, payload2)] = v.FrameParser().feed(wire, 0)
+assert kind == v.SERVO_CONFIG and kind2 == v.TRACKING
+cfg = v.decode_servo_config(payload)
+assert cfg["servo_id"] == 23 and cfg["settings"]["position_p_raw"] == 32
+assert cfg["settings"]["position_d_raw"] == 4 and cfg["settings"]["position_i_raw"] == 2
+track = v.decode_tracking(payload2)
+assert track["goals67"][7] == 2084 and track["lag_ages_ms"][7] == 250
+print("PASS: optional configuration and tracking C++/Python wire layouts")

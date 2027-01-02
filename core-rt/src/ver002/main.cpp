@@ -24,6 +24,10 @@ namespace wire = transport20;
 static wire::MeasuredBus gFt;
 static wire::Timing gTiming{};
 static wire::Schedule gSchedule{};
+static wire::TrackingReport gTracking{};
+static wire::ServoConfigReport gConfigs[ver002::kJointCount]{};
+static uint16_t gConfigReady=0;
+static uint32_t gConfigSession=0;
 static feedback::Detail gFeedback{};
 static feedback::FaultEvidence gFaultEvidence{};
 static feedback::ArmTiming gArmTiming{};
@@ -128,6 +132,9 @@ static void usbTask(void*) {
     uint8_t armAttemptsLeft=0, evidenceCopies=0;
     uint32_t lastEvidenceEvent=0, lastEvidenceAt=0;
     bool progressReportPending=false;
+    uint32_t usbSession=0, lastExtraAttempt=0, lastTrackingAt=0, lastTrackingSeq=0, lastTrackingFault=0;
+    uint16_t configSent=0, lastPauseMask=0;
+    bool primaryAccepted=false;
     for (;;) {
         // Bound input work so a noisy host can't starve snapshot transmission.
         for (unsigned i = 0; i < 128 && Serial.available() > 0; ++i) {
@@ -153,6 +160,8 @@ static void usbTask(void*) {
                         active = true;
                         sent = false; // deliver latest complete sweep after HELLO
                         evidenceCopies=0;
+                        usbSession=session; configSent=0; lastTrackingSeq=0;
+                        lastTrackingFault=0; lastPauseMask=0; primaryAccepted=false;
                         lastHeartbeat = now;
                     } else if (ok && active && type == u::kPing) {
                         lastHeartbeat = now;
@@ -178,6 +187,7 @@ static void usbTask(void*) {
             wire::Snapshot snap{};
             wire::Timing timing{};
             wire::Schedule schedule{};
+            wire::TrackingReport tracking{};
             feedback::Detail detail{};
             feedback::FaultEvidence evidence{};
             wire::ArmReport report{};
@@ -187,6 +197,7 @@ static void usbTask(void*) {
             if (hasSample) snap = gSnapshot;
             timing = gTiming;
             schedule = gSchedule;
+            tracking = gTracking;
             detail = gFeedback;
             if (snap.drive.mode==uint8_t(u::DriveMode::Fault)) evidence = gFaultEvidence;
             report.metrics = gArmTiming;
@@ -211,7 +222,8 @@ static void usbTask(void*) {
                 // retry while latched so fault-state diagnostics do not flood USB.
                 const bool sendEvidence=hasEvidence && (evidenceCopies<3 || uint32_t(now-lastEvidenceAt)>=1000);
                 const wire::FaultEvidence extra{wire::kVersion,gBootId,snap.seq,evidence};
-                if (!gTx.sweep(Serial,snap,timing,fault ? &diag : nullptr,&schedule,sendEvidence ? &extra : nullptr)) ++drops;
+                primaryAccepted=gTx.sweep(Serial,snap,timing,fault ? &diag : nullptr,&schedule,sendEvidence ? &extra : nullptr);
+                if (!primaryAccepted) ++drops;
                 else {
                     if (sendEvidence && gTx.evidenceAccepted()) {
                         if (evidenceCopies<3) ++evidenceCopies;
@@ -245,6 +257,32 @@ static void usbTask(void*) {
                     // Separate optional report: preserve the v20 0x27 layout.
                     const auto& progress=gTxProgress.counters();
                     if (sendUsb(wire::kUsbProgress,&progress,sizeof(progress))) progressReportPending=false;
+                } else if (primaryAccepted && hasSample && tracking.seq==lastSeq &&
+                           uint32_t(now-snap.uptime_ms)<u::kHeartbeatTimeoutMs &&
+                           uint32_t(now-lastExtraAttempt)>=250) {
+                    // All mandatory traffic has priority. Tracking is sampled,
+                    // never queued, and only paired with an accepted snapshot.
+                    lastExtraAttempt=now;
+                    const bool driving=snap.drive.mode!=uint8_t(u::DriveMode::Idle);
+                    if (driving && tracking.seq!=lastTrackingSeq &&
+                        (uint32_t(now-lastTrackingAt)>=500 || tracking.pausedMask!=lastPauseMask ||
+                         tracking.faultEvent!=lastTrackingFault)) {
+                        if (gTx.optional(Serial,wire::kTracking,&tracking,sizeof(tracking))) {
+                            lastTrackingSeq=tracking.seq; lastTrackingAt=now;
+                            lastTrackingFault=tracking.faultEvent; lastPauseMask=tracking.pausedMask;
+                        }
+                    } else if (!driving) {
+                        wire::ServoConfigReport cfg{};
+                        bool ready=false;
+                        portENTER_CRITICAL(&gSnapshotLock);
+                        if (gConfigSession==usbSession) for (unsigned ch=0;ch<ver002::kJointCount;++ch)
+                            if ((gConfigReady & ~configSent)&(1u<<ch)) {
+                                cfg=gConfigs[ch]; ready=true; break;
+                            }
+                        portEXIT_CRITICAL(&gSnapshotLock);
+                        if (ready && gTx.optional(Serial,wire::kServoConfig,&cfg,sizeof(cfg)))
+                            configSent|=1u<<cfg.ch;
+                    }
                 }
             }
         }
@@ -277,14 +315,17 @@ void setup() {
         xTaskCreatePinnedToCore(waist::sampleTask, "waist-imu", 4096, &gBootId, 1, nullptr, 0);
 }
 
-static void putNode(wire::Snapshot& snap, unsigned i, const ver002::ProbeResult& result) {
+static void putNode(wire::Snapshot& snap, wire::TrackingReport& tracking, unsigned i, const ver002::ProbeResult& result) {
     const auto& node=ver002::kNodes[i];
     auto& sample=snap.nodes[i];
     sample.id=node.id;
     sample.status=uint8_t(nodeStatus(result.status));
     sample.error=result.error;
     sample.raw=u::kNoPosition;
+    if (i<ver002::kJointCount) { tracking.validMask&=~(1u<<i); tracking.goal67[i]=0; }
     if (result.status==ver002::ProbeStatus::Ok && node.kind==ver002::Kind::Servo) {
+        tracking.validMask|=1u<<i;
+        tracking.goal67[i]=result.internalGoal;
         sample.raw=result.rawPosition;
         sample.goal=result.goal;
         sample.voltage_dv=result.voltage_dv;
@@ -307,7 +348,7 @@ static uint16_t ageMs(uint32_t now,uint32_t at) {
 // task. Only the RS485 owner writes the snapshot. No replay or new USB FIFO.
 static void publishSnapshot(wire::Snapshot& snap, uint32_t start, uint32_t scanStart,
                             const uint32_t (&sampled)[ver002::kJointCount],
-                            const uint32_t (&footAt)[2], wire::Schedule& schedule) {
+                            const uint32_t (&footAt)[2], wire::Schedule& schedule, wire::TrackingReport& tracking) {
     static uint32_t seq=0, previous=0;
     static bool havePrevious=false;
     snap.version=wire::kVersion;
@@ -327,8 +368,21 @@ static void publishSnapshot(wire::Snapshot& snap, uint32_t start, uint32_t scanS
     for (unsigned ch=0;ch<2;++ch)
         schedule.footAgeMs[ch]=snap.nodes[ver002::kJointCount+ch].status==uint8_t(u::NodeStatus::Ok)
             ? ageMs(snap.uptime_ms,footAt[ch]) : 65535;
+    tracking.version=wire::kVersion;
+    tracking.boot=gBootId; tracking.seq=snap.seq;
+    tracking.pausedMask=gDrive.laggingMask();
+    for (unsigned ch=0;ch<ver002::kJointCount;++ch)
+        tracking.lagAge[ch]=gDrive.lagAge(ch,snap.uptime_ms);
+    tracking.faultCh=255;
+    if (snap.drive.mode==uint8_t(u::DriveMode::Fault)) {
+        tracking.faultEvent=gDrive.faultEvidence.eventId;
+        tracking.faultCh=gDrive.faultEvidence.ch;
+        tracking.faultValid=gDrive.faultInternalGoalValid;
+        tracking.faultGoal67=gDrive.faultInternalGoal;
+    }
     portENTER_CRITICAL(&gSnapshotLock);
     gSnapshot=snap;
+    gTracking=tracking;
     gFeedback=gDrive.feedbackFault;
     if (snap.drive.mode==uint8_t(u::DriveMode::Fault)) gFaultEvidence=gDrive.faultEvidence;
     gArmTiming=gDrive.armTiming;
@@ -338,6 +392,37 @@ static void publishSnapshot(wire::Snapshot& snap, uint32_t start, uint32_t scanS
         gTiming.ageMs[i]=ageMs(snap.uptime_ms,sampled[i]);
     gSchedule=schedule;
     gHasSample=true;
+    portEXIT_CRITICAL(&gSnapshotLock);
+}
+
+// Read one configuration block within the existing idle sleep budget only.
+// No torque-enabled, fault, arming, or unconfirmed-OFF read; no write path.
+static void readIdleConfig(const wire::Snapshot& snap) {
+    if (snap.drive.mode!=uint8_t(u::DriveMode::Idle) || snap.drive.unconfirmed) return;
+    for (unsigned ch=0;ch<ver002::kJointCount;++ch)
+        if (snap.nodes[ch].status!=uint8_t(u::NodeStatus::Ok) || snap.nodes[ch].torque!=0) return;
+    uint32_t session;
+    bool allowed;
+    portENTER_CRITICAL(&gControlLock);
+    session=gInbox.session;
+    allowed=gInbox.connected && !gInbox.pending && !gInbox.live && !gInbox.held;
+    portEXIT_CRITICAL(&gControlLock);
+    if (!allowed) return;
+    unsigned ch=0;
+    portENTER_CRITICAL(&gSnapshotLock);
+    if (gConfigSession!=session) { gConfigSession=session; gConfigReady=0; }
+    while (ch<ver002::kJointCount && (gConfigReady&(1u<<ch))) ++ch;
+    portEXIT_CRITICAL(&gSnapshotLock);
+    if (ch==ver002::kJointCount) return;
+    wire::ServoConfigReport cfg{};
+    cfg.version=wire::kVersion; cfg.boot=gBootId; cfg.session=session; cfg.ch=ch;
+    // Packed wire member is copied from an aligned local array.
+    uint8_t bytes[ver002::kConfigLength]{}, error=0;
+    cfg.status=uint8_t(ver002::readServoConfig(static_cast<FtBus&>(gFt),ver002::kNodes[ch],bytes,error));
+    cfg.error=error; cfg.uptime=millis();
+    memcpy(cfg.bytes,bytes,sizeof(bytes));
+    portENTER_CRITICAL(&gSnapshotLock);
+    gConfigs[ch]=cfg; gConfigReady|=1u<<ch;
     portEXIT_CRITICAL(&gSnapshotLock);
 }
 
@@ -368,6 +453,7 @@ void loop() {
         }
         if (partialWindows<2) {
             wire::Snapshot snap{};
+            wire::TrackingReport tracking{};
             uint32_t sampled[ver002::kJointCount]{}, footAt[2]{};
             const auto window=ver002::pollFootWindow(gFt,firstFoot,
                 [&] { return gDrive.backgroundFits(ver002::kBackgroundReserveMs); },
@@ -379,7 +465,7 @@ void loop() {
                 const unsigned i=ver002::kJointCount+ch;
                 const auto& foot=window.feet[ch];
                 if (foot.finished) {
-                    putNode(snap,i,foot.result);
+                    putNode(snap,tracking,i,foot.result);
                     snap.feet[ch]=foot.sample;
                     footAt[ch]=foot.at;
                 } else {
@@ -397,14 +483,14 @@ void loop() {
             for (unsigned i=0;i<ver002::kJointCount && ready;++i) {
                 ver002::ProbeResult result(ver002::ProbeStatus::InvalidReply);
                 ready=gDrive.cached(i,result,sampled[i]);
-                if (ready) putNode(snap,i,result);
+                if (ready) putNode(snap,tracking,i,result);
             }
             gDrive.service();
             if (ready && gDrive.pollMask()==all) {
                 schedule.fast=1;
                 partialWindows=schedule.footDeferred ? partialWindows+1 : 0;
                 lastPublishedSweep=gDrive.completedSweeps();
-                publishSnapshot(snap,start,scanStart,sampled,footAt,schedule);
+                publishSnapshot(snap,start,scanStart,sampled,footAt,schedule,tracking);
                 delay(1);
                 return;
             }
@@ -417,6 +503,7 @@ void loop() {
     // Existing per-node path for idle, partial selection, fault/stop and
     // periodic full-axis foot fallback. OFF confirmation retains fresh reads.
     wire::Snapshot snap{};
+    wire::TrackingReport tracking{};
     uint32_t sampled[ver002::kJointCount]{}, footAt[2]{};
     const auto activeMask=gDrive.pollMask();
     schedule.footDeferred=0;
@@ -438,7 +525,7 @@ void loop() {
             sampled[i]=millis();
             gDrive.observeIdle(i,result);
         }
-        putNode(snap,i,result);
+        putNode(snap,tracking,i,result);
         if (i>=ver002::kJointCount || !(activeMask & (1u<<i))) gDrive.step();
         else gDrive.service();
         yield();
@@ -449,10 +536,14 @@ void loop() {
         gDrive.service();
         for (unsigned i=0;i<ver002::kJointCount;++i) {
             ver002::ProbeResult result(ver002::ProbeStatus::InvalidReply);
-            if (gDrive.cached(i,result,sampled[i])) putNode(snap,i,result);
+            if (gDrive.cached(i,result,sampled[i])) putNode(snap,tracking,i,result);
         }
     }
     lastPublishedSweep=gDrive.completedSweeps();
-    publishSnapshot(snap,start,legacyScan,sampled,footAt,schedule);
-    delay(activeMask ? 5 : 50);
+    publishSnapshot(snap,start,legacyScan,sampled,footAt,schedule,tracking);
+    const uint32_t idleStart=millis();
+    if (!activeMask) readIdleConfig(snap);
+    const uint32_t used=millis()-idleStart;
+    const uint32_t budget=activeMask ? 5 : 50;
+    if (used<budget) delay(budget-used);
 }

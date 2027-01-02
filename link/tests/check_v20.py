@@ -59,3 +59,12 @@ assert v.decode_schedule(frames[-1][1]) == dict(
     publish_us=70000, completed_sweeps=5, fast=True, foot_reads=3,
     foot_deferred_mask=2, foot_age_ms=[5, None])
 print("PASS: optional scheduling diagnostics with unchanged USB pressure budget")
+
+wire = subprocess.check_output([sys.argv[1], "--evidence"])
+[(kind, payload)] = v.FrameParser().feed(wire, 0)
+assert kind == v.FAULT_EVIDENCE
+diag = v.decode_fault_evidence(payload)
+assert diag["cause"] == "hard_following" and diag["servo_id"] == 23
+assert diag["measurement"]["torque"] == 1 and diag["measurement"]["torque_limit_raw"] == 250
+assert diag["error_raw"] == 92 and diag["threshold"]["follow_counts"] == 91
+print("PASS: first-fault evidence from C++ through CRC to Python")

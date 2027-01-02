@@ -630,17 +630,91 @@ static void txProgressCases() {
     assert(n==sizeof(frame) && fwrite(frame,1,n,stdout)==n);
 }
 
+static void evidenceCases(bool emit=false) {
+    using feedback::Cause;
+    using feedback::Source;
+    using namespace transport20;
+    for(unsigned kind=1;kind<=3;++kind) {
+        Bus f; Drive d(f,guard,ticks);
+        d.execute(cmd(Op::Arm,all,45));
+        const auto writes=f.writes.size();
+        f.raw[7]=2139; now+=50; d.step(); // exactly 91, not hard fault
+        assert(d.active() && f.writes.size()==writes);
+        f.raw[7]=kind==1 ? 2048 : 2140;
+        if (kind!=2) f.goal[7]=2049;
+        now+=50; d.step();
+        assert(!d.active()); f.stopped();
+        const auto e=d.faultEvidence;
+        assert(d.state.fault==uint8_t(ver002_usb::Fault::Following));
+        assert(e.cause==kind && e.ch==7 && e.requestId==45);
+        assert(e.position==f.raw[7] && e.commanded==2048 && e.target==2048);
+        assert(e.torque==1 && e.limit==250 && e.offMask==all && e.followLimit==91);
+        assert(e.source==uint8_t(Source::TriggerReply) && e.sampleAgeMs==0);
+        assert(d.state.targets[7]==65535 && f.writes.size()==writes+10);
+        if(emit && kind==2) {
+            FaultEvidence wire{20,42,17,e};
+            uint8_t frame[sizeof(wire)+kUsbFrameOverhead];
+            auto n=usbBuildFrame(frame,sizeof(frame),kFaultEvidence,&wire,sizeof(wire));
+            assert(n==sizeof(frame) && fwrite(frame,1,n,stdout)==n);
+        }
+        now+=250; d.service();
+        assert(d.faultEvidence.eventId==e.eventId && d.faultEvidence.torque==1);
+    }
+    Bus f; Drive d(f,guard,ticks);
+    d.execute(cmd(Op::Arm,all,46));
+    f.raw[7]=2082; now+=50; d.step(); // exactly 34, no pause
+    assert(d.active());
+    f.raw[7]=2083; now+=25; d.step(); // first >34
+    const uint32_t start=now;
+    while(uint32_t(now-start)<3975) { now+=25; d.step(); assert(d.active()); }
+    now+=25; d.step();
+    assert(!d.active()); f.stopped();
+    const auto e=d.faultEvidence;
+    assert(e.cause==uint8_t(Cause::SustainedLag) && e.lagMs==4000 && e.position==2083);
+    assert(e.source==uint8_t(Source::CachedReply) && e.pauseLimit==34);
+    d.execute(cmd(Op::Stop));
+    d.execute(cmd(Op::Arm,all,47));
+    f.response[7]=false; now+=50; d.step();
+    assert(d.faultEvidence.eventId==e.eventId+1 && d.faultEvidence.status==1);
+    assert(d.faultEvidence.sampleAgeMs==0xffffffffu && d.faultEvidence.source==uint8_t(Source::TriggerReply));
+    f.response[7]=true; now+=250; d.service(); f.stopped();
+
+    // An optional new diagnostic must not delay any pre-existing sweep fields.
+    struct Port {
+        int free=2048;
+        size_t cap=2048, calls=0;
+        std::vector<uint8_t> bytes;
+        int availableForWrite() { return free; }
+        size_t write(const uint8_t* p,size_t n) {
+            ++calls; if(n>cap) n=cap; bytes.assign(p,p+n); return n;
+        }
+    } port;
+    UsbTx tx; tx.begin(2048);
+    Snapshot snap{}; Timing timing{}; FeedbackFault feedback{}; Schedule schedule{};
+    FaultEvidence diag{20,42,17,e};
+    assert(tx.sweep(port,snap,timing,&feedback,&schedule,&diag));
+    assert(port.calls==1 && port.bytes.size()==465+sizeof(diag)+kUsbFrameOverhead && tx.evidenceAccepted());
+    port.free=2048-(608-465);
+    assert(tx.sweep(port,snap,timing,&feedback,&schedule,&diag));
+    assert(port.calls==2 && port.bytes.size()==465 && !tx.evidenceAccepted());
+    assert(tx.counters().frames[1].refused==0);
+    port.free=2048; port.cap=465;
+    assert(tx.sweep(port,snap,timing,&feedback,&schedule,&diag));
+    assert(port.bytes.size()==465 && tx.counters().shortWrites==1 && !tx.evidenceAccepted());
+}
 int main(int argc,char** argv) {
 #ifdef _WIN32
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    if (argc>1 && !strcmp(argv[1],"--evidence")) { evidenceCases(true); return 0; }
     if (argc>1 && !strcmp(argv[1],"--schedule")) { scheduleFrame(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--progress")) { txProgressCases(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--tx")) { txCases(); return 0; }
     if (argc>1) { diagnosticFrame(); return 0; }
     commissionCases();
     feedbackCases();
+    evidenceCases();
     namespace usb = ver002_usb;
     const auto hello = [](uint8_t type, const void* data, size_t bytes) {
         assert(type==usb::kHello && bytes==sizeof(usb::Hello));

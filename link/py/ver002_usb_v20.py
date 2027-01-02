@@ -94,6 +94,12 @@ JOINT_CONTROL = 16
 USB_TX = 0x27
 USB_PROGRESS = 0x28
 SCHEDULE = 0x29
+FAULT_EVIDENCE = 0x2a
+EVIDENCE_STRUCT = struct.Struct("<B8I19H15B")
+EVIDENCE_CAUSES = ("original", "goal_mismatch", "hard_following", "goal_mismatch_and_hard_following",
+                   "sustained_lag", "hold_range", "feedback_range", "ramp_range", "step_size",
+                   "deadline", "not_stationary", "register_read", "register_write",
+                   "settings_readback", "off_readback")
 SCHEDULE_STRUCT = struct.Struct("<B6I2H3B")
 PROGRESS_STRUCT = struct.Struct("<B4IH2B")
 TX_GROUPS = ("control", "snapshot", "timing", "feedback", "arm", "imu", "usb_tx")
@@ -110,7 +116,7 @@ FEEDBACK_PHASES = ("idle", "preflight", "before_goal", "verify_goal", "refresh",
 TIMING = 0x23
 TIMING_STRUCT = struct.Struct("<B8I10H")
 SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size,
-         USB_TX: TX_STRUCT.size, USB_PROGRESS: PROGRESS_STRUCT.size, SCHEDULE: SCHEDULE_STRUCT.size, ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size}
+         USB_TX: TX_STRUCT.size, USB_PROGRESS: PROGRESS_STRUCT.size, SCHEDULE: SCHEDULE_STRUCT.size, ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size, FAULT_EVIDENCE: EVIDENCE_STRUCT.size}
 
 
 class FrameParser(v19.FrameParser):
@@ -242,3 +248,64 @@ def decode_feedback_fault(payload):
                 threshold=dict(voltage_min_v=min_dv/10, voltage_max_v=max_dv/10,
                                temperature_max_c=max_temp, current_raw_max=max_current,
                                current_a_max=round(max_current*.0065, 4)))
+
+def decode_fault_evidence(payload):
+    """Independent, optional first-fault evidence. No inference from post-OFF values."""
+    (version, boot, seq, event, request, at, age, lag, value, mask, off_mask,
+     target, commanded, position, goal, speed, load, current, limit, follow, pause,
+     stall, deadline, low, high, expected, setting_speed, step_limit, ch, fault, cause, phase, source, status,
+     error, torque, dv, temp, servo_status, moving, addr, size, acc) = EVIDENCE_STRUCT.unpack(payload)
+    if (version != VERSION or event == 0 or ch not in (*range(10), 255)
+            or not 0 < fault < 13 or cause >= len(EVIDENCE_CAUSES) or phase >= len(FEEDBACK_PHASES)
+            or source > 2 or status > 3 or mask & ~ALL or off_mask & ~ALL
+            or (ch == 255 and source) or (source == 0 and age != 0xffffffff)
+            or (source and status == 0 and position > 4095)
+            or (source == 2 and age == 0xffffffff)
+            or (source and status != 0 and age != 0xffffffff)
+            or any(x != 65535 and x > 4095 for x in (target, commanded, low, high))
+            or ((low == 65535) != (high == 65535)) or low > high
+            or size not in (0, 1, 2) or (addr == 255) != (size == 0)
+            or not 0 < pause < follow or not stall or not deadline or not step_limit):
+        raise ValueError("invalid fault evidence")
+    name = EVIDENCE_CAUSES[cause]
+    if ((1 <= cause <= 4 and (FAULTS[fault] != "following" or ch == 255 or
+                              source == 0 or status != 0 or commanded == 65535))
+            or (cause == 4 and (source != 2 or lag < stall or lag == 0xffffffff))
+            or (cause in (5,6,7,8) and FAULTS[fault] != name)
+            or (cause == 9 and FAULTS[fault] not in ("timeout", "feedback"))
+            or (cause == 10 and FAULTS[fault] != "not_stationary")
+            or (cause >= 11 and FAULTS[fault] != "register")):
+        raise ValueError("inconsistent fault evidence")
+    def deg(raw):
+        return (raw-2048)*360/4096 if raw <= 4095 else None
+    measurement = None
+    if source and status == 0:
+        measurement = dict(position_raw=position, position_deg=deg(position), goal_raw=goal,
+                           goal_deg=deg(goal), speed_raw=speed, load_raw=load,
+                           current_raw=current, current_a=round(current*.0065,4),
+                           voltage_v=dv/10, temperature_c=temp, torque=torque,
+                           servo_status=servo_status, moving=moving, torque_limit_raw=limit,
+                           acceleration_raw=acc, setting_speed_raw=setting_speed)
+    error_raw = position-commanded if measurement is not None and commanded <= 4095 else None
+    if cause in (1, 2, 3, 4):
+        mismatch, hard = goal != commanded, abs(error_raw) > follow
+        if ((cause == 1 and (not mismatch or hard)) or (cause == 2 and (mismatch or not hard))
+                or (cause == 3 and not (mismatch and hard))
+                or (cause == 4 and (mismatch or hard or abs(error_raw) <= pause))):
+            raise ValueError("inconsistent following evidence")
+    return dict(event="fault_evidence", boot_id=boot, seq=seq, event_id=event,
+                request_id=request, detected_uptime_ms=at, fault=FAULTS[fault], cause=name,
+                channel=None if ch==255 else ch, servo_id=None if ch==255 else v19.NODES[ch][0],
+                joint=None if ch==255 else v19.NODES[ch][3], phase=FEEDBACK_PHASES[phase],
+                measurement_source=("none","trigger_reply","cached_reply")[source],
+                probe_status=v19.STATUSES[status] if source else None,
+                device_error=error if source else None,
+                sample_age_ms=None if age==0xffffffff else age,
+                lag_ms=None if lag==0xffffffff else lag, value_raw=value,
+                selected_mask=mask, off_required_mask=off_mask, action="torque_off",
+                target_raw=None if target==65535 else target, target_deg=deg(target),
+                commanded_raw=None if commanded==65535 else commanded, commanded_deg=deg(commanded),
+                error_raw=error_raw, error_deg=None if error_raw is None else error_raw*360/4096,
+                measurement=measurement, register=None if addr==255 else dict(address=addr, size=size, expected_raw=expected),
+                threshold=dict(follow_counts=follow, pause_counts=pause, stall_ms=stall, deadline_ms=deadline, step_counts=step_limit,
+                               range_low_raw=None if low==65535 else low, range_high_raw=None if high==65535 else high))

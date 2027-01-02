@@ -11,6 +11,7 @@ constexpr uint8_t kTiming = 0x23;
 constexpr uint8_t kFeedbackFault = 0x25;
 constexpr uint8_t kArmTiming = 0x26;
 constexpr uint8_t kSchedule = 0x29;
+constexpr uint8_t kFaultEvidence = 0x2a;
 #pragma pack(push,1)
 struct ArmReport {
     uint8_t version;
@@ -25,6 +26,12 @@ struct FeedbackFault {
     uint8_t minDv, maxDv, maxTemp;
     uint16_t maxCurrent;
 };
+struct FaultEvidence {
+    uint8_t version;
+    uint32_t boot, seq;
+    feedback::FaultEvidence detail;
+};
+static_assert(sizeof(FaultEvidence)==86, "fault evidence layout");
 struct Timing {
     uint8_t version;
     uint32_t boot, seq, period, peak, failures, maxTransactionUs, stopMs, faultDetail;

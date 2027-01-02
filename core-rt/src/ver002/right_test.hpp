@@ -38,6 +38,7 @@ struct RightProfile {
     using Mask = uint8_t;
     static constexpr bool protective = false;
     static constexpr unsigned count = 5;
+    static constexpr uint16_t torqueLimit = kTorque;
     static constexpr uint32_t deadlineMs = 0;
     static bool validRequest(const Request& r) { return r.version==u::kVersion; }
     static bool allowed(Mask m) { return selection(m); }
@@ -491,12 +492,12 @@ private:
                 // Only the current ARM's preflight is eligible. Every changed
                 // field needs a WRITE ACK. Always verify all three before goal.
                 const auto cfg=cache_[ch].settings;
-                if ((cfg.limit!=kTorque && !write(ch,kFtRegTorqueLimit,kTorque,2)) ||
+                if ((cfg.limit!=Profile::torqueLimit && !write(ch,kFtRegTorqueLimit,Profile::torqueLimit,2)) ||
                     (cfg.acceleration!=kAcc && !write(ch,kFtRegAcc,kAcc,1)) ||
                     (cfg.speed!=kSpeed && !write(ch,kFtRegSpeed,kSpeed,2))) {
                     fail(guard_()?u::Fault::Register:u::Fault::Lease,ch,0,feedback::Cause::RegisterWrite,nullptr,feedback::Phase::BeforeGoal); return;
                 }
-            } else if(!write(ch,kFtRegTorqueLimit,kTorque,2) || !reg(ch,kFtRegTorqueLimit,kTorque,2) ||
+            } else if(!write(ch,kFtRegTorqueLimit,Profile::torqueLimit,2) || !reg(ch,kFtRegTorqueLimit,Profile::torqueLimit,2) ||
                !write(ch,kFtRegAcc,kAcc,1) || !reg(ch,kFtRegAcc,kAcc,1) ||
                !write(ch,kFtRegSpeed,kSpeed,2) || !reg(ch,kFtRegSpeed,kSpeed,2)) {
                 fail(guard_()?u::Fault::Register:u::Fault::Lease,ch); return;
@@ -510,7 +511,7 @@ private:
                 axis.speed=p.settings.speed;
                 axis.limit=p.settings.limit;
                 armTiming.readbackMask |= 1u<<ch;
-                if (axis.limit!=kTorque || axis.acceleration!=kAcc || axis.speed!=kSpeed) {
+                if (axis.limit!=Profile::torqueLimit || axis.acceleration!=kAcc || axis.speed!=kSpeed) {
                     fail(u::Fault::Register,ch,0,feedback::Cause::SettingsReadback,&p,feedback::Phase::BeforeGoal); return;
                 }
                 if (expired(mask & ((1u<<ch)-1))) return;

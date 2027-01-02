@@ -29,7 +29,7 @@ assert arm_kind == v.ARM_TIMING
 arm = v.decode_arm_timing(arm_payload)
 assert arm["arm_transactions"] == 80 and arm["setting_writes"] == 30
 assert arm["completed"] and arm["arm_request_id"] == 45 and arm["deadline_ms"] == 125
-assert arm["axes"][7]["settings_raw"] == dict(acceleration=1, speed=69, torque_limit=250)
+assert arm["axes"][7]["settings_raw"] == dict(acceleration=1, speed=69, torque_limit=400)
 
 wire = subprocess.check_output([sys.argv[1], "--tx"])
 frames = v.FrameParser().feed(wire, 0)
@@ -65,6 +65,6 @@ wire = subprocess.check_output([sys.argv[1], "--evidence"])
 assert kind == v.FAULT_EVIDENCE
 diag = v.decode_fault_evidence(payload)
 assert diag["cause"] == "hard_following" and diag["servo_id"] == 23
-assert diag["measurement"]["torque"] == 1 and diag["measurement"]["torque_limit_raw"] == 250
+assert diag["measurement"]["torque"] == 1 and diag["measurement"]["torque_limit_raw"] == 400
 assert diag["error_raw"] == 92 and diag["threshold"]["follow_counts"] == 91
 print("PASS: first-fault evidence from C++ through CRC to Python")

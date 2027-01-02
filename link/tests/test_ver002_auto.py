@@ -47,6 +47,11 @@ class Capture(unittest.TestCase):
         self.s.tick()
         self.s.feed(sample(2, self.s.next_id, 1023))
 
+    def test_current_context_records_torque_setting(self):
+        self.start()
+        context = read_json(self.finish() / "context.json")
+        self.assertEqual(context["controls"]["torque_limit_raw"], 400)
+
     def test_previous_split_hello_records_previous_limits_only(self):
         from test_ver002_v20 import encode_frame
         self.a = AutoRecorder(self.root)
@@ -58,6 +63,7 @@ class Capture(unittest.TestCase):
         self.assertFalse(self.s.can_drive)
         context = read_json(self.finish() / "context.json")
         self.assertEqual(context["limits_profile"], "previous_split")
+        self.assertEqual(context["controls"]["torque_limit_raw"], 250)
         self.assertEqual(context["joints"][3]["command_deg"], [-20,90])
         self.assertEqual(context["joints"][3]["hold_deg"], [-20,90])
 

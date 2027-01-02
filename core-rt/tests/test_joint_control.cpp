@@ -41,6 +41,7 @@ static void masks() {
         assert(d.active() && d.pollMask()==m);
         for(unsigned i=0;i<10;++i) {
             assert(f.torque[i]==((m>>i)&1));
+            assert(f.limit[i]==(f.torque[i] ? 400 : 0));
             assert(d.state.targets[i]==(f.torque[i]?2048:0xffff));
         }
         d.execute(cmd(Op::Plus));
@@ -432,7 +433,7 @@ struct CommissionBus : Bus {
     }
     void preset() {
         for (unsigned ch=0;ch<10;++ch) {
-            limit[ch]=right_test::kTorque; speed[ch]=right_test::kSpeed; acc[ch]=right_test::kAcc;
+            limit[ch]=joint_control::Profile::torqueLimit; speed[ch]=right_test::kSpeed; acc[ch]=right_test::kAcc;
         }
     }
 };
@@ -449,7 +450,7 @@ static void commissionCases() {
         auto a=d.armTiming;
         assert(d.active() && a.completed && a.readbackMask==all && a.transactions==f.calls);
         assert(a.writes==(warm ? 0 : 30) && a.transactions==50+a.writes+a.refreshes);
-        assert(a.durationMs==now && a.deadlineMs==125 && a.axis[7].limit==250);
+        assert(a.durationMs==now && a.deadlineMs==125 && a.axis[7].limit==400);
         if (delay==27 && !jitter)
             fprintf(stderr,"ARM warm=%u calls=%u refresh=%u time=%ums\n",warm,f.calls,a.refreshes,now);
         unsigned oldest=0;
@@ -466,6 +467,30 @@ static void commissionCases() {
         f.speed[7]=0; f.writes.clear();
         d.execute(cmd(Op::Arm,all,2));
         assert(d.active() && d.armTiming.writes==1 && f.speed[7]==69);
+        d.execute(cmd(Op::Stop)); f.stopped();
+    }
+    // Upgrade from a previous 25% setup: only the torque limit needs writing.
+    // Confirm all ten readbacks and no setting writes on the subsequent ARM.
+    {
+        now=0;
+        CommissionBus f; f.preset();
+        for(auto& limit:f.limit) limit=250;
+        CommissionDrive d(f,guard,ticks);
+        d.execute(cmd(Op::Arm,all));
+        assert(d.active() && d.armTiming.completed && d.armTiming.readbackMask==all);
+        assert(d.armTiming.writes==10);
+        for(unsigned ch=0;ch<10;++ch) {
+            assert(f.limit[ch]==400 && d.armTiming.axis[ch].limit==400);
+            assert(f.speed[ch]==69 && f.acc[ch]==1);
+        }
+        unsigned limitWrites=0;
+        for(auto w:f.writes) if(w.addr==kFtRegTorqueLimit) {
+            assert(w.value==400); ++limitWrites;
+        }
+        assert(limitWrites==10);
+        d.execute(cmd(Op::Stop)); f.stopped();
+        d.execute(cmd(Op::Arm,all,2));
+        assert(d.active() && d.armTiming.writes==0);
         d.execute(cmd(Op::Stop)); f.stopped();
     }
     for (unsigned fault:{1u,6u,7u,8u,9u,41u,46u,48u}) {
@@ -648,7 +673,7 @@ static void evidenceCases(bool emit=false) {
         assert(d.state.fault==uint8_t(ver002_usb::Fault::Following));
         assert(e.cause==kind && e.ch==7 && e.requestId==45);
         assert(e.position==f.raw[7] && e.commanded==2048 && e.target==2048);
-        assert(e.torque==1 && e.limit==250 && e.offMask==all && e.followLimit==91);
+        assert(e.torque==1 && e.limit==400 && e.offMask==all && e.followLimit==91);
         assert(e.source==uint8_t(Source::TriggerReply) && e.sampleAgeMs==0);
         assert(d.state.targets[7]==65535 && f.writes.size()==writes+10);
         if(emit && kind==2) {

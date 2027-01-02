@@ -134,6 +134,16 @@ public:
         }
     }
     uint32_t periodMs=0, peakPeriodMs=0;
+    // Only advances after all selected feedback has passed the existing checks
+    // (including ARM verification). The telemetry producer never renews readAt_.
+    uint32_t completedSweeps() const { return completedSweeps_; }
+    bool backgroundFits(uint32_t reserveMs) const {
+        if (!Profile::deadlineMs || !active() || !state.mask) return false;
+        const uint32_t now=clock_();
+        const unsigned ch=oldest(state.mask,now);
+        const uint32_t age=now-readAt_[ch];
+        return age<Profile::deadlineMs && reserveMs<Profile::deadlineMs-age;
+    }
     uint32_t stopMs=0xffffffffu;
     void stopRequested(uint32_t at) {
         if (!stopping_ && active()) {
@@ -288,6 +298,7 @@ public:
         // speed flag. Residual angle remains visible; sustained >3deg lag
         // still stops, as do communication, current and temperature faults.
         if (!protectiveHold()) state.mode=uint8_t(moving ? u::DriveMode::Moving : u::DriveMode::Holding);
+        ++completedSweeps_;
     }
 private:
     Bus& bus_;
@@ -295,7 +306,7 @@ private:
     Clock clock_;
     uint16_t goal_[count]{};
     double position_[count]{}, velocity_[count]{};
-    uint32_t lastOff_=0,lastStep_=0,lagSince_[count]{};
+    uint32_t lastOff_=0,lastStep_=0,lagSince_[count]{},completedSweeps_=0;
     bool lagging_[count]{};
     int guardStatus() { return int(guard_()); }
     void protect() {
@@ -502,6 +513,7 @@ private:
         energized_=state.unconfirmed; state.unconfirmed=0;
         state.mode=uint8_t(u::DriveMode::Holding); lastStep_=clock_();
         finishArm(true);
+        ++completedSweeps_;
     }
     Mask energized_=0;
     void fail(u::Fault reason,unsigned ch=255,uint32_t detail=0) {

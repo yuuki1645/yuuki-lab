@@ -93,6 +93,8 @@ BASE_CAPS = v19.FULL_FEEDBACK | v19.FOOT_FEEDBACK
 JOINT_CONTROL = 16
 USB_TX = 0x27
 USB_PROGRESS = 0x28
+SCHEDULE = 0x29
+SCHEDULE_STRUCT = struct.Struct("<B6I2H3B")
 PROGRESS_STRUCT = struct.Struct("<B4IH2B")
 TX_GROUPS = ("control", "snapshot", "timing", "feedback", "arm", "imu", "usb_tx")
 TX_STRUCT = struct.Struct("<B5I2H" + "3I"*len(TX_GROUPS))
@@ -108,7 +110,7 @@ FEEDBACK_PHASES = ("idle", "preflight", "before_goal", "verify_goal", "refresh",
 TIMING = 0x23
 TIMING_STRUCT = struct.Struct("<B8I10H")
 SIZES = {**v19.RESPONSE_SIZES, v19.SNAPSHOT: SNAP_SIZE, TIMING: TIMING_STRUCT.size,
-         USB_TX: TX_STRUCT.size, USB_PROGRESS: PROGRESS_STRUCT.size, ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size}
+         USB_TX: TX_STRUCT.size, USB_PROGRESS: PROGRESS_STRUCT.size, SCHEDULE: SCHEDULE_STRUCT.size, ARM_TIMING: ARM_STRUCT.size, imu.FRAME: imu.BATCH.size, FEEDBACK_FAULT: FEEDBACK_STRUCT.size}
 
 
 class FrameParser(v19.FrameParser):
@@ -145,6 +147,16 @@ def decode_ack(payload):
 def decode_snapshot(payload, *, legacy=False, previous_limits=False):
     return v19.decode_samples(payload, VERSION, DRIVE_STRUCT.size,
                               lambda data: decode_drive(data, legacy=legacy, previous_limits=previous_limits))
+
+
+def decode_schedule(payload):
+    version, boot, seq, control, foot, publish, sweeps, right, left, fast, reads, deferred = SCHEDULE_STRUCT.unpack(payload)
+    if version != VERSION or fast > 1 or deferred > 3 or reads > 8 or (not fast and deferred):
+        raise ValueError("invalid schedule diagnostic")
+    return dict(boot_id=boot, seq=seq, control_us=control, foot_path_us=foot,
+                publish_us=publish, completed_sweeps=sweeps, fast=bool(fast),
+                foot_reads=reads, foot_deferred_mask=deferred,
+                foot_age_ms=[None if age == 65535 else age for age in (right, left)])
 
 
 def decode_timing(payload):

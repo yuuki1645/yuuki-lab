@@ -50,3 +50,12 @@ progress = v.decode_usb_progress(payload)
 assert progress == dict(boot_id=42, kicks=3, stalls=3, max_stall_ms=20,
                         pending_bytes=373, usb_init_core=0, loop_core=1)
 print("PASS: bounded USB re-drive, drain detection and wraparound through v20 parser")
+
+wire = subprocess.check_output([sys.argv[1], "--schedule"])
+frames = v.FrameParser().feed(wire, 0)
+assert [kind for kind, _ in frames] == [v.v19.SNAPSHOT, v.TIMING, v.SCHEDULE]
+assert v.decode_schedule(frames[-1][1]) == dict(
+    boot_id=42, seq=17, control_us=58000, foot_path_us=12000,
+    publish_us=70000, completed_sweeps=5, fast=True, foot_reads=3,
+    foot_deferred_mask=2, foot_age_ms=[5, None])
+print("PASS: optional scheduling diagnostics with unchanged USB pressure budget")

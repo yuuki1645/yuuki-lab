@@ -1,4 +1,4 @@
-import type { M5Frame, M5EventSnapshot } from "./types";
+import type { M5Frame, M5EventSnapshot, M5FootSample } from "./types";
 /** v19/v20 bridge event. Assembly convention: 2048 = 0°, increasing = URDF positive. */
 export type Ver002Node = {
   id: number;
@@ -52,6 +52,36 @@ export type LiveFeet = {
   "sim_left" | "sim_right" | "sim_total" | "sim_left_pct" |
   "left_diff" | "right_diff" | "total_diff" | "left_pct_diff", number | null>>;
 
+export type CompareJoint = {
+  id: number; real_deg: number | null; real_goal_deg: number | null;
+  sim_deg: number | null; sim_goal_deg: number | null; volt: number | null; amp: number | null;
+};
+export type LiveComparison = {
+  connection: number; generation: number; revision: number; sim_seq: number;
+  real_seq: number; aligned_ms: number; age_ms: number; lag_ms: number;
+  status: "follow" | "reference";
+  joints: CompareJoint[];
+  soles: Record<"left" | "right", {real: M5FootSample | null; sim: M5FootSample | null}>;
+};
+export type ComparisonHistory = {key: string; samples: (LiveComparison | null)[]};
+export const emptyComparisonHistory = (): ComparisonHistory => ({key: "", samples: []});
+
+export function appendComparisonHistory(prev: ComparisonHistory, state: Ver002State): ComparisonHistory {
+  if (!state.streaming || !state.sim_sync?.enabled || ["off", "disconnected", "connecting"].includes(state.sim_sync.state)) return emptyComparisonHistory();
+  if (prev.key && !prev.key.startsWith(state.session + ":")) prev = emptyComparisonHistory();
+  const p = state.sim_sync.comparison;
+  const last = prev.samples[prev.samples.length - 1];
+  if (!p || p.age_ms >= 500 || p.lag_ms < 0 || p.lag_ms > 150) {
+    return last ? {...prev, samples: [...prev.samples, null].slice(-160)} : prev;
+  }
+  const key = [state.session, p.connection, p.generation, p.revision, p.status].join(":");
+  if (key !== prev.key) return {key, samples: [p]};
+  const prior = last ?? [...prev.samples].reverse().find(x => x !== null);
+  if (prior && (p.sim_seq <= prior.sim_seq || p.aligned_ms <= prior.aligned_ms)) return prev;
+  const gap = last && p.aligned_ms - last.aligned_ms > 500;
+  return {key, samples: [...prev.samples, ...(gap ? [null] : []), p].slice(-160)};
+}
+
 export type SimDetail = {
   age_ns?: number; limit_ns?: number; stage?: "bridge" | "isaac";
   waist?: "level" | "raw" | "calibrated"; command_id?: string; pose_held?: boolean;
@@ -76,6 +106,7 @@ export type Ver002State = {
   imu_error?: string | null;
   sim_sync?: SimDetail & {
     feet?: LiveFeet;
+    comparison?: LiveComparison | null;
     result?: (SimDetail & {action: SimAction; state: string}) | null;
     enabled: boolean; state: string; reason?: string | null; mode: SimAction; applied?: string;
     rtt_ms?: number; offset_ms?: number; sim_seq?: number; rtf?: number | null;

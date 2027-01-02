@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { RightLegSchematic } from "./RightLegSchematic";
 import { JointTripleBar } from "./JointTripleBar";
 import { FootComparison } from "./FootComparison";
-import type { LiveFeet } from "./ver002Types";
+import type { LiveFeet, LiveComparison } from "./ver002Types";
 import { RightFootSole } from "./RightFootSole";
 import { PolicyObservePanel } from "./PolicyObservePanel";
 import { StickCommandPad } from "./StickCommandPad";
@@ -19,6 +19,7 @@ import {
   type LegBarKey,
   type LegPlotKey,
 } from "./rightLeg";
+import { servoId } from "./jointControlRules";
 import { CycleSweep } from "./CycleSweep";
 import type { M5Cmd, M5Frame, M5HistoryPoint } from "./types";
 
@@ -28,6 +29,8 @@ type Props = {
   history: M5HistoryPoint[];
   send: (cmd: M5Cmd) => void;
   liveFeet?: LiveFeet;
+  comparison?: LiveComparison | null;
+  comparisonHistory?: (LiveComparison | null)[];
   physical?: boolean;
   physicalControl?: {mask: number; targets: Array<number | null>; onTarget: (ch:number,deg:number)=>void};
   /** 再生中は記録の時刻。ライブは null で、タイムラインが壁時計で進む。 */
@@ -58,12 +61,26 @@ export function RightLegTab({
   history,
   send,
   liveFeet,
+  comparison,
+  comparisonHistory = [],
   physical = false,
   physicalControl,
   cameraPane,
   sweepClockSec = null,
   sweepLive = true,
 }: Props) {
+  const [expired, setExpired] = useState<LiveComparison | null>(null);
+  useEffect(() => {
+    if (!comparison) return;
+    const timer = window.setTimeout(() => setExpired(comparison), Math.max(0, 500 - comparison.age_ms));
+    return () => window.clearTimeout(timer);
+  }, [comparison]);
+  const pair = comparison && comparison !== expired && comparison.age_ms < 500
+    && comparison.lag_ms >= 0 && comparison.lag_ms <= 150 ? comparison : null;
+  const compareEnabled = Boolean(liveFeet);
+  const compareHistory = compareEnabled && comparisonHistory.some(p => p !== null)
+    ? (pair || comparisonHistory[comparisonHistory.length - 1] === null ? comparisonHistory : [...comparisonHistory, null])
+    : undefined;
   const [selected, setSelected] = useState<string>("right-kneePitch");
   const [plotOn, setPlotOn] = useState(LEG_PLOT_DEFAULT);
   const [barOn, setBarOn] = useState(LEG_BAR_DEFAULT);
@@ -108,13 +125,13 @@ export function RightLegTab({
                 type="button"
                 className={"m5-plot-tog" + (on ? " m5-plot-tog--on" : "")}
                 style={{
-                  color: item.color,
-                  borderColor: on ? item.color : "rgba(255,255,255,0.18)",
+                  color: compareEnabled ? (item.key === "corr" ? "var(--m5-real)" : item.color) : item.color,
+                  borderColor: on ? (compareEnabled ? (item.key === "corr" ? "var(--m5-real)" : item.color) : item.color) : "rgba(255,255,255,0.18)",
                 }}
                 aria-pressed={on}
                 onClick={() => toggleBar(item.key)}
               >
-                {item.key === "corr" ? corrLabel : item.label}
+                {item.key === "corr" ? (compareEnabled ? "実機・Sim角" : corrLabel) : item.label}
               </button>
             );
           })}
@@ -129,13 +146,13 @@ export function RightLegTab({
                 type="button"
                 className={"m5-plot-tog" + (on ? " m5-plot-tog--on" : "")}
                 style={{
-                  color: item.color,
-                  borderColor: on ? item.color : "rgba(255,255,255,0.18)",
+                  color: compareEnabled ? ({corr: "var(--m5-real)", volt: "#fb923c", amp: "#c4a7ff", cmd: item.color})[item.key] : item.color,
+                  borderColor: on ? (compareEnabled ? ({corr: "var(--m5-real)", volt: "#fb923c", amp: "#c4a7ff", cmd: item.color})[item.key] : item.color) : "rgba(255,255,255,0.18)",
                 }}
                 aria-pressed={on}
                 onClick={() => togglePlot(item.key)}
               >
-                {item.key === "corr" ? corrLabel : item.label}
+                {item.key === "corr" ? (compareEnabled ? "実機・Sim角" : corrLabel) : item.label}
               </button>
             );
           })}
@@ -182,9 +199,13 @@ export function RightLegTab({
           />}
           {policyOwned && frame?.stick ? <StickCommandPad stick={frame.stick} /> : null}
           {liveFeet && <FootComparison data={liveFeet} />}
+          {liveFeet && <div className="m5-sole-legend">
+            <span className="m5-real">● 実機</span> <span className="m5-sim">● Sim（推定）</span>
+            <span>{pair ? `時刻対応 ${pair.lag_ms} ms${pair.status === "reference" ? "・参考" : ""}` : "実機 live・Sim比較待ち"}</span>
+          </div>}
           <div className="m5-leg__foot m5-leg__feet">
-            <RightFootSole title="左足裏" sample={frame?.foot_left} identity={physical ? frame?.rs485_nodes?.find(n => n.id === 29) : undefined} large />
-            <RightFootSole title="右足裏" sample={frame?.foot} identity={physical ? frame?.rs485_nodes?.find(n => n.id === 19) : undefined} large />
+            <RightFootSole title="左足裏" sample={pair ? pair.soles.left.real : frame?.foot_left} sim={pair?.soles.left.sim} compare={Boolean(liveFeet)} identity={physical && !pair ? frame?.rs485_nodes?.find(n => n.id === 29) : undefined} large />
+            <RightFootSole title="右足裏" sample={pair ? pair.soles.right.real : frame?.foot} sim={pair?.soles.right.sim} compare={Boolean(liveFeet)} identity={physical && !pair ? frame?.rs485_nodes?.find(n => n.id === 19) : undefined} large />
           </div>
         </div>
         <div className="m5-leg__rows">
@@ -211,6 +232,10 @@ export function RightLegTab({
                     routeLabel={`${min}° … ${max}°${status}`}
                     cmd={physicalEnabled ? physicalControl?.targets[j.ch] : frame?.cmd?.[j.ch]}
                     corr={frame?.corr?.[j.ch]}
+                    compareEnabled={compareEnabled}
+                    comparison={pair?.joints.find(v => v.id === servoId(j.ch))}
+                    comparisonHistory={compareHistory?.map(p => p?.joints.find(v => v.id === servoId(j.ch)) ?? null)}
+                    comparisonStatus={pair?.status}
                     historyCmd={history.map(h => h.cmd[j.ch])}
                     historyCorr={history.map(h => h.corr[j.ch])}
                     historyVolt={history.map(h => h.volt?.[j.ch])}

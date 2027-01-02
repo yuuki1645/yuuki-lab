@@ -215,3 +215,13 @@
   pointer-events: none;
   transition: left 0.12s ease-out, top 0.12s ease-out;
 }
+
+/* Same sole layout; real heat is preserved, color identifies each number. */
+.m5-foot__pad-kg small { font-size: .58em; font-weight: 500; }
+.m5-foot--compare .m5-foot__pad-kg { font-size: clamp(.72rem, 1.35vw, 1rem); line-height: 1.1; text-shadow: none; }
+.m5-foot--compare .m5-foot__total strong { font-size: .94rem; }
+.m5-foot--compare .m5-real { color: var(--m5-real, #ff6467); }
+.m5-foot--compare .m5-sim { color: var(--m5-sim, #38bdf8); }
+.m5-foot__cop--real { background: var(--m5-real); box-shadow: 0 0 0 2px var(--m5-real); width: 15px; height: 15px; margin: -7.5px; }
+.m5-foot__cop--sim { background: var(--m5-sim); box-shadow: 0 0 0 1px white; width: 8px; height: 8px; margin: -4px; z-index: 4; }
+.m5-sole-legend { display: flex; flex-wrap: wrap; gap: .4rem; font-size: .7rem; justify-content: center; }

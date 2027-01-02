@@ -573,7 +573,7 @@ class Session:
                     if (self.sample_at is None or now-self.sample_at>=1 or self.healthy_since is None):
                         self.healthy_since = now
                     if self.wire is v20:
-                        self.live_feet.append((s["seq"], time.monotonic_ns(), s["nodes"][10:]))
+                        self.live_feet.append((s["seq"], time.monotonic_ns(), s["nodes"][10:], s["nodes"][:10]))
                     if (drive["mode"] != "fault" or drive["fault"] != "feedback"
                             or (self.feedback_fault and drive["fault_ch"] != self.feedback_fault["channel"])):
                         self.feedback_fault = None

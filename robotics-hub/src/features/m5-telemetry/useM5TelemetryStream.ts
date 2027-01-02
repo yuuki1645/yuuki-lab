@@ -6,7 +6,7 @@ import { io, type Socket } from "socket.io-client";
 import { getIsaacHubSocketUrl, getM5TelemetrySocketUrl } from "@/shared/constants";
 import { M5_EVENTS_MAX, type M5Cmd, type M5EventAppend, type M5EventSnapshot, type M5Frame, type M5Hello, type M5HistoryPoint, type M5RecordStatus, type M5Status } from "./types";
 import { frameToHistory } from "./types";
-import { appendVer002History, type Ver002History, type Ver002State } from "./ver002Types";
+import { appendVer002History, appendComparisonHistory, emptyComparisonHistory, type ComparisonHistory, type Ver002History, type Ver002State } from "./ver002Types";
 
 export type M5WsStatus = "disconnected" | "connecting" | "connected";
 
@@ -57,6 +57,7 @@ export type M5TelemetryStream = ImuLink & {
   lastError: string | null;
   ver002: Ver002State | null;
   ver002History: (Ver002History | null)[];
+  comparisonHistory: ComparisonHistory;
   ver002Fresh: boolean;
   send: (cmd: M5Cmd) => void;
   sendSim: (action: SimAction, reply: (ok: boolean) => void) => void;
@@ -72,6 +73,7 @@ export type M5TelemetryStream = ImuLink & {
 export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
   const [ver002, setVer002] = useState<Ver002State | null>(null);
   const [ver002History, setVer002History] = useState<(Ver002History | null)[]>([]);
+  const [comparisonHistory, setComparisonHistory] = useState(emptyComparisonHistory);
   const [ver002Fresh, setVer002Fresh] = useState(false);
   const ver002Ref = useRef(false);
   const [wsStatus, setWsStatus] = useState<M5WsStatus>("disconnected");
@@ -162,6 +164,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     eventTailRef.current = 0;
     setVer002Fresh(false);
     setVer002History([]);
+    setComparisonHistory(emptyComparisonHistory());
     historyRef.current = [];
     setHistory([]);
 
@@ -174,6 +177,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
       window.clearTimeout(ver002Timer);
       setVer002Fresh(false);
       setVer002History([]);
+      setComparisonHistory(emptyComparisonHistory());
       if (ver002Ref.current) setFrame(null);
     };
 
@@ -216,6 +220,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
         if (payload.events && payload.events.seq !== eventTailRef.current) applyEventSnapshot(payload.events);
         setVer002Fresh(true);
         setVer002History((prev) => appendVer002History(prev, payload));
+        setComparisonHistory(prev => appendComparisonHistory(prev, payload));
         window.clearTimeout(ver002Timer);
         ver002Timer = window.setTimeout(markVer002Stale, 3000);
       });
@@ -367,6 +372,7 @@ export function useM5TelemetryStream(active: boolean): M5TelemetryStream {
     lastError,
     ver002,
     ver002History,
+    comparisonHistory,
     ver002Fresh,
     send,
     sendDrive,

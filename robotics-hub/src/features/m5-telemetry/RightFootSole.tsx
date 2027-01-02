@@ -18,6 +18,8 @@ type Props = {
   sample: M5FootSample | null | undefined;
   /** 右脚タブ左列向け。パッドと数字を大きくする */
   large?: boolean;
+  sim?: M5FootSample | null;
+  compare?: boolean;
   /** 既定は右足裏。左足裏の枠を同じ見た目で置くときに変える */
   title?: string;
 };
@@ -52,7 +54,7 @@ const DF9_FORCE_MAX_KG = 2;
  * 右脚タブ左列用のコンパクトな足裏四隅 + 圧力中心。
  * 四隅の力から圧力中心を置き、定格に対する比で熱色にする。
  */
-export function RightFootSole({ sample, large, identity, title = "右足裏" }: Props) {
+export function RightFootSole({ sample, large, identity, title = "右足裏", sim, compare = false }: Props) {
   const corners = sample?.corners ?? null;
   const ok = Boolean(sample?.ok);
   const totalKg = sample?.force_kg ?? 0;
@@ -104,8 +106,15 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
     return { x: wx / w, y: wy / w };
   }, [corners, ok, limited]);
 
+  const simCop = useMemo(() => {
+    if (!sim?.ok || !sim.corners) return null;
+    const [tl = 0, tr = 0, bl = 0, br = 0] = CORNERS.map(c => cornerKg(sim.corners[c.id]));
+    const sum = tl + tr + bl + br;
+    return sum > 0 ? {x: (tr + br - tl - bl)/sum, y: (bl + br - tl - tr)/sum} : null;
+  }, [sim]);
+
   return (
-    <div className={"m5-foot" + (ok ? "" : " m5-foot--idle") + (large ? " m5-foot--large" : "")}>
+    <div className={"m5-foot" + (compare ? " m5-foot--compare" : "") + (ok ? "" : " m5-foot--idle") + (large ? " m5-foot--large" : "")}>
       <div className="m5-foot__head">
         <span className="m5-foot__title">{title}</span>
         <span className={"m5-foot__badge" + (ok ? " m5-foot__badge--ok" : "")}>
@@ -130,28 +139,33 @@ export function RightFootSole({ sample, large, identity, title = "右足裏" }: 
               }
             >
               <span className="m5-foot__pad-lab">{def.label}</span>
-              <span className="m5-foot__pad-kg">{fmtKg(ok ? corners?.[def.id]?.force_kg : null)}{ok && corners?.[def.id]?.saturated ? "+" : ""}</span>
+              <span className={"m5-foot__pad-kg" + (compare ? " m5-real" : "")}>{fmtKg(ok ? corners?.[def.id]?.force_kg : null)}{ok && corners?.[def.id]?.saturated ? "+" : ""}<small> kg</small></span>
+              {compare && <span className="m5-foot__pad-kg m5-sim">{fmtKg(sim?.ok ? sim.corners[def.id]?.force_kg : null)}<small> kg</small></span>}
             </div>
           );
         })}
         {cop && ok ? (
           <div
-            className="m5-foot__cop"
+            className={"m5-foot__cop" + (compare ? " m5-foot__cop--real" : "")}
             style={
               {
                 left: `calc(50% + ${cop.x * 34}%)`,
                 top: `calc(50% + ${cop.y * 34}%)`,
               } as CSSProperties
             }
-            title="圧力中心"
+            title={compare ? "実機 圧力中心" : "圧力中心"}
           />
         ) : null}
+        {compare && simCop && <div className="m5-foot__cop m5-foot__cop--sim"
+          style={{left: `calc(50% + ${simCop.x * 34}%)`, top: `calc(50% + ${simCop.y * 34}%)`}}
+          title="Sim 圧力中心（推定）" />}
         <div className="m5-foot__total">
           <span>合計</span>
-          <strong>
+          <strong className={compare ? "m5-real" : undefined}>
             {limited ? "≥" : ""}{fmtKg(ok ? totalKg : null)}
             <small>kg</small>
           </strong>
+          {compare && <strong className="m5-sim">{fmtKg(sim?.ok ? sim.force_kg : null)}<small>kg</small></strong>}
         </div>
       </div>
       <div className="m5-foot__orient m5-foot__orient--heel">かかと</div>

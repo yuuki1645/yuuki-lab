@@ -77,6 +77,23 @@ class Geometry:
             mat = transform(collision)
             self.vertices[name] = np.unique(points, axis=0) @ mat[:3, :3].T + mat[:3, 3]
         self.mass = sum(m for m, _ in self.masses.values())
+        # Sole axes: neutral robot +X forward, +Y left, +Z up.
+        # Fusion exports mirrored foot link frames; derive the basis from the URDF.
+        neutral, _ = self.frames([0.] * JOINT_COUNT)
+        self.sole_local = {}
+        for name in ("L_Foot", "R_Foot"):
+            r = neutral[name][:3, :3]
+            pts = self.vertices[name] @ r.T
+            low = pts[pts[:, 2] <= pts[:, 2].min() + .002]
+            center = (low.min(axis=0) + low.max(axis=0)) / 2
+            center[2] = low[:, 2].min()
+            sole = np.eye(4)
+            sole[:3, :3] = r.T
+            sole[:3, 3] = r.T @ center
+            self.sole_local[name] = sole
+
+    def sole_frames(self, frames):
+        return [frames[name] @ self.sole_local[name] for name in ("L_Foot", "R_Foot")]
 
     def frames(self, angles, xyz=(0., 0., 0.), wxyz=(1., 0., 0., 0.)):
         base = np.eye(4)

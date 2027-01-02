@@ -2109,3 +2109,10 @@
 
 .m5-limit-table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .m5-limit-table th, .m5-limit-table td { text-align: left; padding: 0.25rem 0.6rem; }
+
+.m5-jrow__compare, .m5-jrow__compare-legend {
+  display: flex; flex-wrap: wrap; gap: .2rem .5rem;
+  font-size: .7rem; font-variant-numeric: tabular-nums; color: #cbd5e1;
+}
+.m5-bar__fill--real { background: repeating-linear-gradient(115deg, var(--m5-real) 0 6px, #ff64678a 6px 10px); }
+.m5-bar__fill--sim { background: repeating-linear-gradient(115deg, var(--m5-sim) 0 6px, #38bdf88a 6px 10px); }

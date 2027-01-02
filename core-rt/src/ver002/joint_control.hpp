@@ -11,6 +11,8 @@ struct Profile {
     static constexpr bool protective = true;
     static constexpr unsigned count = ver002::kJointCount;
     static constexpr uint16_t torqueLimit = 400; // 40% register setting, not safety-rated
+    static constexpr uint16_t pauseLimit = 68; // 5.9765625 degrees; first exceeded at 69 counts
+    static_assert(pauseLimit < right_test::kFollow, "hard following stop remains independent");
     // Provisional host-test ceiling, not hardware qualification.
     static constexpr uint32_t deadlineMs = 125;
     static bool validRequest(const Request& r) { return wire::valid(r); }

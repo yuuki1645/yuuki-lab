@@ -673,7 +673,7 @@ static void evidenceCases(bool emit=false) {
         assert(d.state.fault==uint8_t(ver002_usb::Fault::Following));
         assert(e.cause==kind && e.ch==7 && e.requestId==45);
         assert(e.position==f.raw[7] && e.commanded==2048 && e.target==2048);
-        assert(e.torque==1 && e.limit==400 && e.offMask==all && e.followLimit==91);
+        assert(e.torque==1 && e.limit==400 && e.offMask==all && e.followLimit==91 && e.pauseLimit==68);
         assert(e.source==uint8_t(Source::TriggerReply) && e.sampleAgeMs==0);
         assert(d.state.targets[7]==65535 && f.writes.size()==writes+10);
         if(emit && kind==2) {
@@ -685,19 +685,47 @@ static void evidenceCases(bool emit=false) {
         now+=250; d.service();
         assert(d.faultEvidence.eventId==e.eventId && d.faultEvidence.torque==1);
     }
+    // While a bounded ramp is active, >68 pauses updates; recovery at
+    // exactly 68 clears the timer. A later >68 starts a fresh 4s window.
+    {
+        Bus b; Drive c(b,guard,ticks);
+        c.execute(cmd(Op::Arm,all,46));
+        auto req=cmd(Op::Target,1u<<7,47); req.target=2300;
+        c.execute(req);
+        b.stuck=true;
+        for(unsigned i=0;i<100 && !c.laggingMask();++i) { now+=50; c.step(); assert(c.active()); }
+        assert(c.laggingMask()==(1u<<7));
+        const auto paused=b.goal[7]; const auto writes=b.writes.size();
+        assert(paused-b.raw[7]>68 && paused-b.raw[7]<=91);
+        for(unsigned i=0;i<100;++i) { now+=25; c.step(); assert(c.active() && b.goal[7]==paused); }
+        assert(b.writes.size()==writes);
+        b.raw[7]=paused-68; now+=25; c.step();
+        assert(c.active() && !c.laggingMask());
+        b.raw[7]=b.goal[7]-69; now+=25; c.step();
+        assert(c.active() && c.laggingMask()==(1u<<7));
+        // The hard limit still bypasses the 4s wait, including during pause.
+        b.raw[7]=b.goal[7]-92; now+=25; c.step();
+        assert(!c.active() && c.faultEvidence.cause==uint8_t(Cause::HardFollowing));
+        assert(c.faultEvidence.followLimit==91 && c.faultEvidence.pauseLimit==68);
+        b.stopped();
+    }
     Bus f; Drive d(f,guard,ticks);
     d.execute(cmd(Op::Arm,all,46));
-    f.raw[7]=2082; now+=50; d.step(); // exactly 34, no pause
+    // A former 35-count fault is now below the v20 pause boundary.
+    f.raw[7]=2083; now+=50; d.step();
     assert(d.active() && d.laggingMask()==0);
-    f.raw[7]=2083; now+=25; d.step(); // first >34
+    for(unsigned ms=0;ms<4000;ms+=25) { now+=25; d.step(); assert(d.active() && d.laggingMask()==0); }
+    f.raw[7]=2116; now+=50; d.step(); // exactly 68, no pause
+    assert(d.active() && d.laggingMask()==0);
+    f.raw[7]=2117; now+=25; d.step(); // first >68
     const uint32_t start=now;
     assert(d.laggingMask()==(1u<<7));
     while(uint32_t(now-start)<3975) { now+=25; d.step(); assert(d.active()); }
     now+=25; d.step();
     assert(!d.active()); f.stopped();
     const auto e=d.faultEvidence;
-    assert(e.cause==uint8_t(Cause::SustainedLag) && e.lagMs==4000 && e.position==2083);
-    assert(e.source==uint8_t(Source::CachedReply) && e.pauseLimit==34);
+    assert(e.cause==uint8_t(Cause::SustainedLag) && e.lagMs==4000 && e.position==2117);
+    assert(e.source==uint8_t(Source::CachedReply) && e.pauseLimit==68);
     assert(d.faultInternalGoalValid && d.faultInternalGoal==2049 && d.laggingMask()==0);
     d.execute(cmd(Op::Stop));
     d.execute(cmd(Op::Arm,all,47));

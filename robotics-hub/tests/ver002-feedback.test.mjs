@@ -42,6 +42,9 @@ test("following detail labels trigger vs cached samples, exact thresholds and un
         torque_limit_raw:250,speed_raw:0,load_raw:20,setting_speed_raw:69,acceleration_raw:1}};
     const html=render(data);
     assert.match(html,/継続的な追従遅れ/);
+    // Old saved faults keep the historical 2.99°, new events use 5.98°.
+    assert.match(html,/瞬間上限 8\.00°.*遅れ閾値 2\.99°/);
+    assert.match(render({...data,threshold:{...data.threshold,pause_counts:68}}),/瞬間上限 8\.00°.*遅れ閾値 5\.98°/);
     assert.match(html,/4000 ms.*直前取得値（キャッシュ）.*25 ms/);
     assert.match(html,/1\.2800 A.*250\/1000/);
     assert.match(render({...data,cause:"goal_mismatch"}),/サーボ目標レジスタ不一致/);

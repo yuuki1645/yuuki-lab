@@ -89,6 +89,13 @@ int main(){
     { Fake f; C c(f,guard,clockFn); c.execute(cmd(u::Op::Arm,1)); f.stuck=true;
       c.execute(cmd(u::Op::Zero)); advance(c,200);
       assert(mode(c)==3 && c.state.fault==uint8_t(u::Fault::Following) && !f.torque[0]); }
+    // The historical v19 right-leg profile retains its 34-count boundary.
+    { Fake f; C c(f,guard,clockFn); c.execute(cmd(u::Op::Arm,1));
+      const auto goal=f.goal[0]; f.raw[0]=goal+34; advance(c);
+      assert(c.active() && c.laggingMask()==0);
+      f.raw[0]=goal+35; advance(c); assert(c.active() && c.laggingMask()==1);
+      advance(c,79); assert(c.active()); advance(c);
+      assert(!c.active() && c.state.fault==uint8_t(u::Fault::Following) && f.torque[0]==0); }
     // Unexpected torque on startup must not be adopted as a live command.
     { Fake f; f.torque[0]=1; C c(f,guard,clockFn); c.observeIdle(0,ver002::probe(f,ver002::kNodes[0]));
       assert(mode(c)==3 && !f.torque[0] && f.writes.size()==1 && f.writes[0].addr==kFtRegTorque); }

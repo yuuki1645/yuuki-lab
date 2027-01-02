@@ -15,7 +15,7 @@ constexpr uint16_t kSpeed = 69; // raw counts/s (~6 deg/s)
 constexpr uint16_t kTorque = 250; // 25% of 1000, not a safety-rated torque limit
 constexpr uint8_t kAcc = 1;
 constexpr uint16_t kFollow = 91; // hard following error (~8 degrees)
-constexpr uint16_t kPause = 34; // pause ramp if lag exceeds ~3 degrees
+constexpr uint16_t kPause = 34; // legacy v19 right-leg threshold (~3 degrees)
 constexpr uint32_t kStallMs = 4000;
 constexpr double kRate = 68.0; // counts/s (~6 deg/s)
 constexpr double kRampAcc = 100.0; // counts/s^2
@@ -39,6 +39,7 @@ struct RightProfile {
     static constexpr bool protective = false;
     static constexpr unsigned count = 5;
     static constexpr uint16_t torqueLimit = kTorque;
+    static constexpr uint16_t pauseLimit = kPause;
     static constexpr uint32_t deadlineMs = 0;
     static bool validRequest(const Request& r) { return r.version==u::kVersion; }
     static bool allowed(Mask m) { return selection(m); }
@@ -268,7 +269,7 @@ public:
         bool moving=false;
         for (unsigned ch=0; ch<count; ++ch) if (selected(ch)) {
             const unsigned lag=distance(actual[ch],goal_[ch]);
-            if (lag > kPause) {
+            if (lag > Profile::pauseLimit) {
                 // Do not accumulate a larger position error against a stuck joint.
                 // Let the servo catch up to its last bounded goal.
                 if (!lagging_[ch]) { lagging_[ch]=true; lagSince_[ch]=now; }
@@ -566,7 +567,7 @@ private:
         e.sampleAgeMs=e.lagMs=0xffffffffu;
         e.target=e.commanded=e.rangeLow=e.rangeHigh=0xffff;
         e.regAddr=255;
-        e.followLimit=kFollow; e.pauseLimit=kPause; e.stallLimit=kStallMs;
+        e.followLimit=kFollow; e.pauseLimit=Profile::pauseLimit; e.stallLimit=kStallMs;
         e.deadlineLimit=Profile::deadlineMs; e.stepLimit=kMaxStep;
         if (ch>=count) return;
         e.target=state.targets[ch];

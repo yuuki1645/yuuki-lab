@@ -75,6 +75,23 @@ def from_take(data, received_ns, *, model):
                      "speed_deg_s", "torque_nm", "cop_world_m", "contact", "base", "com_world_m"])
 
 
+def valid_corner_loads(foot_data):
+    """Optional display field. Old/invalid extensions never affect Sim control."""
+    keys = {"top_left", "top_right", "bottom_left", "bottom_right"}
+    try:
+        corners = foot_data.get("corner_normal_n")
+        load = number(foot_data["normal_n"])
+        if load is None or not isinstance(corners, dict) or set(corners) != keys:
+            return None
+        if any(number(v) is None or v < 0 for v in corners.values()):
+            return None
+        if not math.isclose(sum(corners.values()), load, rel_tol=1e-5, abs_tol=1e-6):
+            return None
+        return corners
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
 def valid_sim(data, revision):
     """Reject mixed revisions, incomplete layouts and non-JSON numeric values."""
     import json

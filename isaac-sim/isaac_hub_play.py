@@ -321,7 +321,7 @@ def _session(simulation_app, model, panel, geometry, link, fixed, initial, compa
                     [None]*JOINT_COUNT if pinned else read_speeds(robot, mapping),
                     effort,
                     None if pinned else overlay.contacts, xyz, wxyz, velocity,
-                    velocities[1].numpy()[0], com, config)
+                    velocities[1].numpy()[0], com, config, geometry.sole_frames(frames))
                 packet["comparison"].update(pose_held=pinned, sync_ack=follower.ack)
                 packet["comparison"]["sync_mode"] = follower.mode
                 packet["comparison"]["applied_ns"] = follower.last

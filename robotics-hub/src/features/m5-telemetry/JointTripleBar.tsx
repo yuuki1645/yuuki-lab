@@ -12,11 +12,15 @@ import {
 } from "./rightLeg";
 
 import { holdDeg, feedbackDeg } from "./ver002Limits";
-import type { Ver002Node } from "./ver002Types";
+import type { CompareJoint, Ver002Node } from "./ver002Types";
 import { relativeDragTarget, type RelativeDrag } from "./relativeDrag";
 
 type Props = {
   physical?: boolean;
+  compareEnabled?: boolean;
+  comparison?: CompareJoint;
+  comparisonHistory?: (CompareJoint | null)[];
+  comparisonStatus?: "follow" | "reference";
   liveHardware?: boolean;
   feedback?: Ver002Node;
   joint: RightLegJoint;
@@ -100,6 +104,7 @@ function fmtLive(
  */
 export function JointTripleBar({
   joint,
+  compareEnabled = false, comparison, comparisonHistory, comparisonStatus,
   physical = false,
   liveHardware = false,
   feedback,
@@ -374,11 +379,11 @@ export function JointTripleBar({
             ) : null}
 
             {barOn.corr ? (
-          <BarRow label={corrLabel} value={fmtSigned(corrVal)} color={LEG_BAR.corr}>
+          <BarRow label={compareEnabled ? "実機" : corrLabel} value={fmtSigned(corrVal)} color={compareEnabled ? "var(--m5-real)" : LEG_BAR.corr}>
             <div className="m5-barhost">
             <div className="m5-bar">
               <i
-                className="m5-bar__fill m5-bar__fill--hatch-corr"
+                className={"m5-bar__fill m5-bar__fill--hatch-corr" + (compareEnabled ? " m5-bar__fill--real" : "")}
                 style={{ width: corrVal != null ? `${pct(corrVal, viewMin, viewMax)}%` : "0%" }}
               />
               <AngleScale
@@ -401,6 +406,21 @@ export function JointTripleBar({
             </div>
           </BarRow>
             ) : null}
+            {compareEnabled && barOn.corr && <>
+              <BarRow label="Sim" value={fmtSigned(comparison?.sim_deg)} color="var(--m5-sim)">
+                <div className="m5-bar" aria-label="Sim角度（表示専用）">
+                  {comparison?.sim_deg != null && <i className="m5-bar__fill m5-bar__fill--sim"
+                    style={{width: `${pct(comparison.sim_deg, viewMin, viewMax)}%`}} />}
+                  <AngleScale viewMin={viewMin} viewMax={viewMax} neutral={motion.neutral}
+                    limitMin={feedbackMin} limitMax={feedbackMax} />
+                </div>
+              </BarRow>
+              <div className="m5-jrow__compare">
+                <span className="m5-real">実機（対応） {fmtSigned(comparison?.real_deg)}</span>
+                <span>{comparisonStatus === "follow" ? "実−Sim " + fmtSigned(comparison?.real_deg != null && comparison.sim_deg != null ? comparison.real_deg - comparison.sim_deg : null) : comparison ? "参考値・追従外" : "比較待ち"}</span>
+                <span className="m5-sim">Sim追従差 {fmtSigned(comparison?.sim_deg != null && comparison.sim_goal_deg != null ? comparison.sim_deg - comparison.sim_goal_deg : null)}</span>
+              </div>
+            </>}
             {torqueSource && <TorqueBar value={inactive ? null : torqueNm} />}
           </div>
         </div>
@@ -410,10 +430,16 @@ export function JointTripleBar({
             plotOn={plotOn}
             cmd={inactive ? null : shownCmd}
             corr={inactive ? null : corrVal}
-            corrLabel={corrLabel}
+            corrLabel={compareEnabled ? "実機角" : corrLabel}
+            comparing={compareEnabled}
             volt={volt}
             amp={amp}
           />
+          {compareEnabled && plotOn.corr && <div className="m5-jrow__compare-legend">
+            <span className="m5-real">━ 実機角</span> <span className="m5-sim">━ Sim角</span>
+            <span>{comparisonHistory ? (comparison ? "時刻対応" : "比較履歴・更新待ち") : "実機 live"}{comparisonStatus === "reference" ? "・参考" : ""}</span>
+            <span>電圧・電流は実機のみ</span>
+          </div>}
           <Sparkline
             className="m5-spark m5-spark--row"
             height={112}
@@ -421,12 +447,13 @@ export function JointTripleBar({
             showAxes
             series={buildPlotSeries(
               plotOn,
-              historyCmd,
-              historyCorr,
-              historyVolt,
-              historyAmp,
+              comparisonHistory ? comparisonHistory.map(v => v?.real_goal_deg) : historyCmd,
+              comparisonHistory ? comparisonHistory.map(v => v?.real_deg) : historyCorr,
+              comparisonHistory ? comparisonHistory.map(v => v?.volt) : historyVolt,
+              comparisonHistory ? comparisonHistory.map(v => v?.amp) : historyAmp,
               feedbackMin,
-              feedbackMax
+              feedbackMax,
+              comparisonHistory?.map(v => v?.sim_deg), compareEnabled
             )}
           />
         </div>
@@ -443,7 +470,8 @@ function buildPlotSeries(
   historyVolt: Array<number | null | undefined>,
   historyAmp: Array<number | null | undefined>,
   angleMin: number,
-  angleMax: number
+  angleMax: number,
+  simAngles?: Array<number | null | undefined>, comparing = false
 ): SparkSeries[] {
   const series: SparkSeries[] = [];
   if (plotOn.cmd) {
@@ -460,7 +488,7 @@ function buildPlotSeries(
   if (plotOn.corr) {
     series.push({
       key: "corr",
-      color: LEG_BAR.corr,
+      color: comparing ? "var(--m5-real)" : LEG_BAR.corr,
       values: historyCorr,
       yMin: angleMin,
       yMax: angleMax,
@@ -468,10 +496,14 @@ function buildPlotSeries(
       unit: "°",
     });
   }
+  if (plotOn.corr && simAngles) {
+    series.push({key: "sim", color: "var(--m5-sim)", values: simAngles,
+      yMin: angleMin, yMax: angleMax, axis: "left", unit: "°"});
+  }
   if (plotOn.volt) {
     series.push({
       key: "volt",
-      color: LEG_BAR.volt,
+      color: comparing ? "#fb923c" : LEG_BAR.volt,
       values: historyVolt,
       yMin: 0,
       yMax: 15,
@@ -482,7 +514,7 @@ function buildPlotSeries(
   if (plotOn.amp) {
     series.push({
       key: "amp",
-      color: LEG_BAR.amp,
+      color: comparing ? "#c4a7ff" : LEG_BAR.amp,
       values: historyAmp,
       yMin: 0,
       yMax: 8,
@@ -506,10 +538,12 @@ function PlotLiveReadout({
   cmd,
   corr,
   corrLabel,
+  comparing = false,
   volt,
   amp,
 }: {
   corrLabel: string;
+  comparing?: boolean;
   plotOn: LegPlotVisibility;
   cmd: number | null;
   corr: number | null;
@@ -525,16 +559,17 @@ function PlotLiveReadout({
         const spec = LIVE_FMT[item.key];
         const value = values[item.key];
         // 数値が無い系列（シミュの電圧・電流など）は枠を残して色だけ落とす。
+        const color = comparing ? ({corr: "var(--m5-real)", volt: "#fb923c", amp: "#c4a7ff", cmd: LEG_BAR.cmd})[item.key] : item.color;
         const idle = typeof value !== "number" || !Number.isFinite(value);
         return (
           <span
             key={item.key}
             className={"m5-jrow__live-item" + (idle ? " m5-jrow__live-item--idle" : "")}
           >
-            <span className="m5-jrow__live-lab" style={idle ? undefined : { color: item.color }}>
+            <span className="m5-jrow__live-lab" style={idle ? undefined : { color }}>
               {item.key === "corr" ? corrLabel : item.label}
             </span>
-            <span className="m5-jrow__live-val" style={idle ? undefined : { color: item.color }}>
+            <span className="m5-jrow__live-val" style={idle ? undefined : { color }}>
               {fmtLive(value, spec.intWidth, spec.frac, spec.unit)}
             </span>
           </span>
@@ -639,7 +674,7 @@ function TorqueBar({ value }: { value: number | null | undefined }) {
   const formatted = nm == null ? "—" : (nm > 0 ? "+" : "") + nm.toFixed(2);
   const description = nm == null ? "トルク未取得" : `${formatted} N·m${over ? "（表示範囲外）" : ""}`;
   return (
-    <BarRow label="トルク" value={formatted} color="#c4a7ff">
+    <BarRow label="トルク" value={nm == null ? formatted : formatted + " N·m"} color="#c4a7ff">
       <div className="m5-bar" role="img" aria-label={description} title={description}>
         {nm != null && (
           <i className="m5-bar__fill" style={{

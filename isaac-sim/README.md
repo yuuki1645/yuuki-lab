@@ -132,6 +132,13 @@ client.wait()
 - feet.left は ID29、right は ID19。normal_n は床法線力 N（実機は 4 点の推定 g を換算）。
   left_fraction は総荷重が正のときの左荷重比です。Sim の cop_world_m は接触点の荷重平均で世界座標 m。
   非接触時は 0 N、圧力中心は null。未取得時は荷重も null。未対応項目は unsupported に示します。
+- feet の任意拡張 `corner_normal_n` は左右それぞれの4隅（top_left, top_right,
+  bottom_left, bottom_right）の垂直荷重相当 N。中立の URDF 足板下面の中心と前・左方向を
+  基準にして、左右で異なるリンク軸を吸収します。既存の等剛性支持分配を使用し、
+  合計と CoP を保存できない場合（支持範囲外など）は null。非接触なら全点 0 N。
+  DF9-40 の応答域・2 kg 飽和・ゴムによる荷重の逃げを模擬するものではありません。
+  生の床反力・世界 CoP は変更しません。旧バージョンにこの項目がなくても比較通信は継続します。
+
 - base は位置 m、姿勢 wxyz、並進速度 m/s、角速度 rad/s。com_world_m は世界座標の重心です。
   config は URDF の制限値と変換設定です。現行の Ver_002 学習設定とゲイン 80 / 2、
   制限 4.9 N·m / 6.3 rad/s、自己衝突無効が一致します。実際の USD の制限適用や

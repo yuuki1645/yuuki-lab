@@ -11,7 +11,7 @@ from hub_link import LIMITS
 from ver002_sim_record import match_usb
 from ver002_sim_analysis import foot_values
 from ver002_limits import FEEDBACK_DEG
-from ver002_compare import IDS, valid_sim
+from ver002_compare import IDS, valid_sim, valid_corner_loads
 from ver002_sync import (ACTIONS, LEVEL, MEASURED, PRESETS, fallen, MODEL, NAMES,
                          NS, MAX_AGE, lan_ip, valid_pose, valid_rotation)
 
@@ -149,7 +149,7 @@ def live_feet(history, packet, aligned, now, mode, info, reply_ns=None):
     match, reason = match_usb(history, aligned, now)
     if not match:
         return dict(status=reason)
-    seq, stamp, feet = match
+    seq, stamp, feet = match[:3]
     if [f["id"] for f in feet] != [19, 29]:
         return dict(status="no_recent_usb")
     values = foot_values(feet, packet["feet"])
@@ -162,6 +162,53 @@ def live_feet(history, packet, aligned, now, mode, info, reply_ns=None):
     return dict(status="follow" if comparing else "reference", real_seq=seq,
                 lag_ms=round((aligned - stamp)/1e6, 1), age_ms=round((now - aligned)/1e6, 1),
                 **values)
+
+
+def live_comparison(history, packet, aligned, now, feet, connection, generation):
+    """Read-only aligned pair. Reference/held views do not supply physical deltas."""
+    if feet["status"] not in ("follow", "reference") or packet is None:
+        return None
+    match, _ = match_usb(history, aligned, now)
+    if not match or len(match) != 4 or match[0] != feet["real_seq"]:
+        return None
+    seq, _, real_feet, nodes = match
+    if [n["id"] for n in nodes] != list(IDS):
+        return None
+    sim_joints = packet.get("joints")
+    if not sim_joints or [j["id"] for j in sim_joints] != list(IDS):
+        return None
+
+    def finite(value):
+        return value if type(value) in (int, float) and math.isfinite(value) else None
+
+    joints = []
+    for real, sim in zip(nodes, sim_joints, strict=True):
+        ok = real["status"] == "ok" and real["error"] == 0
+        joints.append(dict(id=real["id"],
+                           real_deg=finite(real.get("delta_deg")) if ok else None,
+                           real_goal_deg=finite(real.get("goal_deg")) if ok and real.get("torque") == 1 else None,
+                           sim_deg=finite(sim.get("actual_deg")), sim_goal_deg=finite(sim.get("goal_deg")),
+                           volt=finite(real.get("volt")) if ok else None,
+                           amp=finite(real.get("amp")) if ok else None))
+    soles = {}
+    keys = ("top_left", "top_right", "bottom_right", "bottom_left")  # USB wire order
+    for side, node in zip(("right", "left"), real_feet, strict=True):
+        grams = node.get("foot_grams")
+        real = None
+        if (node["status"] == "ok" and node["error"] == 0 and isinstance(grams, list)
+                and len(grams) == 4 and all(finite(v) is not None and v >= 0 for v in grams)):
+            sat = node.get("foot_saturated_mask", 0)
+            real = dict(ok=True, seq=seq, mask=15, force_kg=sum(grams)/1000,
+                        corners={key: dict(force_kg=grams[i]/1000, saturated=bool(sat & (1 << i)))
+                                 for i, key in enumerate(keys)})
+        sim = valid_corner_loads(packet["feet"][side])
+        soles[side] = dict(real=real, sim=None if sim is None else dict(
+            ok=True, seq=packet["seq"], mask=15, force_kg=sum(sim.values())/9.80665,
+            corners={key: dict(force_kg=v/9.80665) for key, v in sim.items()}))
+    return dict(connection=connection, generation=generation, revision=packet["revision"],
+                sim_seq=packet["seq"], real_seq=seq, aligned_ms=aligned/1e6,
+                status=feet["status"], lag_ms=feet["lag_ms"], age_ms=feet["age_ms"],
+                joints=joints, soles=soles)
 
 
 class Mirror:
@@ -185,8 +232,11 @@ class Mirror:
                         result=self.result)
             if epoch is not None and self.enabled:
                 packet = self.latest if self.live_epoch == epoch else None
-                info["feet"] = live_feet(history, packet, self.aligned_ns, time.monotonic_ns(),
+                now = time.monotonic_ns()
+                info["feet"] = live_feet(history, packet, self.aligned_ns, now,
                                          self.mode, self.info, self.reply_ns)
+                info["comparison"] = live_comparison(history, packet, self.aligned_ns, now,
+                                                      info["feet"], self.connection, self.generation)
             return info
 
     def select(self, action):

@@ -60,7 +60,7 @@ export function FootComparison({ data }: { data: LiveFeet }) {
     <div className="m5-sim"><Balance label="Sim" left={row.sim_left_pct} /></div>
     <div className="m5-compare__note">
       {incomplete ? "欠測・飽和は —" : paired ? `時刻差 ${data.lag_ms} ms` : "比較不可"}
-      <span>足裏4点は実機のみ</span>
+      <span>Sim4点は推定</span>
     </div>
   </section>;
 }

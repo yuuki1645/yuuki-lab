@@ -8,10 +8,12 @@ public:
     explicit HardwareSerial(int index) { if (index == 1) uart1() = this; }
     static HardwareSerial*& uart1() { static HardwareSerial* port = nullptr; return port; }
     void setRxBufferSize(size_t) {}
-    void setTxBufferSize(size_t) {}
+    size_t setTxBufferSize(size_t n) { return n; }
     void setTxTimeoutMs(unsigned) {}
     int availableForWrite() { return 4096; }
     explicit operator bool() const { return false; } // no USB host
+    bool plugged=false;
+    bool isPlugged() const { return plugged; }
     void begin(uint32_t, int, int, int) {}
     void begin(uint32_t) {}
     int available() { return int(rxEnd - rxAt); }
@@ -53,5 +55,7 @@ using portMUX_TYPE = int;
 inline void portENTER_CRITICAL(portMUX_TYPE*) {}
 inline void portEXIT_CRITICAL(portMUX_TYPE*) {}
 inline void vTaskDelay(unsigned) {}
+inline int& simulatedCore() { static int core=1; return core; }
+inline int xPortGetCoreID() { return simulatedCore(); }
 #define pdMS_TO_TICKS(ms) (ms)
 inline int xTaskCreatePinnedToCore(void(*)(void*), const char*, unsigned, void*, unsigned, void*, int) { return 1; }

@@ -30,3 +30,23 @@ arm = v.decode_arm_timing(arm_payload)
 assert arm["arm_transactions"] == 80 and arm["setting_writes"] == 30
 assert arm["completed"] and arm["arm_request_id"] == 45 and arm["deadline_ms"] == 125
 assert arm["axes"][7]["settings_raw"] == dict(acceleration=1, speed=69, torque_limit=250)
+
+wire = subprocess.check_output([sys.argv[1], "--tx"])
+frames = v.FrameParser().feed(wire, 0)
+assert [kind for kind, _ in frames] == [v.v19.SNAPSHOT, v.TIMING, v.FEEDBACK_FAULT, v.USB_TX]
+tx = v.decode_usb_tx(frames[-1][1])
+assert tx["boot_id"] == 42 and tx["seq"] == 9 and tx["tx_drops"] == 2
+assert tx["accepted_bytes"] == 426 + 249 + 313 and tx["short_writes"] == 2
+assert tx["min_free"] == 2048-373 and tx["capacity"] == 2048
+assert tx["frames"]["snapshot"] == dict(attempts=4, refused=1, incomplete=1)
+assert tx["frames"]["timing"] == dict(attempts=4, refused=1, incomplete=2)
+assert tx["frames"]["usb_tx"]["refused"] == 1
+print("PASS: bounded USB batch, pressure and partial writes through v20 parser")
+
+wire = subprocess.check_output([sys.argv[1], "--progress"])
+[(kind, payload)] = v.FrameParser().feed(wire, 0)
+assert kind == v.USB_PROGRESS
+progress = v.decode_usb_progress(payload)
+assert progress == dict(boot_id=42, kicks=3, stalls=3, max_stall_ms=20,
+                        pending_bytes=373, usb_init_core=0, loop_core=1)
+print("PASS: bounded USB re-drive, drain detection and wraparound through v20 parser")

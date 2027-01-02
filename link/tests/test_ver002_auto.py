@@ -61,6 +61,50 @@ class Capture(unittest.TestCase):
         self.assertEqual(context["joints"][3]["command_deg"], [-20,90])
         self.assertEqual(context["joints"][3]["hold_deg"], [-20,90])
 
+    def test_usb_diagnostics_do_not_refresh_sample(self):
+        from test_ver002_usb_stability import report
+        self.start()
+        self.assertTrue(self.s._drive_fresh(0.999))
+        self.clock.now = 0.8
+        self.s.feed(sample(2)[:20])
+        self.clock.now = 1.01
+        self.s.feed(report(boot=43) + report())
+        self.assertFalse(self.s._drive_fresh(self.clock.now))
+        self.assertEqual(self.s.sample["seq"], 1)
+        self.s.feed(sample(3)[:64] + sample(3)[128:] + sample(4))
+        diagnostics = rows(self.finish(), "diagnostics")
+        tx, = [x for x in diagnostics if x["kind"] == "usb_tx"]
+        self.assertEqual(tx["frames"]["snapshot"]["incomplete"], 1)
+        usb = [x for x in diagnostics if x["kind"] == "usb"]
+        self.assertEqual(usb[0]["crc_by_type"], {})
+        last = usb[-1]
+        self.assertEqual(last["crc_by_type"], {"0x21": 1})
+        self.assertEqual(last["seq_gap"], 2)
+        self.assertEqual(last["sample_gap_ms"], 1010)
+        self.assertEqual(last["partial_timeouts"], 1)
+        self.assertEqual(last["timeout_bytes"], 20)
+        self.assertEqual(last["tx_drops"], 0)
+
+    def test_usb_progress_is_diagnostic_only(self):
+        from test_ver002_v20 import v, encode_frame
+        self.start()
+        self.clock.now = 1.01
+        def progress(boot):
+            return encode_frame(v.USB_PROGRESS, v.PROGRESS_STRUCT.pack(20, boot, 2, 1, 20, 373, 0, 1))
+        previous = (self.s.sample_at, self.s.last_ack, self.s.owner_at, self.s.last_lease)
+        # A split diagnostic and wrong boot report cannot renew any lease or freshness.
+        data = progress(42)
+        self.s.feed(progress(43) + data[:7])
+        self.s.feed(data[7:])
+        self.assertEqual(previous, (self.s.sample_at, self.s.last_ack, self.s.owner_at, self.s.last_lease))
+        self.assertFalse(self.s._drive_fresh(self.clock.now))
+        self.assertEqual(self.s.sample["seq"], 1)
+        diagnostics = rows(self.finish(), "diagnostics")
+        item, = [x for x in diagnostics if x["kind"] == "usb_progress"]
+        self.assertEqual(item["usb_init_core"], 0)
+        self.assertEqual(item["loop_core"], 1)
+        self.assertEqual(item["kicks"], 2)
+
     def test_burst_stop_and_fault(self):
         self.start()
         self.arm()
@@ -95,11 +139,13 @@ class Capture(unittest.TestCase):
                           if e["source"]=="hub"], ["HIDDEN","UNKNOWN"])
 
     def test_feedback_expiry(self):
+        from test_ver002_usb_stability import report
         self.start()
         self.arm()
         self.clock.now = .6
         self.s.request_control("a", dict(op="lease"))
-        self.clock.now = 1.01
+        self.clock.now = 1.0
+        self.s.feed(report())
         self.s.tick()
         self.assertIn("FEEDBACK_STALE", [e["reason"] for e in rows(self.finish(),"events")])
 

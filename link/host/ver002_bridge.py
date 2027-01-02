@@ -452,6 +452,17 @@ class Session:
                 elif self.wire is v20 and msg == imu.FRAME:
                     for row in self.waist.ingest(payload, self.boot, now):
                         self.record("imu", **row)
+                elif self.wire is v20 and msg == v20.USB_TX:
+                    # Independent of a valid snapshot: evidence is useful even
+                    # if the corresponding sweep was lost. Never renew freshness.
+                    tx = v20.decode_usb_tx(payload)
+                    if self.boot == tx["boot_id"]:
+                        self.record("diagnostics", kind="usb_tx", epoch=self.epoch, **tx)
+                elif self.wire is v20 and msg == v20.USB_PROGRESS:
+                    # Transport-only diagnostics, not a sample or heartbeat.
+                    progress = v20.decode_usb_progress(payload)
+                    if self.boot == progress["boot_id"]:
+                        self.record("diagnostics", kind="usb_progress", epoch=self.epoch, **progress)
                 elif self.wire is v20 and msg == v20.ARM_TIMING:
                     report = v20.decode_arm_timing(payload)
                     if self.sample and self.boot == report["boot_id"] and self.sample["seq"] == report["seq"]:
@@ -502,6 +513,7 @@ class Session:
                         continue
                     if self.bus_state != "ready":
                         raise ValueError("Sample while RS485 not ready")
+                    delta = None
                     if self.sample is not None:
                         delta = (s["seq"] - self.sample["seq"]) & 0xFFFFFFFF
                         if delta == 0 or delta >= 0x80000000:
@@ -519,6 +531,14 @@ class Session:
                         elif drive["mode"]=="idle" and all(n["status"]=="ok" and n["torque"]==0 for n in s["nodes"][:10]) and not self.control_queue and not self.control_pending:
                             self.possibly_energized = False
                     self.record("diagnostics", kind="usb", seq=s["seq"], epoch=self.epoch,
+                                boot_id=self.boot, tx_drops=s["tx_drops"],
+                                seq_gap=delta-1 if delta is not None else None,
+                                sample_gap_ms=(now-self.sample_at)*1000 if self.sample_at is not None else None,
+                                period_us=s["period_us"], scan_us=s["scan_us"],
+                                rx_reads=self.parser.rx_reads, rx_bytes=self.parser.rx_bytes,
+                                partial_timeouts=self.parser.partial_timeouts,
+                                timeout_bytes=self.parser.timeout_bytes,
+                                crc_by_type={f"0x{k:02x}": n for k,n in self.parser.crc_by_type.items()},
                                 rx_gaps=self.gaps, duplicates=self.duplicates, rtt_ms=self.rtt_ms,
                                 crc_errors=self.parser.crc_errors, header_errors=self.parser.header_errors,
                                 invalid_payloads=self.invalid_payloads, dropped_bytes=self.parser.dropped_bytes)

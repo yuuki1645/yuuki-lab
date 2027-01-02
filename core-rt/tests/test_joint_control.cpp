@@ -1,5 +1,5 @@
 #include "fake_joint_bus.hpp"
-#include "ver002/v20_transport.hpp"
+#include "ver002/usb_tx.hpp"
 #include <cstdio>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -512,11 +512,107 @@ static void diagnosticFrame() {
     assert(n==sizeof(timing) && fwrite(timing,1,n,stdout)==n);
 }
 
-int main(int argc,char**) {
+static void txCases() {
+    using namespace transport20;
+    struct Port {
+        int free=2048;
+        size_t cap=2048, calls=0;
+        std::vector<uint8_t> bytes;
+        int availableForWrite() { return free; }
+        size_t write(const uint8_t* p,size_t n) {
+            ++calls;
+            if (n>cap) n=cap;
+            bytes.assign(p,p+n);
+            return n;
+        }
+    } port;
+    UsbTx tx;
+    tx.begin(2048);
+    Snapshot snap{};
+    Timing timing{};
+    FeedbackFault feedback{};
+    assert(tx.sweep(port,snap,timing,&feedback));
+    assert(port.calls==1 && port.bytes.size()==426);
+    assert(fwrite(port.bytes.data(),1,426,stdout)==426);
+    port.free=2048-373;
+    assert(!tx.sweep(port,snap,timing,nullptr)); // no queue of stale sweeps
+    assert(!tx.report(port,42,7,1));
+    assert(port.calls==1);
+    port.free=2048;
+    port.cap=249;
+    assert(!tx.sweep(port,snap,timing,nullptr));
+    port.cap=313;
+    assert(tx.sweep(port,snap,timing,nullptr)); // timing lost, snapshot complete
+    port.cap=2048;
+    assert(tx.report(port,42,9,2));
+    assert(port.calls==4 && port.bytes.size()==116);
+    assert(fwrite(port.bytes.data(),1,116,stdout)==116);
+    tx.begin(512);
+    port.free=372;
+    assert(!tx.sweep(port,snap,timing,nullptr));
+    port.free=373;
+    assert(tx.sweep(port,snap,timing,nullptr));
+    assert(port.bytes.size()==373);
+    port.free=0;
+    assert(!tx.single(port,ver002_usb::kAck,nullptr,0));
+    assert(tx.counters().minFree==0 && tx.counters().frames[0].refused==1);
+}
+
+static void txProgressCases() {
+    using namespace transport20;
+    TxProgress progress;
+    progress.begin(kVersion,42,0,1);
+    unsigned calls=0;
+    auto kick=[&] { ++calls; return true; };
+    // Reproduce experiment 002: 373 bytes accepted and no drain.
+    progress.service(100,2048,1675,373,true,kick);
+    progress.service(109,2048,1675,373,true,kick);
+    assert(calls==0);
+    progress.service(110,2048,1675,373,true,kick);
+    progress.service(111,2048,1675,373,true,kick);
+    assert(calls==1 && progress.counters().stalls==1);
+    progress.service(120,2048,1675,373,true,kick);
+    assert(calls==2 && progress.counters().maxStallMs==20);
+    // Same occupancy but 64 bytes accepted/drained: real progress.
+    progress.service(121,2048,1675,437,true,kick);
+    progress.service(130,2048,1675,437,true,kick);
+    assert(calls==2);
+    // Empty, ambiguous, inactive and unplugged never cause a kick.
+    progress.service(140,2048,2048,437,true,kick);
+    progress.service(150,2048,0,437,true,kick);
+    progress.service(160,2048,2049,437,true,kick);
+    progress.service(170,2048,1675,437,false,kick);
+    progress.service(190,2048,1675,437,false,kick);
+    assert(calls==2);
+    unsigned unavailable=0;
+    auto unplugged=[&] { ++unavailable; return false; };
+    progress.service(200,2048,1675,437,true,unplugged);
+    progress.service(210,2048,1675,437,true,unplugged);
+    progress.service(212,2048,1675,437,true,unplugged);
+    assert(unavailable==1 && progress.counters().kicks==2);
+    // Clock and accepted byte counters wrap as unsigned counters.
+    progress.idle();
+    progress.service(0xfffffff9u,2048,1675,0xfffffff0u,true,kick);
+    progress.service(3,2048,1675,0xfffffff0u,true,kick);
+    assert(calls==3);
+    progress.service(4,2048,1675,48,true,kick);
+    progress.service(13,2048,1675,48,true,kick);
+    assert(calls==3);
+    assert(progress.counters().stalls==3);
+    assert(progress.counters().pendingBytes==373);
+    assert(progress.counters().initCore==0 && progress.counters().loopCore==1);
+    uint8_t frame[sizeof(TxProgressReport)+kUsbFrameOverhead];
+    const auto n=usbBuildFrame(frame,sizeof(frame),kUsbProgress,&progress.counters(),sizeof(TxProgressReport));
+    assert(n==sizeof(frame) && fwrite(frame,1,n,stdout)==n);
+}
+
+int main(int argc,char** argv) {
 #ifdef _WIN32
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    if (argc>1 && !strcmp(argv[1],"--progress")) { txProgressCases(); return 0; }
+    if (argc>1 && !strcmp(argv[1],"--tx")) { txCases(); return 0; }
     if (argc>1) { diagnosticFrame(); return 0; }
     commissionCases();
     feedbackCases();

@@ -168,3 +168,39 @@ Sim ストリームを含む新規実験では、記録ワーカーが次の6フ
 sim_events.jsonl の issue が expired の場合、時刻を取得できた指令では判定箇所 stage
 （bridge または isaac）、age_ns（判定時刻 − 送信時刻）、limit_ns（500000000）を記録する。
 負値は未来、上限超過は期限切れ。Isaac での拒否は packet.sync_ack にも同じ情報を含む。
+
+### USB送受信の切り分け（USB v20）
+
+diagnostics.jsonl の data.kind を使う。CoreS3 とブリッジを同時に更新する。
+旧ファームでは usb_tx が無く、旧ブリッジでは未知の 0x27 がヘッダーエラーに数えられる。
+
+- usb は有効な実測ごとに記録する。boot_id と epoch が同じ区間で、seq_gap は直前からの
+  欠落数、sample_gap_ms は PC での処理時刻の間隔（初回はどちらも null）。period_us と
+  scan_us は機体側の周期と走査時間。tx_drops は機体が見送った実測と実測の書込み失敗の累計。
+- rx_reads と rx_bytes は COM 接続後にパーサーに渡した非空の読取り回数とバイト数。
+  partial_timeouts と timeout_bytes は既存の 200 ms の受信途中タイムアウトの回数と破棄量。
+  crc_by_type は宣言されたフレーム種別ごとの CRC エラー累計（例 0x21 は実測）。
+  これらは同じ read に含まれる全フレームを解析した時点の値。dropped_bytes は再同期で
+  破棄した量であり、通信路で失われた量と同一ではない。
+- usb_tx は USB タスクが空いたときに最短1秒間隔で送る任意の 0x27（109 B、little endian、
+  u8 version、u32 × 5 boot_id/seq/tx_drops/accepted_bytes/short_writes、u16 × 2 capacity/min_free、
+  u32 × 3 × 7 frames）。seq は最後に送信を試みた実測。受信成功を意味しない。
+  同じ boot_id での起動からの累計で、報告自身の書込みは次回に含む。32ビットの周回に注意。
+  capacity は送信リング容量、min_free は書込み判断時の最小空きバイト数。
+  accepted_bytes はドライバが受け付けた量、short_writes は要求長に達しなかった書込み回数。
+- frames は control（HELLO/ACK）、snapshot、timing、feedback、arm、imu、usb_tx の順。
+  attempts は試行数、refused は空き不足または滞留防止のための見送り、incomplete は
+  書込みを試みたがフレーム末尾に達しなかった回数。再試行も数える。診断のみの欠落で
+  実測の tx_drops は増えない。診断を受信しても実測の鮮度、操作権、ハートビートは更新しない。
+
+実験では seq_gap が正の区間で tx_drops と frames.snapshot の増分を確認する。
+送信側の失敗が増えず CRC エラーや受信途中タイムアウトが増えた場合、ドライバ受理後から
+PC の受信処理までが調査対象になる。この情報だけでは欠落箇所を断定できない。
+
+Phase 6–7: diagnostics の kind=usb_progress は任意の0x28（21 B、little endian）。
+boot_id・epochで usb_tx と対応付ける。usb_init_core はUSB初期化の実行コア、
+loop_core はArduino setup/RS485ループ側のコア。ISR実行コア自体の直接測定ではない。
+kicks は非破壊の送信再駆動回数、stalls は10 ms以上リング排出が進まない観測区間数、
+max_stall_ms は最大観測時間、pending_bytes は最後に観測されたリング使用量。
+起動からの累積値。0x28は0x27の送信試行カウンターには含めないが受理バイト総量には含む。
+この診断は実測鮮度・操作権・heartbeatを更新しない。旧FWでは記録されない。
